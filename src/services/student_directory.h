@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "../data/roster_sd.h"
+
 // Students shown at login, copied from the microSD roster (roster_sd) with their optional
 // photo `banco_escolar/fotos/<list number>.jpg`. The copy never changes after it is
 // published, so the UI may keep pointers into it even if the roster is reloaded.
@@ -23,5 +25,7 @@ bool ready();
 size_t count();                                  // 0 until ready
 const Student *at(size_t index);                 // alphabetical order
 const Student *find(uint8_t id);
+// Private copy of the academic records taken by load(); it never changes either.
+const roster::Roster *records();                 // nullptr until ready
 
 }  // namespace student_directory

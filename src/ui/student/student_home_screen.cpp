@@ -200,8 +200,13 @@ void add_balance_card(lv_obj_t *screen, const StudentHomeInfo &info, StudentHome
     const lv_img_dsc_t *source = info.photo != nullptr && info.photo->header.w > 0
                                      ? info.photo : &art::avatar_alumno_128;
     lv_img_set_src(picture, source);
-    lv_img_set_zoom(picture, static_cast<uint16_t>(256 * 74 / source->header.w));
-    if (info.photo != nullptr) lv_obj_set_style_clip_corner(avatar, true, 0);
+    // A photo fills the whole 80 px circle (mask trims it, ring on top); the art keeps its margin.
+    const bool is_photo = source == info.photo;
+    lv_img_set_zoom(picture, static_cast<uint16_t>(256 * (is_photo ? 82 : 74) / source->header.w));
+    if (is_photo) {
+        lv_obj_set_style_clip_corner(avatar, true, 0);
+        lv_obj_set_style_border_post(avatar, true, 0);
+    }
     lv_obj_center(picture);
     lv_obj_clear_flag(picture, LV_OBJ_FLAG_CLICKABLE);
 

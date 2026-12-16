@@ -36,6 +36,8 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "storage/sd_manager.h"
 #include "diagnostics/terminal_capture.h"
 #include "data/roster_sd.h"
+#include <Preferences.h>
+#include "app/student_view.h"
 #include "services/access_control.h"
 #include "services/student_directory.h"
 #include "ui/auth/card_wait_screen.h"
@@ -288,7 +290,7 @@ struct PerformanceScreenStats {
     uint32_t create_ms = 0;
     uint32_t transition_ms = 0;
 };
-PerformanceScreenStats performance_stats[40];
+PerformanceScreenStats performance_stats[48];
 struct FrameTimingStats {
     char label[48] = "";
     bool transition = false;
@@ -372,9 +374,15 @@ enum Pantalla : uint8_t {
     // Acceso con las pantallas nuevas (PANTALLA_ESPERA es la bienvenida).
     PANTALLA_TARJETA,
     PANTALLA_ACCESO,
-    PANTALLA_INICIO_ALUMNO
+    PANTALLA_INICIO_ALUMNO,
+    PANTALLA_ALUMNO_CUENTA,
+    PANTALLA_ALUMNO_PROGRESO,
+    PANTALLA_ALUMNO_FLUIDEZ,
+    PANTALLA_ALUMNO_DICTADO,
+    PANTALLA_ALUMNO_COMPRENSION,
+    PANTALLA_ALUMNO_METAS
 };
-static_assert(PANTALLA_INICIO_ALUMNO < 40, "Performance screen stats capacity exceeded");
+static_assert(PANTALLA_ALUMNO_METAS < 48, "Performance screen stats capacity exceeded");
 
 constexpr uint16_t MAX_ACTIVITY_MINUTES = 999;
 constexpr uint8_t MAX_ACTIVITY_SECONDS = 59;
@@ -479,6 +487,14 @@ bool card_wait_teacher = false;
 uint8_t session_student_id = 0;
 uint32_t card_wait_serial = 0;
 uint32_t welcome_status_ms = 0;
+// Visualizacion elegida (1..5) de fluidez, dictado y comprension del alumno en sesion.
+uint8_t student_look[3] = {1, 1, 1};
+bool student_data_open = false;  // los datos abiertos son los del alumno en sesion
+
+bool is_student_session_screen(Pantalla pantalla)
+{
+    return pantalla >= PANTALLA_INICIO_ALUMNO && pantalla <= PANTALLA_ALUMNO_METAS;
+}
 Pantalla performance_transition_from = PANTALLA_ESPERA;
 Pantalla performance_transition_to = PANTALLA_ESPERA;
 lv_timer_t *demo_detection_timer = nullptr;
@@ -1145,8 +1161,8 @@ bool is_master_context_active()
 void session_timeout_timer(lv_timer_t *timer)
 {
     (void)timer;
-    // La espera de tarjeta y el inicio del alumno tienen su propio temporizador.
-    if (pantalla_actual == PANTALLA_TARJETA || pantalla_actual == PANTALLA_INICIO_ALUMNO) return;
+    // La espera de tarjeta y las pantallas del alumno tienen su propio temporizador.
+    if (pantalla_actual == PANTALLA_TARJETA || is_student_session_screen(pantalla_actual)) return;
     const uint32_t idle_ms = lv_disp_get_inactive_time(nullptr);
     if (pantalla_actual == PANTALLA_ACCESO) {
         if (idle_ms >= LOGIN_IDLE_LIMIT_MS) mostrar_pantalla(PANTALLA_ESPERA);
@@ -1689,14 +1705,10 @@ void create_access_screen(lv_obj_t *screen)
     lv_disp_trig_activity(nullptr);
 }
 
-void student_access_action(banco_ui::StudentHomeAction action, void *)
+void show_student_note(const char *message)
 {
-    if (action == banco_ui::StudentHomeAction::LOGOUT) {
-        mostrar_pantalla(PANTALLA_ESPERA);
-        return;
-    }
     lv_obj_t *note = lv_label_create(lv_scr_act());
-    lv_label_set_text(note, "Disponible en la siguiente etapa");
+    lv_label_set_text(note, message);
     lv_obj_set_style_text_font(note, &banco_escolar_font_16, 0);
     lv_obj_set_style_text_color(note, lv_color_hex(banco_ui::COLOR_GOLD), 0);
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
@@ -1705,14 +1717,163 @@ void student_access_action(banco_ui::StudentHomeAction action, void *)
     lv_obj_del_delayed(note, 2500);
 }
 
+// La visualizacion elegida se recuerda por alumno en NVS.
+void load_student_looks(uint8_t id)
+{
+    char key[8];
+    snprintf(key, sizeof(key), "s%u", static_cast<unsigned>(id));
+    uint8_t stored[3] = {1, 1, 1};
+    Preferences preferences;
+    if (preferences.begin("banco_look", true)) {
+        if (preferences.getBytesLength(key) == sizeof(stored)) preferences.getBytes(key, stored, sizeof(stored));
+        preferences.end();
+    }
+    for (uint8_t i = 0; i < 3; ++i) student_look[i] = stored[i] >= 1 && stored[i] <= 5 ? stored[i] : 1;
+}
+
+void save_student_looks(uint8_t id)
+{
+    char key[8];
+    snprintf(key, sizeof(key), "s%u", static_cast<unsigned>(id));
+    Preferences preferences;
+    if (!preferences.begin("banco_look", false)) return;
+    preferences.putBytes(key, student_look, sizeof(student_look));
+    preferences.end();
+}
+
+void student_look_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    const uintptr_t chart = reinterpret_cast<uintptr_t>(lv_event_get_user_data(event));
+    if (chart >= 3) return;
+    student_look[chart] = static_cast<uint8_t>(student_look[chart] % 5 + 1);
+    save_student_looks(session_student_id);
+    mostrar_pantalla(pantalla_actual);
+}
+
+void add_student_look_button(lv_obj_t *screen, uintptr_t chart)
+{
+    char text[24];
+    snprintf(text, sizeof(text), "Visualizaci\xC3\xB3n %u / 5", static_cast<unsigned>(student_look[chart]));
+    lv_obj_t *button = banco_ui::create_button(screen, text, true);
+    lv_obj_set_size(button, 230, 44);
+    lv_obj_set_pos(button, 546, 400);
+    banco_ui::make_button_solid(button);
+    lv_obj_add_event_cb(button, student_look_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(chart));
+}
+
+void student_access_action(banco_ui::StudentHomeAction action, void *)
+{
+    if (!student_data_open && action != banco_ui::StudentHomeAction::LOGOUT) {
+        show_student_note("No se pudieron leer tus datos");
+        return;
+    }
+    switch (action) {
+    case banco_ui::StudentHomeAction::LOGOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
+    case banco_ui::StudentHomeAction::ACCOUNT: mostrar_pantalla(PANTALLA_ALUMNO_CUENTA); break;
+    case banco_ui::StudentHomeAction::PROGRESS: mostrar_pantalla(PANTALLA_ALUMNO_PROGRESO); break;
+    case banco_ui::StudentHomeAction::GOALS: mostrar_pantalla(PANTALLA_ALUMNO_METAS); break;
+    case banco_ui::StudentHomeAction::ACHIEVEMENTS:
+        show_student_note("Pronto habr\xC3\xA1 logros");
+        break;
+    }
+}
+
 void create_student_access_home(lv_obj_t *screen)
 {
     const student_directory::Student *student = student_directory::find(session_student_id);
-    // El saldo real se conecta en F3: la cuenta de demostraci\xC3\xB3n no debe verse como la del alumno.
+    // open() vuelve a leer saldo, movimientos y datos academicos del alumno.
+    student_data_open = student_view::open(session_student_id);
+    load_student_looks(session_student_id);
     banco_ui::StudentHomeInfo info = {student ? student->name : "Alumno",
-                                      student ? student->grade_text : "", "--"};
+                                      student ? student->grade_text : "",
+                                      student_data_open ? student_view::balance_text() : "--"};
     info.photo = student ? student->photo : nullptr;
     banco_ui::create_student_home_screen(screen, info, {student_access_action, nullptr});
+}
+
+void student_account_action(banco_ui::StudentAccountAction action, void *)
+{
+    mostrar_pantalla(action == banco_ui::StudentAccountAction::BACK ? PANTALLA_INICIO_ALUMNO : PANTALLA_ESPERA);
+}
+
+void student_progress_action(banco_ui::StudentProgressAction action, void *)
+{
+    switch (action) {
+    case banco_ui::StudentProgressAction::BACK: mostrar_pantalla(PANTALLA_INICIO_ALUMNO); break;
+    case banco_ui::StudentProgressAction::OPEN_FLUENCY: mostrar_pantalla(PANTALLA_ALUMNO_FLUIDEZ); break;
+    case banco_ui::StudentProgressAction::OPEN_DICTATION: mostrar_pantalla(PANTALLA_ALUMNO_DICTADO); break;
+    case banco_ui::StudentProgressAction::OPEN_COMPREHENSION: mostrar_pantalla(PANTALLA_ALUMNO_COMPRENSION); break;
+    case banco_ui::StudentProgressAction::TIMEOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
+    }
+}
+
+void student_fluency_action(banco_ui::StudentFluencyAction action, void *)
+{
+    if (action == banco_ui::StudentFluencyAction::BACK) mostrar_pantalla(PANTALLA_ALUMNO_PROGRESO);
+    else if (action == banco_ui::StudentFluencyAction::TIMEOUT) mostrar_pantalla(PANTALLA_ESPERA);
+    else {
+        student_view::step_fluency_month(action == banco_ui::StudentFluencyAction::PREVIOUS_MONTH ? -1 : 1);
+        mostrar_pantalla(PANTALLA_ALUMNO_FLUIDEZ);
+    }
+}
+
+void student_dictation_action(banco_ui::StudentDictationAction action, void *)
+{
+    if (action == banco_ui::StudentDictationAction::BACK) mostrar_pantalla(PANTALLA_ALUMNO_PROGRESO);
+    else if (action == banco_ui::StudentDictationAction::TIMEOUT) mostrar_pantalla(PANTALLA_ESPERA);
+    else {
+        student_view::step_dictation_month(action == banco_ui::StudentDictationAction::PREVIOUS_MONTH ? -1 : 1);
+        mostrar_pantalla(PANTALLA_ALUMNO_DICTADO);
+    }
+}
+
+void student_comprehension_action(banco_ui::StudentComprehensionAction action, void *)
+{
+    if (action == banco_ui::StudentComprehensionAction::BACK) mostrar_pantalla(PANTALLA_ALUMNO_PROGRESO);
+    else if (action == banco_ui::StudentComprehensionAction::TIMEOUT) mostrar_pantalla(PANTALLA_ESPERA);
+    else {
+        student_view::step_term(action == banco_ui::StudentComprehensionAction::PREVIOUS_TERM ? -1 : 1);
+        mostrar_pantalla(PANTALLA_ALUMNO_COMPRENSION);
+    }
+}
+
+void student_goals_action(banco_ui::StudentGoalsAction action, void *)
+{
+    mostrar_pantalla(action == banco_ui::StudentGoalsAction::BACK ? PANTALLA_INICIO_ALUMNO : PANTALLA_ESPERA);
+}
+
+// Solo se llega a estas pantallas desde el inicio del alumno, que ya abrio sus datos.
+void create_student_session_screen(lv_obj_t *screen, Pantalla pantalla)
+{
+    switch (pantalla) {
+    case PANTALLA_ALUMNO_CUENTA:
+        banco_ui::create_student_account_screen(screen, student_view::account(), {student_account_action, nullptr});
+        break;
+    case PANTALLA_ALUMNO_PROGRESO:
+        banco_ui::create_student_progress_screen(screen, student_view::progress(), {student_progress_action, nullptr});
+        break;
+    case PANTALLA_ALUMNO_FLUIDEZ:
+        banco_ui::create_student_fluency_screen(screen, student_view::fluency(student_look[0]),
+                                                {student_fluency_action, nullptr});
+        add_student_look_button(screen, 0);
+        break;
+    case PANTALLA_ALUMNO_DICTADO:
+        banco_ui::create_student_dictation_screen(screen, student_view::dictation(student_look[1]),
+                                                  {student_dictation_action, nullptr});
+        add_student_look_button(screen, 1);
+        break;
+    case PANTALLA_ALUMNO_COMPRENSION:
+        banco_ui::create_student_comprehension_screen(screen, student_view::comprehension(student_look[2]),
+                                                      {student_comprehension_action, nullptr});
+        add_student_look_button(screen, 2);
+        break;
+    case PANTALLA_ALUMNO_METAS:
+        banco_ui::create_student_goals_screen(screen, student_view::goals(), {student_goals_action, nullptr});
+        break;
+    default:
+        break;
+    }
 }
 
 void teacher_config_event(lv_event_t *event)
@@ -1858,7 +2019,13 @@ uint8_t particle_intensity_for_screen(Pantalla pantalla)
         case PANTALLA_ENTRADA: return 3;
         case PANTALLA_TARJETA:
         case PANTALLA_ACCESO:
-        case PANTALLA_INICIO_ALUMNO: return 0;
+        case PANTALLA_INICIO_ALUMNO:
+        case PANTALLA_ALUMNO_CUENTA:
+        case PANTALLA_ALUMNO_PROGRESO:
+        case PANTALLA_ALUMNO_FLUIDEZ:
+        case PANTALLA_ALUMNO_DICTADO:
+        case PANTALLA_ALUMNO_COMPRENSION:
+        case PANTALLA_ALUMNO_METAS: return 0;
     }
     return 0;
 }
@@ -2038,6 +2205,12 @@ const char *performance_screen_name(Pantalla screen)
         case PANTALLA_TARJETA: return "CardWait";
         case PANTALLA_ACCESO: return "Login";
         case PANTALLA_INICIO_ALUMNO: return "StudentStart";
+        case PANTALLA_ALUMNO_CUENTA: return "StudentAccount";
+        case PANTALLA_ALUMNO_PROGRESO: return "StudentProgress";
+        case PANTALLA_ALUMNO_FLUIDEZ: return "StudentFluency";
+        case PANTALLA_ALUMNO_DICTADO: return "StudentDictation";
+        case PANTALLA_ALUMNO_COMPRENSION: return "StudentComprehension";
+        case PANTALLA_ALUMNO_METAS: return "StudentGoals";
     }
     return "Unknown";
 }
@@ -3420,8 +3593,6 @@ void create_master_menu_screen(lv_obj_t *screen)
     }
     create_activity_control_button(screen, 24, 368, 752, 40, sessions_button_text,
                                    open_activity_sessions_event, 0, ButtonVariant::SECONDARY, true);
-    create_activity_control_button(screen, 168, 416, 608, 48, "COBROS REALES · ACCESO DEV",
-                                   open_activity_claim_event, 0, ButtonVariant::PRIMARY, true);
     create_activity_control_button(screen, 24, 308, 242, 48, "Configuración",
                                    teacher_config_event, 0, ButtonVariant::SECONDARY, true);
     create_activity_control_button(screen, 279, 308, 242, 48, "Vincular mi tarjeta",
@@ -6993,7 +7164,7 @@ void mostrar_pantalla(Pantalla pantalla)
         session_student_id = 0;
     }
     const bool access_screen = pantalla == PANTALLA_ESPERA || pantalla == PANTALLA_TARJETA ||
-        pantalla == PANTALLA_ACCESO || pantalla == PANTALLA_INICIO_ALUMNO;
+        pantalla == PANTALLA_ACCESO || is_student_session_screen(pantalla);
     banco_ui::set_light_theme(current_theme == AppTheme::LIGHT);
     if (activity_ui_timer != nullptr) {
         lv_timer_del(activity_ui_timer);
@@ -7024,6 +7195,12 @@ void mostrar_pantalla(Pantalla pantalla)
         case PANTALLA_TARJETA: create_card_access_screen(next_screen); break;
         case PANTALLA_ACCESO: create_access_screen(next_screen); break;
         case PANTALLA_INICIO_ALUMNO: create_student_access_home(next_screen); break;
+        case PANTALLA_ALUMNO_CUENTA:
+        case PANTALLA_ALUMNO_PROGRESO:
+        case PANTALLA_ALUMNO_FLUIDEZ:
+        case PANTALLA_ALUMNO_DICTADO:
+        case PANTALLA_ALUMNO_COMPRENSION:
+        case PANTALLA_ALUMNO_METAS: create_student_session_screen(next_screen, pantalla); break;
         case PANTALLA_DETECCION: create_detection_screen(next_screen); break;
         case PANTALLA_ALUMNO: create_student_home(next_screen); break;
         case PANTALLA_CUENTA: create_account_screen(next_screen); break;

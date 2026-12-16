@@ -7,7 +7,6 @@
 #include <new>
 #include <string.h>
 
-#include "../data/roster_sd.h"
 #include "../media/avatar_image.h"
 
 namespace student_directory {
@@ -17,6 +16,7 @@ struct Directory {
     size_t count = 0;
     Student students[roster::MAX_STUDENTS];
     AvatarImage photos[roster::MAX_STUDENTS];
+    roster::Roster records;
 };
 
 Directory *s_directory = nullptr;
@@ -35,6 +35,7 @@ bool load()
         if (memory == nullptr) return false;
         s_directory = new (memory) Directory();
     }
+    memcpy(&s_directory->records, data, sizeof(s_directory->records));
     const size_t total = std::min(data->student_count, roster::MAX_STUDENTS);
     for (size_t i = 0; i < total; ++i) {
         const roster::StudentData &source = data->students[i];
@@ -67,6 +68,8 @@ bool load()
 }
 
 bool ready() { return s_ready.load(); }
+
+const roster::Roster *records() { return ready() ? &s_directory->records : nullptr; }
 
 size_t count() { return ready() ? s_directory->count : 0; }
 

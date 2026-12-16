@@ -23,6 +23,9 @@
 #include "../storage/sd_manager.h"
 #include "../media/avatar_image.h"
 #include "../data/roster_sd.h"
+#ifndef BANCO_UI_PREVIEW
+#include "../storage/storage_manager.h"
+#endif
 #include "sd_file_test.h"
 #include "sd_push.h"
 #endif
@@ -402,6 +405,22 @@ void parse_line(const char *line)
         }
         sd_push_receive(line + sizeof(SD_PUSH_PREFIX) - 1U);
         return;
+    }
+
+    if (strcmp(line, "DATOS APARTAR CUENTAS") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[DATOS] ABORTADO: termina primero el diagnostico activo.");
+            return;
+        }
+        const StorageResult result = storage_manager.archiveTestRecords();
+        if (result != StorageResult::STORAGE_OK) {
+            Serial.printf("[DATOS] No se apartaron las cuentas (codigo %u).\n", static_cast<unsigned>(result));
+            return;
+        }
+        Serial.println("[DATOS] Cuentas de prueba apartadas en *.prueba; reiniciando.");
+        Serial.flush();
+        delay(500);
+        esp_restart();
     }
 
     if (strcmp(line, "DATOS PRUEBA") == 0) {

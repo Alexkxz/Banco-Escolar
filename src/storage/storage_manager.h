@@ -97,6 +97,11 @@ public:
     size_t getFreeBytes() const;
     uint64_t nextMovementId() const;
 
+    // One-off for the start with real students: renames the movements, balances and activity
+    // claims recorded during testing to *.prueba. Nothing is deleted. It refuses to run if an
+    // archive already exists or a transaction is pending. Restart afterwards.
+    StorageResult archiveTestRecords();
+
     // Deletes only known local data files; preserves NVS and the ID counter.
     StorageResult clearLocalData();
 

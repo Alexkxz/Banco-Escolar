@@ -1216,6 +1216,32 @@ StorageResult StorageManager::markMovementSynced(uint64_t id)
                                                  : StorageResult::STORAGE_NOT_READY;
 }
 
+StorageResult StorageManager::archiveTestRecords()
+{
+    if (ota_maintenance_active.load() || !isReady()) return StorageResult::STORAGE_NOT_READY;
+    StorageOperationGuard operation(transaction_in_progress_);
+    if (!operation.acquired) return StorageResult::STORAGE_NOT_READY;
+    if (bank_littlefs.pathStatus(ACCOUNT_TXN_FILE) != BankLittleFsPathStatus::MISSING)
+        return StorageResult::STORAGE_NOT_READY;
+
+    const char *const files[] = {MOVEMENTS_FILE, ACCOUNTS_FILE, "/data/activity_claims.ndjson"};
+    char target[48];
+    for (const char *file : files) {
+        snprintf(target, sizeof(target), "%s.prueba", file);
+        if (bank_littlefs.pathStatus(target) != BankLittleFsPathStatus::MISSING)
+            return StorageResult::STORAGE_INVALID_ARGUMENT;  // already archived once
+    }
+    for (const char *file : files) {
+        snprintf(target, sizeof(target), "%s.prueba", file);
+        if (bank_littlefs.pathStatus(file) == BankLittleFsPathStatus::PRESENT &&
+            !bank_littlefs.rename(file, target)) return StorageResult::STORAGE_IO_ERROR;
+    }
+    File empty_file = bank_littlefs.open(MOVEMENTS_FILE, FILE_WRITE);
+    if (!empty_file) return StorageResult::STORAGE_IO_ERROR;
+    empty_file.close();
+    return StorageResult::STORAGE_OK;
+}
+
 StorageResult StorageManager::clearLocalData()
 {
     if (ota_maintenance_active.load()) return StorageResult::STORAGE_NOT_READY;

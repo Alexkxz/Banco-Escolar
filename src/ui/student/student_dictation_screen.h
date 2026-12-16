@@ -19,6 +19,9 @@ struct StudentDictationRecord {
     bool applied;
 };
 
+// Teacher's sheet: a dictation is "Estándar" up to this % of errors over its words, by grade 1..6.
+constexpr uint8_t DICTATION_CE_PERCENT[7] = {0, 40, 30, 20, 10, 5, 0};
+
 // EXAMPLE DATA ONLY in the preview: nothing here is real student data.
 struct StudentDictationInfo {
     const StudentDictationRecord *records; // oldest first; must outlive the screen

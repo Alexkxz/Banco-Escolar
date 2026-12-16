@@ -111,11 +111,13 @@ lv_obj_t *make_avatar(lv_obj_t *parent, const LoginUser &user, size_t index, lv_
     lv_obj_set_style_border_width(avatar, 3, 0);
     lv_obj_clear_flag(avatar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     if (user.avatar != nullptr) {
-        lv_obj_set_style_clip_corner(avatar, true, 0); // square photo inside the circle
+        // Square photo slightly larger than the circle: the mask trims it and the ring goes on top.
+        lv_obj_set_style_clip_corner(avatar, true, 0);
+        lv_obj_set_style_border_post(avatar, true, 0);
         lv_obj_t *image = lv_img_create(avatar);
         lv_img_set_src(image, user.avatar);
         if (user.avatar->header.w > 0)
-            lv_img_set_zoom(image, static_cast<uint16_t>(256 * (size - 6) / user.avatar->header.w));
+            lv_img_set_zoom(image, static_cast<uint16_t>(256 * (size + 2) / user.avatar->header.w));
         lv_obj_center(image);
         lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
     } else if (index != 0) { // students without their own picture: the generic art avatar

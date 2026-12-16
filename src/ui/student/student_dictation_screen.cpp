@@ -16,7 +16,6 @@ constexpr uint32_t COLOR_AMBER = 0xF59E0B;
 // Same thresholds as the teacher's sheet ("DICTADOS DE ORACIONES"), by grade 1..6, in percent of
 // errors over the words of the dictation: RA = red from here, CE = green up to here.
 constexpr uint8_t RA_PERCENT[7] = {0, 60, 45, 30, 20, 10, 5};
-constexpr uint8_t CE_PERCENT[7] = {0, 40, 30, 20, 10, 5, 0};
 
 // 0 red, 1 amber, 2 green; 3 when the grade or the word count is unknown.
 uint8_t error_level(const StudentDictationRecord &record, uint8_t grade)
@@ -24,7 +23,7 @@ uint8_t error_level(const StudentDictationRecord &record, uint8_t grade)
     if (grade < 1 || grade > 6 || record.words == 0) return 3;
     const uint32_t scaled = static_cast<uint32_t>(record.errors) * 100U;
     if (scaled >= RA_PERCENT[grade] * static_cast<uint32_t>(record.words)) return 0;
-    if (scaled <= CE_PERCENT[grade] * static_cast<uint32_t>(record.words)) return 2;
+    if (scaled <= DICTATION_CE_PERCENT[grade] * static_cast<uint32_t>(record.words)) return 2;
     return 1;
 }
 
@@ -33,7 +32,7 @@ uint32_t error_color(const StudentDictationRecord &record, uint8_t grade)
     if (grade < 1 || grade > 6 || record.words == 0) return COLOR_ORANGE;
     const uint32_t scaled = static_cast<uint32_t>(record.errors) * 100U;
     if (scaled >= RA_PERCENT[grade] * static_cast<uint32_t>(record.words)) return COLOR_RED;
-    if (scaled <= CE_PERCENT[grade] * static_cast<uint32_t>(record.words)) return COLOR_GREEN;
+    if (scaled <= DICTATION_CE_PERCENT[grade] * static_cast<uint32_t>(record.words)) return COLOR_GREEN;
     return COLOR_AMBER;
 }
 
@@ -123,7 +122,7 @@ lv_obj_t *create_student_dictation_screen(lv_obj_t *screen, const StudentDictati
     if (graded) {
         spec.style = info.sample >= 1 && info.sample <= 5 ? info.sample : 1;
         spec.ra = RA_PERCENT[info.grade];
-        spec.ce = CE_PERCENT[info.grade];
+        spec.ce = DICTATION_CE_PERCENT[info.grade];
     }
     for (uint8_t i = 0; i < shown; ++i) {
         const StudentDictationRecord &record = info.records[first + i];
@@ -149,7 +148,7 @@ lv_obj_t *create_student_dictation_screen(lv_obj_t *screen, const StudentDictati
     char red_text[40], green_text[40];
     if (info.grade >= 1 && info.grade <= 6) {
         lv_snprintf(red_text, sizeof(red_text), "Requiere apoyo (desde %u %%)", static_cast<unsigned>(RA_PERCENT[info.grade]));
-        lv_snprintf(green_text, sizeof(green_text), "Est\xC3\xA1ndar (hasta %u %%)", static_cast<unsigned>(CE_PERCENT[info.grade]));
+        lv_snprintf(green_text, sizeof(green_text), "Est\xC3\xA1ndar (hasta %u %%)", static_cast<unsigned>(DICTATION_CE_PERCENT[info.grade]));
         spec.legend_count = 3;
         spec.legend[0].color = COLOR_RED;   spec.legend[0].text = red_text;
         spec.legend[1].color = COLOR_AMBER; spec.legend[1].text = "Cerca del est\xC3\xA1ndar";

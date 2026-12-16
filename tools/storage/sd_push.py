@@ -35,7 +35,8 @@ def wait_for(ser, needle, timeout):
 def wait_plus(ser, timeout):
     end = time.time() + timeout
     while time.time() < end:
-        data = ser.read(64)
+        # read(n) espera el tiempo completo si llegan menos de n bytes: pedir solo lo que hay.
+        data = ser.read(ser.in_waiting or 1)
         if b"+" in data:
             return True
     return False
