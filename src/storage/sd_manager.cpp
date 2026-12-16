@@ -34,18 +34,11 @@ constexpr char SD_MOUNT_PATH[] = "/sdcard";
 constexpr uint8_t SD_MAX_OPEN_FILES = 5;
 constexpr bool SD_FORMAT_IF_EMPTY = false;
 constexpr uint32_t SD_MAX_BUFFERED_READ_BYTES = 256U * 1024U;
-constexpr size_t SD_MAX_EXCLUSIVE_WRITE_CHUNK_BYTES = 4096;
+constexpr size_t SD_MAX_EXCLUSIVE_WRITE_CHUNK_BYTES = 16384;
 constexpr size_t SD_MAX_DIRECTORY_ENTRIES = 128;
 constexpr uint32_t SD_CLOSE_DRAIN_TIMEOUT_MS = 10000;
 
 static_assert(!SD_FORMAT_IF_EMPTY, "SD diagnosis must never format a card");
-
-bool set_external_sd_cs(void *context, bool selected)
-{
-    auto *expander = static_cast<esp_expander::Base *>(context);
-    if (expander == nullptr) return false;
-    return expander->digitalWrite(SD_CS_EXIO, selected ? LOW : HIGH);
-}
 
 SdFileResult file_error(SdFileError error, int system_error = 0)
 {
@@ -99,6 +92,58 @@ SdCardType map_card_type(sdcard_type_t card_type)
 } // namespace
 
 SDManager sd_manager;
+
+bool SDManager::setExternalSdCsCallback(void *context, bool selected)
+{
+    auto *manager = static_cast<SDManager *>(context);
+    return manager != nullptr && manager->setExternalSdCs(selected);
+}
+
+bool SDManager::setExternalSdCs(bool selected)
+{
+    if (expander_ == nullptr) return false;
+    if (!chip_select_trace_active_) {
+        return expander_->digitalWrite(SD_CS_EXIO, selected ? LOW : HIGH);
+    }
+
+    const uint32_t started_us = micros();
+    bool mutex_acquired = false;
+    const esp_err_t result = expander_->digitalWriteWithDiagnostics(
+        SD_CS_EXIO, selected ? LOW : HIGH, mutex_acquired);
+    const uint32_t finished_us = micros();
+    const uint32_t duration_us = finished_us - started_us;
+
+    ++chip_select_trace_.calls;
+    if (mutex_acquired) ++chip_select_trace_.mutex_acquired;
+    else ++chip_select_trace_.mutex_not_acquired;
+    if (result != ESP_OK) ++chip_select_trace_.failures;
+    chip_select_trace_.last_started_us = started_us;
+    chip_select_trace_.last_finished_us = finished_us;
+    chip_select_trace_.last_duration_us = duration_us;
+    if (duration_us > chip_select_trace_.max_duration_us) {
+        chip_select_trace_.max_duration_us = duration_us;
+    }
+    chip_select_trace_.total_duration_us += duration_us;
+    chip_select_trace_.last_result = static_cast<int>(result);
+    chip_select_trace_.last_mutex_acquired = mutex_acquired;
+    chip_select_trace_.task = xTaskGetCurrentTaskHandle();
+    const char *task_name = pcTaskGetName(chip_select_trace_.task);
+    strlcpy(chip_select_trace_.task_name, task_name != nullptr ? task_name : "unknown",
+            sizeof(chip_select_trace_.task_name));
+    return result == ESP_OK;
+}
+
+void SDManager::beginChipSelectTrace()
+{
+    chip_select_trace_ = {};
+    chip_select_trace_active_ = true;
+}
+
+SdChipSelectDiagnostics SDManager::endChipSelectTrace()
+{
+    chip_select_trace_active_ = false;
+    return chip_select_trace_;
+}
 
 const char *sd_file_error_name(SdFileError error)
 {
@@ -291,7 +336,7 @@ bool SDManager::initializeBus()
     SPI.begin(SD_SCK_GPIO, SD_MISO_GPIO, SD_MOSI_GPIO);
     spi_started_ = true;
     drive_ = sdcard_init_external_cs(&SPI, SD_SPI_FREQUENCY_HZ,
-                                     set_external_sd_cs, expander_);
+                                     setExternalSdCsCallback, this);
     if (drive_ == 0xFF) {
         state_ = SdState::SD_ERROR;
         error_ = SdError::SPI_DRIVER_FAILED;
@@ -731,10 +776,12 @@ SdFileResult SDManager::readFile(const char *path, std::vector<uint8_t> &content
 
 SdFileResult SDManager::streamFile(const char *path, SdStreamStartCallback on_start,
                                    SdStreamCallback on_chunk, void *context, bool headers_only,
-                                   uint64_t &file_size_bytes, uint64_t &bytes_streamed)
+                                   uint64_t &file_size_bytes, uint64_t &bytes_streamed,
+                                   SdChipSelectDiagnostics *chip_select_diagnostics)
 {
     file_size_bytes = 0;
     bytes_streamed = 0;
+    if (chip_select_diagnostics != nullptr) *chip_select_diagnostics = {};
     OperationGuard operation(*this);
     if (!operation) return file_error(SdFileError::CLOSING);
     if (!isReady()) return file_error(SdFileError::NOT_MOUNTED);
@@ -744,9 +791,14 @@ SdFileResult SDManager::streamFile(const char *path, SdStreamStartCallback on_st
     SdFileResult result = validateAndBuildPath(path, full_path);
     if (!result.ok()) return result;
 
+    if (chip_select_diagnostics != nullptr) beginChipSelectTrace();
     errno = 0;
     FILE *file = fopen(full_path.c_str(), "rb");
-    if (file == nullptr) return file_error(map_io_error(errno, SdFileError::READ_FAILED), errno);
+    if (file == nullptr) {
+        result = file_error(map_io_error(errno, SdFileError::READ_FAILED), errno);
+        if (chip_select_diagnostics != nullptr) *chip_select_diagnostics = endChipSelectTrace();
+        return result;
+    }
     struct stat info {};
     errno = 0;
     if (fstat(fileno(file), &info) != 0) {
@@ -763,28 +815,48 @@ SdFileResult SDManager::streamFile(const char *path, SdStreamStartCallback on_st
         result = file_error(SdFileError::RESOURCE_LIMIT);
     if (result.ok() && headers_only) {
         close_file(file, result, SdFileError::CLOSE_FAILED);
+        if (chip_select_diagnostics != nullptr) *chip_select_diagnostics = endChipSelectTrace();
         return result;
     }
 
-    uint8_t buffer[1024];
+    // Lectura por bloques grandes: un read() de varios sectores permite a FatFs hacer lecturas
+    // multibloque y reduce los cambios de CS por I2C (medido: ~85 % del tiempo). El bloque va en
+    // PSRAM para no gastar la RAM interna; sin PSRAM se usa el búfer pequeño de pila.
+    // Los datos se entregan a on_chunk en porciones de hasta 1 KiB, como antes.
+    constexpr size_t SLICE_BYTES = 1024;
+    constexpr size_t FAST_READ_BYTES = 8192;
+    uint8_t small_buffer[SLICE_BYTES];
+    uint8_t *fast_buffer = static_cast<uint8_t *>(
+        heap_caps_malloc(FAST_READ_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    uint8_t *buffer = fast_buffer != nullptr ? fast_buffer : small_buffer;
+    const size_t buffer_capacity = fast_buffer != nullptr ? FAST_READ_BYTES : SLICE_BYTES;
+    const int read_fd = fileno(file);
     while (result.ok()) {
         errno = 0;
-        const size_t count = fread(buffer, 1, sizeof(buffer), file);
-        if (count > 0) {
-            if (!on_chunk(context, buffer, count)) {
+        const ssize_t got = read(read_fd, buffer, buffer_capacity);
+        if (got < 0) {
+            if (errno == EINTR) continue;
+            result = file_error(map_io_error(errno, SdFileError::READ_FAILED), errno);
+            break;
+        }
+        if (got == 0) break; // fin de archivo
+        size_t offset = 0;
+        while (offset < static_cast<size_t>(got)) {
+            const size_t slice = static_cast<size_t>(got) - offset < SLICE_BYTES
+                ? static_cast<size_t>(got) - offset : SLICE_BYTES;
+            if (!on_chunk(context, buffer + offset, slice)) {
                 result = file_error(SdFileError::READ_FAILED);
                 break;
             }
-            bytes_streamed += count;
-        }
-        if (count < sizeof(buffer)) {
-            if (ferror(file)) result = file_error(map_io_error(errno, SdFileError::READ_FAILED), errno);
-            break;
+            bytes_streamed += slice;
+            offset += slice;
         }
     }
+    if (fast_buffer != nullptr) heap_caps_free(fast_buffer);
     close_file(file, result, SdFileError::CLOSE_FAILED);
     if (result.ok() && bytes_streamed != static_cast<uint64_t>(info.st_size))
         result = file_error(SdFileError::READ_FAILED);
+    if (chip_select_diagnostics != nullptr) *chip_select_diagnostics = endChipSelectTrace();
     return result;
 }
 

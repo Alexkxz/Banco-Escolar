@@ -1,0 +1,281 @@
+#include "student_home_screen.h"
+
+#include <new>
+#include <string.h>
+
+#include "../art/art_images.h"
+#include "../shared/ui_theme.h"
+#include "student_idle_guard.h"
+
+namespace banco_ui {
+namespace {
+
+constexpr uint8_t BUTTON_COUNT = 4;
+constexpr lv_coord_t BUTTON_WIDTH = 368;
+constexpr lv_coord_t BUTTON_HEIGHT = 104;
+
+struct ActionContext {
+    StudentHomeAction action;
+    StudentHomeActions actions;
+};
+
+struct MenuState {
+    StudentHomeActions actions{nullptr, nullptr};
+};
+
+struct MenuItem {
+    const char *icon;
+    const char *title;
+    const char *detail;
+    StudentHomeAction action;
+    ThemeColor accent;
+};
+
+const MenuItem MENU[BUTTON_COUNT] = {
+    {"CTA", "Mi cuenta", "Saldo e historial", StudentHomeAction::ACCOUNT, COLOR_BLUE_PALE},
+    {"PRG", "Mi progreso", "Cómo voy", StudentHomeAction::PROGRESS, COLOR_GOLD_PALE},
+    {"MET", "Mis metas", "Lo que quiero lograr", StudentHomeAction::GOALS, COLOR_GREEN_PALE},
+    {"LOG", "Logros", "Mis premios", StudentHomeAction::ACHIEVEMENTS, COLOR_RED_PALE},
+};
+
+void fill_button(lv_obj_t *button)
+{
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(button, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_PRESSED);
+}
+
+uint32_t vivid_accent(uint32_t pale)
+{
+    if (pale == COLOR_GREEN_PALE) return COLOR_GREEN;
+    if (pale == COLOR_GOLD_PALE) return COLOR_GOLD;
+    if (pale == COLOR_RED_PALE) return COLOR_RED;
+    return COLOR_BLUE;
+}
+
+void action_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *context = static_cast<ActionContext *>(lv_event_get_user_data(event));
+    if (context != nullptr && context->actions.action != nullptr)
+        context->actions.action(context->action, context->actions.context);
+}
+
+void free_action_context_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_DELETE) return;
+    auto *context = static_cast<ActionContext *>(lv_event_get_user_data(event));
+    if (context != nullptr) { context->~ActionContext(); lv_mem_free(context); }
+}
+
+void attach_action(lv_obj_t *object, StudentHomeAction action, StudentHomeActions actions)
+{
+    void *memory = lv_mem_alloc(sizeof(ActionContext));
+    if (memory == nullptr) return;
+    auto *context = new (memory) ActionContext{action, actions};
+    lv_obj_add_event_cb(object, action_event, LV_EVENT_CLICKED, context);
+    lv_obj_add_event_cb(object, free_action_context_event, LV_EVENT_DELETE, context);
+}
+
+lv_obj_t *transparent_container(lv_obj_t *parent, lv_coord_t width, lv_coord_t height)
+{
+    lv_obj_t *box = lv_obj_create(parent);
+    lv_obj_remove_style_all(box);
+    lv_obj_set_size(box, width, height);
+    lv_obj_clear_flag(box, LV_OBJ_FLAG_SCROLLABLE);
+    return box;
+}
+
+// Initials of the first letters of the first two words (UTF-8 aware for one accented letter).
+void make_initials(const char *name, char *out, size_t size)
+{
+    out[0] = '\0';
+    if (name == nullptr || size < 9) return;
+    size_t used = 0;
+    bool word_start = true;
+    int taken = 0;
+    for (const char *p = name; *p != '\0' && taken < 2;) {
+        const unsigned char c = static_cast<unsigned char>(*p);
+        const size_t len = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC0) ? 2 : 1;
+        if (c == ' ') { word_start = true; ++p; continue; }
+        if (word_start && used + len < size) {
+            memcpy(out + used, p, len);
+            used += len;
+            out[used] = '\0';
+            ++taken;
+        }
+        word_start = false;
+        p += len;
+    }
+}
+
+void add_menu_button(lv_obj_t *parent, const MenuItem &item, StudentHomeActions actions,
+                     lv_coord_t x, lv_coord_t y)
+{
+    lv_obj_t *button = create_button(parent, "");
+    lv_obj_set_size(button, BUTTON_WIDTH, BUTTON_HEIGHT);
+    lv_obj_set_pos(button, x, y);
+    lv_obj_set_style_radius(button, 20, LV_PART_MAIN);
+    lv_obj_set_style_pad_all(button, 0, LV_PART_MAIN);
+    fill_button(button);
+    lv_obj_t *badge = lv_obj_create(button);
+    lv_obj_remove_style_all(badge);
+    lv_obj_set_size(badge, 68, 68);
+    lv_obj_align(badge, LV_ALIGN_LEFT_MID, 10, 0);
+    lv_obj_set_style_bg_color(badge, lv_color_hex(item.accent), 0);
+    lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(badge, 20, 0);
+    lv_obj_set_style_border_width(badge, 2, 0);
+    lv_obj_set_style_border_color(badge, lv_color_hex(vivid_accent(item.accent)), 0);
+    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    add_badge_mark(badge, item.icon, vivid_accent(item.accent));
+
+    lv_obj_t *heading = create_label(button, item.title, COLOR_NAVY);
+    lv_obj_set_style_text_font(heading, ui_title_font(), 0);
+    set_single_line_label(heading, 266);
+    lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 92, 16);
+    lv_obj_t *detail = create_label(button, item.detail, COLOR_MUTED);
+    set_single_line_label(detail, 266);
+    lv_obj_align(detail, LV_ALIGN_BOTTOM_LEFT, 92, -16);
+    attach_action(button, item.action, actions);
+}
+
+void free_state_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_DELETE) return;
+    auto *state = static_cast<MenuState *>(lv_event_get_user_data(event));
+    if (state == nullptr) return;
+    state->~MenuState();
+    lv_mem_free(state);
+}
+
+void idle_timeout(void *context)
+{
+    auto *state = static_cast<MenuState *>(context);
+    if (state != nullptr && state->actions.action != nullptr)
+        state->actions.action(StudentHomeAction::LOGOUT, state->actions.context);
+}
+
+void add_logout(lv_obj_t *screen, StudentHomeActions actions)
+{
+    lv_obj_t *button = create_button(screen, "");
+    lv_obj_set_size(button, 176, 52);
+    lv_obj_set_pos(button, 24, 392);
+    fill_button(button);
+    lv_obj_set_style_bg_color(button, lv_color_hex(0xD32F2F), LV_PART_MAIN);
+    lv_obj_set_style_bg_color(button, lv_color_hex(0xA32020), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_border_width(button, 0, LV_PART_MAIN);
+    lv_obj_t *icon = add_art_image(button, &art::icono_salir);
+    lv_obj_align(icon, LV_ALIGN_LEFT_MID, 18, 0);
+    lv_obj_t *label = create_label(button, "Salir", COLOR_TEXT);
+    lv_obj_set_style_text_font(label, ui_title_font(), 0);
+    lv_obj_align(label, LV_ALIGN_CENTER, 14, 0);
+    attach_action(button, StudentHomeAction::LOGOUT, actions);
+}
+
+// Top card: avatar and name on the left, balance on the right. Tapping it opens Mi cuenta.
+void add_balance_card(lv_obj_t *screen, const StudentHomeInfo &info, StudentHomeActions actions)
+{
+    lv_obj_t *card = create_panel(screen, 752, 100);
+    lv_obj_set_pos(card, 24, 52);
+    lv_obj_set_style_pad_all(card, 0, 0);
+    lv_obj_set_style_radius(card, 20, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(COLOR_GOLD), 0);
+    lv_obj_set_style_border_width(card, 2, 0);
+    lv_obj_set_style_bg_color(card, lv_color_hex(COLOR_BUTTON_PRESSED), LV_STATE_PRESSED);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+
+    // Avatar: 80x80 circle. The preview shows initials; the firmware will draw the SD photo here.
+    lv_obj_t *avatar = lv_obj_create(card);
+    lv_obj_remove_style_all(avatar);
+    lv_obj_set_size(avatar, 80, 80);
+    lv_obj_align(avatar, LV_ALIGN_LEFT_MID, 12, 0);
+    lv_obj_set_style_radius(avatar, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(avatar, lv_color_hex(COLOR_BLUE_PALE), 0);
+    lv_obj_set_style_bg_opa(avatar, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(avatar, 3, 0);
+    lv_obj_set_style_border_color(avatar, lv_color_hex(COLOR_BLUE), 0);
+    lv_obj_clear_flag(avatar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *picture = lv_img_create(avatar); // art avatar until the SD photo / gender field exists
+    lv_img_set_src(picture, &art::avatar_alumno_128);
+    lv_img_set_zoom(picture, static_cast<uint16_t>(256 * 74 / 128));
+    lv_obj_center(picture);
+    lv_obj_clear_flag(picture, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *name = create_label(card, info.name != nullptr ? info.name : "", COLOR_TEXT);
+    lv_obj_set_style_text_font(name, ui_title_font(), 0);
+    set_name_label(name, info.name, 392, 44);
+    lv_obj_align(name, LV_ALIGN_TOP_LEFT, 108, 12);
+    // Grade as a small pill under the name.
+    char grade_text[24];
+    lv_snprintf(grade_text, sizeof(grade_text), "%s grado", info.grade != nullptr ? info.grade : "");
+    lv_obj_t *pill = lv_obj_create(card);
+    lv_obj_remove_style_all(pill);
+    lv_obj_set_size(pill, 118, 28);
+    lv_obj_align(pill, LV_ALIGN_BOTTOM_LEFT, 108, -12);
+    lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_color(pill, lv_color_hex(COLOR_BLUE_PALE), 0);
+    lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_width(pill, 2, 0);
+    lv_obj_set_style_border_color(pill, lv_color_hex(COLOR_BLUE), 0);
+    lv_obj_clear_flag(pill, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_t *grade = create_label(pill, grade_text, COLOR_TEXT);
+    set_single_line_label(grade, 108);
+    lv_obj_set_style_text_align(grade, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(grade);
+
+    // Gold coin + balance, right aligned.
+    lv_obj_t *coin = lv_obj_create(card);
+    lv_obj_remove_style_all(coin);
+    lv_obj_set_size(coin, 56, 56);
+    lv_obj_align(coin, LV_ALIGN_RIGHT_MID, -190, 0);
+    lv_obj_set_style_radius(coin, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(coin, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(coin, 0, 0);
+    lv_obj_clear_flag(coin, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *coin_mark = add_art_image(coin, &art::moneda_aureo_48);
+    lv_obj_center(coin_mark);
+
+    lv_obj_t *caption = create_label(card, "Mi saldo", COLOR_MUTED);
+    set_single_line_label(caption, 150);
+    lv_obj_align(caption, LV_ALIGN_TOP_RIGHT, -24, 18);
+    char amount[40];
+    lv_snprintf(amount, sizeof(amount), "%s Áureos",
+                info.balance_text != nullptr ? info.balance_text : "0");
+    lv_obj_t *balance = create_label(card, amount, COLOR_GOLD);
+    lv_obj_set_style_text_font(balance, ui_title_font(), 0);
+    set_single_line_label(balance, 160);
+    lv_obj_set_style_text_align(balance, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_obj_align(balance, LV_ALIGN_BOTTOM_RIGHT, -24, -18);
+
+    attach_action(card, StudentHomeAction::ACCOUNT, actions);
+}
+
+} // namespace
+
+lv_obj_t *create_student_home_screen(lv_obj_t *screen, const StudentHomeInfo &info,
+                                     StudentHomeActions actions)
+{
+    if (screen == nullptr) return nullptr;
+    style_screen(screen);
+    add_balance_card(screen, info, actions);
+
+    void *memory = lv_mem_alloc(sizeof(MenuState));
+    if (memory == nullptr) return screen;
+    auto *state = new (memory) MenuState();
+    state->actions = actions;
+    lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, state);
+
+    for (uint8_t i = 0; i < BUTTON_COUNT; ++i) {
+        const lv_coord_t x = (i % 2 == 0) ? 24 : 408;
+        const lv_coord_t y = static_cast<lv_coord_t>(164 + (i / 2) * (BUTTON_HEIGHT + 12));
+        add_menu_button(screen, MENU[i], actions, x, y);
+    }
+
+    add_logout(screen, actions);
+
+    start_student_idle_guard(screen, 214, 400, 330, idle_timeout, state);
+    return screen;
+}
+
+} // namespace banco_ui

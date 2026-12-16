@@ -53,7 +53,7 @@ Terminal educativa local para primaria sobre Waveshare ESP32-S3-Touch-LCD-7. El 
 - Waveshare ESP32-S3-Touch-LCD-7 Rev 1.2; LCD RGB ST7262 800×480, touch GT911, expansor CH422G.
 - Flash física reportada: 16 MB; PSRAM física reportada: 8 MB. No cambies RGB, PSRAM, GT911/I²C0 o buffers por warnings sin una fase de diagnóstico.
 - La ranura microSD integrada usa SPI GPIO11/MOSI, GPIO12/SCK, GPIO13/MISO y EXIO4 del CH422G. El montaje persistente tiene formato automático desactivado. El sondeo de solo lectura anterior se validó físicamente; las operaciones de escritura recién habilitadas no se han probado en tarjeta.
-- PN532 está desconectado y `PN532_ENABLED=false`. El uso futuro por I²C1 GPIO43/44 requiere una fase explícita y confirmar cableado, alimentación y niveles.
+- PN532 conectado (confirmado por el usuario) por UART2/HSU en GPIO43/44 con `PN532_ENABLED=true`; el conector UART2 de la placa usa las señales UART0, por eso el firmware usa `Serial0`. Lectura de UID pendiente de validación física.
 
 ## Software
 
@@ -138,7 +138,7 @@ Nota: las funciones PM implementadas en `panel-maestro/` son de demostración lo
 
 ## NFC
 
-`PN532_ENABLED=false`; lector desconectado. En el futuro las tarjetas solo aportarán UID para buscar `student_id`; nunca guardarán saldo, historial, actividad ni datos académicos. No habilitarlo ni inventar UIDs sin fase y comprobación física autorizadas.
+`PN532_ENABLED=true`; lector conectado por UART2/HSU (GPIO43/44), lectura sin validar físicamente. Las tarjetas solo aportan UID para buscar `student_id`; nunca guardarán saldo, historial, actividad ni datos académicos. No habilitarlo ni inventar UIDs sin fase y comprobación física autorizadas.
 
 ## Pendientes conocidos
 
@@ -164,7 +164,7 @@ Orden recomendado, distinguiendo implementación de validación:
 ## Reglas críticas de desarrollo
 
 - No formatear ni reparar automáticamente la microSD. Usar las funciones de escritura solo con autorización y archivos de prueba desechables durante validación física.
-- No activar PN532 sin hardware conectado y validación de alimentación/cableado.
+- No cambiar el PN532 de UART2/HSU a I²C ni reutilizar GPIO43/44 sin fase autorizada.
 - No cambiar GT911/I²C0, RGB, PSRAM o buffers sin evidencia y fase de diagnóstico.
 - No cambiar casualmente el parche LVGL ni usar scale en tarjetas grandes.
 - No reconstruir saldo desde el historial ni borrar movimientos monetarios.
@@ -350,3 +350,10 @@ PM.10A propone que la propia ESP32-S3 aloje API y sirva Panel desde microSD a eq
 - Se envio `SD DIAG LARGE` una sola vez. Respuesta literal: `[SD-DIAG] ABORTADO: no hay memoria suficiente para iniciar la tarea de diagnóstico.` La tarea no inicio; no se informaron resultado PASS/FAIL de integridad, tamaño escrito/leído, CRC32, duraciones, velocidades, memoria antes/después, ruta ni manifiesto.
 - Por el aborto no se repitio LARGE ni se ejecuto VERIFY. No se obtuvieron datos que confirmen creacion de un archivo de prueba; no se hizo inspeccion adicional ni se borraron/alteraron archivos. Pruebas de 5, 10 y 25 MiB no ejecutadas.
 - Monitor serie propio cerrado con Ctrl+C; la sesion termino con codigo 0. No se modifico codigo, firmware, LittleFS, NVS ni OTA; sin Commit ni Push.
+
+## Validación física de escritura microSD (2026-12-09)
+
+- Con el firmware normal cargado y la tarjeta SDHC FAT32 (~62.5 GB) montada, `SD DIAG INFO` y `SD DIAG LIST` respondieron PASS y `SD DIAG TEST` (una sola ejecución) dio PASS: creó `sd_diag_manual`, escribió, leyó y comparó (31 y 40 bytes), reemplazó, borró el archivo y confirmó su ausencia. La carpeta vacía `sd_diag_manual` queda en la tarjeta (no hay borrado seguro de directorios).
+- Se validó escritura/lectura de archivos pequeños; no se probaron `SD DIAG LARGE`, tarjeta llena, extracción en caliente ni rendimiento.
+- Consola con NFC activo: el CH343 (COM3, conector UART) comparte GPIO43/44 con el PN532 (`Serial0`) y solo muestra tráfico del lector. Los comandos `SD DIAG` y los logs deben usar el USB nativo (conector "USB", puerto de Espressif VID 303A:1001, COM4 en esa sesión). Para cargar firmware se usó el CH343 antes de conectar el segundo cable.
+

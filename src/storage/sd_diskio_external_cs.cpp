@@ -68,6 +68,21 @@ typedef struct {
 
 static ardu_sdcard_t *s_cards[FF_VOLUMES] = {NULL};
 
+typedef struct {
+  bool select_attempted;
+  bool select_ok;
+  bool wait_attempted;
+  bool wait_ok;
+  uint8_t wait_response;
+  bool cmd13_attempted;
+  uint8_t cmd13_r1;
+  bool cs_error_before;
+  bool cs_error_after;
+  uint8_t card_status_before;
+  uint8_t card_status_after;
+  uint8_t card_type;
+} sd_status_trace_t;
+
 #if ARDUHAL_LOG_LEVEL >= ARDUHAL_LOG_LEVEL_ERROR
 const char *fferr2str[] = {
   "(0) Succeeded",
@@ -97,7 +112,7 @@ const char *fferr2str[] = {
  * SD SPI
  * */
 
-bool sdWait(uint8_t pdrv, int timeout) {
+bool sdWait(uint8_t pdrv, int timeout, sd_status_trace_t *trace = NULL) {
   char resp;
   uint32_t start = millis();
 
@@ -107,6 +122,11 @@ bool sdWait(uint8_t pdrv, int timeout) {
 
   if (!resp) {
     log_w("Wait Failed");
+  }
+  if (trace != NULL) {
+    trace->wait_attempted = true;
+    trace->wait_ok = resp > 0x00;
+    trace->wait_response = static_cast<uint8_t>(resp);
   }
   return (resp > 0x00);
 }
@@ -124,8 +144,9 @@ void sdDeselectCard(uint8_t pdrv) {
   }
 }
 
-bool sdSelectCard(uint8_t pdrv) {
+bool sdSelectCard(uint8_t pdrv, sd_status_trace_t *trace = NULL) {
   ardu_sdcard_t *card = s_cards[pdrv];
+  if (trace != NULL) trace->select_attempted = true;
   if (card->cs_error) {
     return false;
   }
@@ -135,7 +156,8 @@ bool sdSelectCard(uint8_t pdrv) {
     log_e("External SD chip select assert failed");
     return false;
   }
-  bool s = sdWait(pdrv, 500);
+  if (trace != NULL) trace->select_ok = true;
+  bool s = sdWait(pdrv, 500, trace);
   if (!s) {
     log_e("Select Failed");
     sdDeselectCard(pdrv);
@@ -144,7 +166,8 @@ bool sdSelectCard(uint8_t pdrv) {
   return true;
 }
 
-char sdCommand(uint8_t pdrv, char cmd, unsigned int arg, unsigned int *resp) {
+char sdCommand(uint8_t pdrv, char cmd, unsigned int arg, unsigned int *resp,
+               sd_status_trace_t *trace = NULL) {
   char token;
   ardu_sdcard_t *card = s_cards[pdrv];
 
@@ -208,6 +231,10 @@ char sdCommand(uint8_t pdrv, char cmd, unsigned int arg, unsigned int *resp) {
 
     break;
   }
+  if (cmd == SEND_STATUS && trace != NULL) {
+    trace->cmd13_attempted = true;
+    trace->cmd13_r1 = static_cast<uint8_t>(token);
+  }
   if (token == 0xFF) {
     log_e("Card Failed! cmd: 0x%02x", cmd);
     card->status = STA_NOINIT;
@@ -251,11 +278,12 @@ char sdWriteBytes(uint8_t pdrv, const char *buffer, char token) {
  * SPI SDCARD Communication
  * */
 
-char sdTransaction(uint8_t pdrv, char cmd, unsigned int arg, unsigned int *resp) {
-  if (!sdSelectCard(pdrv)) {
+char sdTransaction(uint8_t pdrv, char cmd, unsigned int arg, unsigned int *resp,
+                   sd_status_trace_t *trace = NULL) {
+  if (!sdSelectCard(pdrv, trace)) {
     return 0xFF;
   }
-  char token = sdCommand(pdrv, cmd, arg, resp);
+  char token = sdCommand(pdrv, cmd, arg, resp, trace);
   sdDeselectCard(pdrv);
   return token;
 }
@@ -314,6 +342,21 @@ bool sdReadSectors(uint8_t pdrv, char *buffer, unsigned long long sector, int co
   return false;
 }
 
+// Comprueba CMD13 tras una escritura. Una lectura de estado aislada con basura (observado 0x7F con los
+// datos ya aceptados) no debe invalidar la escritura: se repite y solo un fallo persistente cuenta.
+bool sdWriteStatusOk(uint8_t pdrv) {
+  unsigned int resp = 0;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    resp = 0;
+    if (!sdTransaction(pdrv, SEND_STATUS, 0, &resp) && resp == 0) {
+      return true;
+    }
+    log_w("SD wr: CMD13 estado=0x%02X (intento %d/3)", resp, attempt + 1);
+  }
+  log_e("SD wr: CMD13 persistente estado=0x%02X", resp);
+  return false;
+}
+
 bool sdWriteSector(uint8_t pdrv, const char *buffer, unsigned long long sector) {
   for (int f = 0; f < 3; f++) {
     if (!sdSelectCard(pdrv)) {
@@ -329,11 +372,7 @@ bool sdWriteSector(uint8_t pdrv, const char *buffer, unsigned long long sector) 
         return false;
       }
 
-      unsigned int resp;
-      if (sdTransaction(pdrv, SEND_STATUS, 0, &resp) || resp) {
-        return false;
-      }
-      return true;
+      return sdWriteStatusOk(pdrv);
     } else {
       break;
     }
@@ -352,11 +391,13 @@ bool sdWriteSectors(uint8_t pdrv, const char *buffer, unsigned long long sector,
   for (int f = 0; f < 3;) {
     if (card->type != CARD_MMC) {
       if (sdTransaction(pdrv, SET_WR_BLK_ERASE_COUNT, currentCount, NULL)) {
+        log_e("SD wr: ACMD23 fallo (sector=%llu count=%d)", currentSector, currentCount);
         return false;
       }
     }
 
     if (!sdSelectCard(pdrv)) {
+      log_e("SD wr: select fallo (sector=%llu)", currentSector);
       return false;
     }
 
@@ -364,6 +405,7 @@ bool sdWriteSectors(uint8_t pdrv, const char *buffer, unsigned long long sector,
       do {
         token = sdWriteBytes(pdrv, currentBuffer, 0xFC);
         if (token != 0x05) {
+          log_e("SD wr: token de datos=0x%02X (sector=%llu restan=%d intento=%d)", (unsigned)(uint8_t)token, currentSector, currentCount, f + 1);
           f++;
           break;
         }
@@ -372,6 +414,7 @@ bool sdWriteSectors(uint8_t pdrv, const char *buffer, unsigned long long sector,
       } while (--currentCount);
 
       if (!sdWait(pdrv, 500)) {
+        log_e("SD wr: timeout de ocupado tras bloques (sector=%llu)", currentSector);
         break;
       }
 
@@ -379,13 +422,10 @@ bool sdWriteSectors(uint8_t pdrv, const char *buffer, unsigned long long sector,
         sdStop(pdrv);
         sdDeselectCard(pdrv);
 
-        unsigned int resp;
-        if (sdTransaction(pdrv, SEND_STATUS, 0, &resp) || resp) {
-          return false;
-        }
-        return true;
+        return sdWriteStatusOk(pdrv);
       } else {
         if (sdCommand(pdrv, STOP_TRANSMISSION, 0, NULL)) {
+          log_e("SD wr: CMD12 fallo");
           break;
         }
 
@@ -413,9 +453,11 @@ bool sdWriteSectors(uint8_t pdrv, const char *buffer, unsigned long long sector,
         }
       }
     } else {
+      log_e("SD wr: CMD25 rechazado (sector=%llu)", currentSector);
       break;
     }
   }
+  log_e("SD wr: abandono tras reintentos (sector=%llu count=%d)", sector, count);
   sdDeselectCard(pdrv);
   return false;
 }
@@ -609,14 +651,35 @@ unknown_card:
 
 DSTATUS ff_sd_status(uint8_t pdrv) {
   ardu_sdcard_t *card = s_cards[pdrv];
-  AcquireSPI lock(card);
+  sd_status_trace_t trace{};
+  DSTATUS result;
+  {
+    AcquireSPI lock(card);
+    trace.cs_error_before = card->cs_error;
+    trace.card_status_before = static_cast<uint8_t>(card->status);
+    trace.card_type = static_cast<uint8_t>(card->type);
 
-  if (sdTransaction(pdrv, SEND_STATUS, 0, NULL)) {
-    log_e("Check status failed");
-    return STA_NOINIT;
+    const char r1 = sdTransaction(pdrv, SEND_STATUS, 0, NULL, &trace);
+    if (r1 != 0 || card->cs_error) result = STA_NOINIT;
+    else result = card->status;
+
+    trace.cs_error_after = card->cs_error;
+    trace.card_status_after = static_cast<uint8_t>(card->status);
   }
-  if (card->cs_error) return STA_NOINIT;
-  return s_cards[pdrv]->status;
+  if (result & STA_NOINIT) {
+    log_e("[SD-STATUS] sd_cs_select=%s sdWait=%s wait_rx_valid=%u wait_rx=0x%02X "
+          "cmd13_r1_valid=%u cmd13_r1=0x%02X cs_error_antes=%u cs_error_despues=%u "
+          "estado_antes=0x%02X estado_despues=0x%02X tipo=%u resultado=0x%02X",
+          trace.select_attempted ? (trace.select_ok ? "OK" : "FALLO") : "NO_EJECUTADO",
+          trace.wait_attempted ? (trace.wait_ok ? "OK" : "FALLO") : "NO_EJECUTADO",
+          trace.wait_attempted ? 1U : 0U, static_cast<unsigned>(trace.wait_response),
+          trace.cmd13_attempted ? 1U : 0U, static_cast<unsigned>(trace.cmd13_r1),
+          trace.cs_error_before ? 1U : 0U, trace.cs_error_after ? 1U : 0U,
+          static_cast<unsigned>(trace.card_status_before),
+          static_cast<unsigned>(trace.card_status_after),
+          static_cast<unsigned>(trace.card_type), static_cast<unsigned>(result));
+  }
+  return result;
 }
 
 DRESULT ff_sd_read(uint8_t pdrv, uint8_t *buffer, DWORD sector, UINT count) {

@@ -54,9 +54,11 @@ class PanelHttpContractTests(unittest.TestCase):
     def test_file_reads_are_streamed_and_not_buffered_as_a_whole(self):
         self.assertIn("SdStreamCallback", SD_HEADER)
         stream = body(SD_MANAGER, "SdFileResult SDManager::streamFile(")
-        self.assertIn("uint8_t buffer[1024]", stream)
-        self.assertIn("fread(buffer, 1, sizeof(buffer), file)", stream)
-        self.assertIn("on_chunk(context, buffer, count)", stream)
+        # Lectura acotada (8 KiB máx.) y entrega a on_chunk en porciones de 1 KiB.
+        self.assertIn("SLICE_BYTES = 1024", stream)
+        self.assertIn("FAST_READ_BYTES = 8192", stream)
+        self.assertIn("read(read_fd, buffer, buffer_capacity)", stream)
+        self.assertIn("on_chunk(context, buffer + offset, slice)", stream)
         self.assertNotIn("std::vector", stream)
         self.assertNotIn("recoverWrite", stream)
         self.assertIn("panel_http_server.update()", MAIN)

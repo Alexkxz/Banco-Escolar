@@ -223,6 +223,14 @@ bool Base::digitalWrite(uint8_t pin, uint8_t value)
     return true;
 }
 
+esp_err_t Base::digitalWriteWithDiagnostics(uint8_t pin, uint8_t value, bool &mutex_acquired)
+{
+    mutex_acquired = false;
+    if (!isOverState(State::BEGIN)) return ESP_ERR_INVALID_STATE;
+    if (!IS_VALID_PIN(pin)) return ESP_ERR_INVALID_ARG;
+    return esp_io_expander_set_level_with_diagnostics(device_handle, BIT64(pin), value, &mutex_acquired);
+}
+
 int Base::digitalRead(uint8_t pin)
 {
     ESP_UTILS_LOG_TRACE_ENTER_WITH_THIS();

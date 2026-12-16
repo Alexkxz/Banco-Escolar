@@ -13,8 +13,9 @@ Backend, autenticación y sincronización continúan pendientes. La validación 
 - LittleFS validado físicamente; `StorageManager` persiste `StudentAccount` y
   movimientos de entradas/salidas mediante un journal transaccional. El flujo
   de salida y la entrada manual 5D se validaron físicamente.
-- PN532 está deshabilitado (`PN532_ENABLED=false`) y desconectado. No conectar
-  hasta verificar pines, alimentación y niveles lógicos de la placa lectora.
+- La prueba PN532 está habilitada por UART2/HSU en GPIO43/44; el usuario
+  confirma la conexión física y el modo UART. La lectura aún requiere
+  validación física después de cargar el firmware.
 
 Una prueba física histórica validó movimientos y persistencia tras reinicio.
 Los nombres, IDs y saldos de esa sesión no se incluyen aquí ni deben

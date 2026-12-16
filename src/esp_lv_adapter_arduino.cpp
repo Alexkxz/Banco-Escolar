@@ -49,6 +49,10 @@ static constexpr uint32_t CAPTURE_COVERAGE_BYTES = (800U * 480U + 7U) / 8U;
 static uint8_t *s_capture_coverage = nullptr;
 static bool s_capture_complete = false;
 
+static_assert(sizeof(lv_color_t) == 2, "LVGL buffers require RGB565 pixels");
+
+static constexpr uint8_t LVGL_BUFFER_LINE_CANDIDATES[] = {40, 38, 36, 34, 32, 30};
+
 static void log_memory_snapshot(const char *stage)
 {
     const size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -60,6 +64,16 @@ static void log_memory_snapshot(const char *stage)
                   stage, static_cast<unsigned>(internal_free), static_cast<unsigned>(internal_largest),
                   static_cast<unsigned>(psram_total), static_cast<unsigned>(psram_free),
                   static_cast<unsigned>(psram_largest));
+}
+
+static void log_lvgl_buffer_memory_snapshot(const char *stage)
+{
+    const size_t internal_free = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t internal_largest = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    const size_t psram_free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    Serial.printf("[LVGL-BUFFER] Memoria %s: RAM interna libre=%u bytes; mayor bloque interno=%u bytes; PSRAM libre=%u bytes\n",
+                  stage, static_cast<unsigned>(internal_free), static_cast<unsigned>(internal_largest),
+                  static_cast<unsigned>(psram_free));
 }
 
 static void capture_flush_area(const lv_area_t *area, const lv_color_t *color_map)
@@ -253,9 +267,12 @@ lv_display_t *esp_lv_adapter_register_display(const esp_lv_adapter_display_confi
     const uint32_t width = config->hor_res;
     const uint32_t height = config->ver_res;
     const auto bus_type = s_ctx.lcd->getBus()->getBasicAttributes().type;
-    uint32_t buffer_bytes = width * 40 * sizeof(lv_color_t);
+    uint32_t buffer_bytes = 0;
 
-    log_memory_snapshot("antes del registro del display");
+    Serial.println("[LVGL-BUFFER] Iniciando seleccion adaptativa");
+    Serial.printf("[LVGL-BUFFER] Resolucion: %ux%u\n",
+                  static_cast<unsigned>(width), static_cast<unsigned>(height));
+    Serial.println("[LVGL-BUFFER] Buffers requeridos: 2");
 
     if (bus_type == ESP_PANEL_BUS_TYPE_RGB) {
         s_ctx.buf1 = s_ctx.lcd->getFrameBufferByIndex(0);
@@ -266,39 +283,79 @@ lv_display_t *esp_lv_adapter_register_display(const esp_lv_adapter_display_confi
         if ((s_ctx.buf1 != nullptr) && (s_ctx.buf2 != nullptr)) {
             buffer_bytes = width * height * sizeof(lv_color_t);
             s_ctx.rgb_full_refresh = true;
+            Serial.println("[LVGL-BUFFER] Buffers RGB del panel disponibles; no se requieren buffers parciales internos");
+            Serial.println("[LVGL-BUFFER] Estado: LISTO");
+            log_lvgl_buffer_memory_snapshot("despues de registrar buffers del panel");
+        } else {
+            // Panel-owned framebuffers are not suitable as a partial pair.
+            // Leave them to the panel driver and select two internal buffers.
+            s_ctx.buf1 = nullptr;
+            s_ctx.buf2 = nullptr;
         }
     }
 
     if ((s_ctx.buf1 == nullptr) || (s_ctx.buf2 == nullptr)) {
-        Serial.printf("[MEM] Reservando buffers LVGL internos: %u bytes cada uno\n",
-                      static_cast<unsigned>(buffer_bytes));
-        log_memory_snapshot("antes de reservar buffers LVGL");
-        s_ctx.buf1 = heap_caps_malloc(buffer_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-        Serial.printf("[MEM] Reserva buffer LVGL 1: %s (%p)\n",
-                      s_ctx.buf1 != nullptr ? "OK" : "FALLO", s_ctx.buf1);
-        if (s_ctx.buf1 != nullptr) {
-            s_ctx.buf2 = heap_caps_malloc(buffer_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-            Serial.printf("[MEM] Reserva buffer LVGL 2: %s (%p)\n",
-                          s_ctx.buf2 != nullptr ? "OK" : "FALLO", s_ctx.buf2);
-        } else {
-            s_ctx.buf2 = nullptr;
-            Serial.println("[MEM] Reserva buffer LVGL 2: no intentada porque falló la primera");
+        bool pair_selected = false;
+        uint8_t selected_lines = 0;
+        size_t selected_buffer_bytes = 0;
+        log_lvgl_buffer_memory_snapshot("antes del primer intento");
+
+        for (const uint8_t lines : LVGL_BUFFER_LINE_CANDIDATES) {
+            const size_t candidate_bytes = static_cast<size_t>(width) * lines * sizeof(lv_color_t);
+            Serial.printf("[LVGL-BUFFER] Probando: %u lineas (%u bytes por buffer; %u bytes total)\n",
+                          static_cast<unsigned>(lines), static_cast<unsigned>(candidate_bytes),
+                          static_cast<unsigned>(candidate_bytes * 2U));
+
+            void *candidate_buf1 = heap_caps_malloc(
+                candidate_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            Serial.printf("[LVGL-BUFFER] Buffer 1: %s\n",
+                          candidate_buf1 != nullptr ? "OK" : "ERROR");
+
+            void *candidate_buf2 = nullptr;
+            if (candidate_buf1 != nullptr) {
+                candidate_buf2 = heap_caps_malloc(
+                    candidate_bytes, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+                Serial.printf("[LVGL-BUFFER] Buffer 2: %s\n",
+                              candidate_buf2 != nullptr ? "OK" : "ERROR");
+            } else {
+                Serial.println("[LVGL-BUFFER] Buffer 2: NO INTENTADO (fallo el buffer 1)");
+            }
+
+            if ((candidate_buf1 != nullptr) && (candidate_buf2 != nullptr)) {
+                s_ctx.buf1 = candidate_buf1;
+                s_ctx.buf2 = candidate_buf2;
+                selected_lines = lines;
+                selected_buffer_bytes = candidate_bytes;
+                pair_selected = true;
+                break;
+            }
+
+            Serial.println("[LVGL-BUFFER] Liberando reservas del intento");
+            if (candidate_buf1 != nullptr) free(candidate_buf1);
+            if (candidate_buf2 != nullptr) free(candidate_buf2);
         }
-        log_memory_snapshot("después de reservar buffers LVGL");
-        if ((s_ctx.buf1 == nullptr) || (s_ctx.buf2 == nullptr)) {
-            Serial.println("[MEM] Registro de display cancelado: no se pudieron reservar ambos buffers LVGL");
-            if (s_ctx.buf1 != nullptr) {
-                free(s_ctx.buf1);
-            }
-            if (s_ctx.buf2 != nullptr) {
-                free(s_ctx.buf2);
-            }
+
+        if (!pair_selected) {
             s_ctx.buf1 = nullptr;
             s_ctx.buf2 = nullptr;
+            s_ctx.buf_allocated = false;
+            Serial.println("[LVGL-BUFFER] ERROR: ninguna configuracion entre 40 y 30 lineas pudo reservar ambos buffers");
+            Serial.println("[LVGL-BUFFER] Registro de display cancelado; no se continuara con un display invalido");
+            Serial.println("[LVGL-BUFFER] Estado: SIN MEMORIA");
+            log_lvgl_buffer_memory_snapshot("despues de agotar intentos");
             return nullptr;
         }
+
+        buffer_bytes = static_cast<uint32_t>(selected_buffer_bytes);
         s_ctx.buf_allocated = true;
         s_ctx.rgb_full_refresh = false;
+        Serial.println("[LVGL-BUFFER] CONFIGURACION SELECCIONADA");
+        Serial.printf("[LVGL-BUFFER] Lineas por buffer: %u\n",
+                      static_cast<unsigned>(selected_lines));
+        Serial.printf("[LVGL-BUFFER] RAM total reservada: %u bytes\n",
+                      static_cast<unsigned>(selected_buffer_bytes * 2U));
+        log_lvgl_buffer_memory_snapshot("despues de la seleccion");
+        Serial.println("[LVGL-BUFFER] Estado: LISTO");
     }
 
     lv_disp_draw_buf_init(

@@ -21,6 +21,8 @@ struct esp_io_expander_s {
     bool lifecycle_managed;
     esp_io_expander_lifecycle_state_t lifecycle_state;
     uint32_t admitted_operations;
+    /* Suppress driver logging while a diagnostic operation holds this lock. */
+    bool defer_error_logs;
 
     esp_err_t (*read_input_reg)(esp_io_expander_handle_t handle, uint32_t *value);
     esp_err_t (*write_output_reg)(esp_io_expander_handle_t handle, uint32_t value);

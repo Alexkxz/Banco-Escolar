@@ -74,7 +74,21 @@ La Fase 0S.2 corrigió estados históricos del firmware en `docs/FUTURE_ARCHITEC
 - 5E.1 — Configuración funcional de ActivityDraft en memoria: IMPLEMENTADA; validación física pendiente.
 - 5E.1A — Suspensión del timeout del contexto Maestro: IMPLEMENTADA en código y BUILD validado previamente; falta prueba física >60 s.
 - 5E.1B — Pulido visual y glifos del Menú Maestro: IMPLEMENTADA y BUILD validado; validación física en claro/oscuro pendiente.
-- 5E.2 — Persistencia de ActivitySession: FUTURO.
-- 5E.3 — Gestión de actividades activas simultáneas: FUTURO.
-- 5E.4 — Registro de ActivityClaim: FUTURO.
+- 5E.2 — Persistencia de ActivitySession: IMPLEMENTADA (`activity_storage_manager`); validación física pendiente.
+- 5E.3 — Gestión de actividades activas simultáneas: IMPLEMENTADA según handoff; validación física pendiente.
+- 5E.4 — Registro de ActivityClaim: IMPLEMENTADA (`activity_claim_storage_manager`); validación física pendiente.
 - 5E.5 — Integración futura con NFC: FUTURO.
+
+## Estado verificado contra el código (2026-12-09)
+
+Fuera de la numeración oficial se han hecho trabajos paralelos. Estado según el código y los documentos, sin pruebas físicas nuevas:
+
+- **Panel Maestro PWA demo:** PM.1–PM.9C implementadas (IndexedDB local, respaldo/restauración). PM.10A solo propuesta. Sin backend, login real ni sincronización.
+- **DIAG.1:** captura de pantalla por serial, validada físicamente.
+- **microSD:** montaje, API local FAT con escritura, y servidor HTTP de solo lectura (`panel_http_server`) implementados. Escritura FAT y servidor sin validar físicamente; `SD DIAG TEST` manual preparado.
+- **Wi-Fi:** hasta 8 perfiles en NVS, olvidar uno o todos, corregir contraseña (cambios locales sin commitear).
+- **NFC (PN532):** UART2/HSU GPIO43/44, `PN532_ENABLED=true`, lectura de UID sin validar físicamente. No hay vínculo UID→`student_id` ni sesión por tarjeta.
+- **OTA:** compilado con `BANCO_OTA_ENABLED=0`; solo preparación.
+- **Rediseño `src/ui/`:** existe solo en el perfil de vista previa; no está integrado en `main.cpp`.
+
+Pendiente transversal: `main.cpp` supera 7000 líneas y concentra casi toda la UI del firmware normal.

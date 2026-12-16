@@ -11,11 +11,28 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+#pragma GCC diagnostic ignored "-Wvolatile"
+#include <hal/usb_serial_jtag_ll.h>
+#pragma GCC diagnostic warning "-Wvolatile"
+#endif
 
 #include "../esp_lv_adapter_arduino.h"
+// The UI preview build (platformio.preview.ini) has the capture but no storage.
+#ifndef BANCO_UI_PREVIEW
 #include "../storage/sd_manager.h"
+#include "../media/avatar_image.h"
+#include "../data/roster_sd.h"
 #include "sd_file_test.h"
+#include "sd_push.h"
+#endif
 #include "diag_capture_protocol.h"
+
+#ifdef BANCO_UI_PREVIEW
+// Lets the preview hide its own overlays so they stay out of the image.
+void preview_capture_about_to_copy();
+const char *preview_capture_page_name();
+#endif
 
 namespace {
 constexpr uint32_t CAPTURE_PIXELS = diag_capture::IMAGE_WIDTH * diag_capture::IMAGE_HEIGHT;
@@ -25,6 +42,8 @@ constexpr uint32_t ACK_TIMEOUT_MS = 5000;
 constexpr uint32_t RECEIVER_VERIFY_TIMEOUT_MS = 30000;
 constexpr uint8_t MAX_CHUNK_RETRIES = terminal_capture_ui::MAX_RETRIES;
 constexpr uint8_t MAX_CHUNK_ATTEMPTS = MAX_CHUNK_RETRIES + 1U;
+constexpr uint32_t USB_STALL_US = 50000;   // Longest wait for the host inside one loop().
+constexpr uint32_t TX_ABANDON_MS = 5000;   // Give up a frame the host stopped reading.
 
 struct SendAttemptMetrics {
     uint16_t polls = 0;
@@ -46,7 +65,7 @@ enum class AckFailure : uint8_t { NONE, TIMEOUT, NAK };
 
 enum class State : uint8_t { IDLE, REQUESTED, CAPTURING, READY, TRANSFERRING, FAILED };
 enum class TransferPhase : uint8_t { NONE, META, SEND_DATA, WAIT_ACK, END, WAIT_VERIFY, SD_STATUS, CLEANUP };
-enum class SdDiagnosticTask : uintptr_t { VERIFY = 1, LARGE = 2 };
+enum class SdDiagnosticTask : uintptr_t { VERIFY = 1, LARGE = 2, STEP = 3, STEP_WIFI = 4 };
 std::atomic<bool> s_sd_diagnostic_task_active{false};
 void start_sd_diagnostic_task(SdDiagnosticTask task);
 
@@ -113,6 +132,35 @@ bool s_tx_poll_started = false;
 size_t s_tx_length = 0;
 size_t s_tx_offset = 0;
 bool s_failure_report_queued = false;
+uint32_t s_tx_progress_ms = 0;
+
+// Sends as much of the pending frame as the host accepts and returns that count.
+size_t write_tx_bytes(const uint8_t *data, size_t length)
+{
+#if ARDUINO_USB_MODE && ARDUINO_USB_CDC_ON_BOOT
+    // Native USB: the HWCDC driver loses bytes on 4 KiB frames, so the capture
+    // feeds the 64-byte hardware FIFO itself. Pending log text goes out first.
+    if (s_tx_offset == 0) Serial.flush();
+    size_t sent = 0;
+    uint32_t last_progress_us = micros();
+    while (sent < length) {
+        if (usb_serial_jtag_ll_txfifo_writable()) {
+            sent += usb_serial_jtag_ll_write_txfifo(data + sent, length - sent);
+            usb_serial_jtag_ll_txfifo_flush();
+            last_progress_us = micros();
+        } else if (micros() - last_progress_us >= USB_STALL_US) {
+            return sent;
+        }
+    }
+    // A frame ending in a full 64-byte packet needs an empty one after it,
+    // otherwise the host may hold the data back.
+    while (!usb_serial_jtag_ll_txfifo_writable() && micros() - last_progress_us < USB_STALL_US) {}
+    usb_serial_jtag_ll_txfifo_flush();
+    return sent;
+#else
+    return Serial.write(data, length);
+#endif
+}
 
 State get_state()
 {
@@ -190,6 +238,9 @@ void fail(uint8_t code)
 
 void emit_transfer_metrics()
 {
+#ifdef BANCO_UI_PREVIEW
+    return; // Hundreds of text lines per capture would slow down a batch.
+#endif
     if (!s_metrics_started || s_metrics_emitted) return;
     s_metrics_emitted = true;
     const uint32_t finished_ms = s_transfer_finished_ms == 0 ? millis() : s_transfer_finished_ms;
@@ -249,6 +300,7 @@ bool send_frame(diag_capture::FrameType type, uint32_t capture_id,
 
     s_tx_length = diag_capture::HEADER_SIZE + payload_length;
     s_tx_offset = 0;
+    s_tx_progress_ms = millis();
     return true;
 }
 
@@ -279,14 +331,99 @@ void cleanup_capture()
     set_state(State::IDLE);
 }
 
+#ifndef BANCO_UI_PREVIEW
+// Carga los datos reales desde la microSD y muestra solo conteos (nunca nombres).
+void roster_diagnostic_run()
+{
+    const uint32_t started = millis();
+    if (!roster::load()) {
+        Serial.printf("[DATOS] FAIL: %s\n", roster::error());
+        return;
+    }
+    const roster::Roster &data = *roster::data();
+    Serial.printf("[DATOS] PASS alumnos=%u mediciones=%u dictados=%u ms=%lu\n",
+                  static_cast<unsigned>(data.student_count),
+                  static_cast<unsigned>(data.measurement_count),
+                  static_cast<unsigned>(data.dictation_count),
+                  static_cast<unsigned long>(millis() - started));
+    for (size_t i = 0; i < data.student_count; ++i) {
+        const roster::StudentData &student = data.students[i];
+        unsigned ppm = 0, dictations = 0;
+        for (size_t k = 0; k < data.measurement_count; ++k) ppm += student.ppm[k] != roster::NO_DATA;
+        for (size_t k = 0; k < data.dictation_count; ++k) dictations += student.errors[k] != roster::NO_DATA;
+        Serial.printf("[DATOS] id=%u grado=%u ppm=%u dictados=%u lecturas=%u\n",
+                      static_cast<unsigned>(student.id), static_cast<unsigned>(student.grade),
+                      ppm, dictations, static_cast<unsigned>(student.reading_count));
+    }
+    Serial.printf("[DATOS] heap interno libre=%u bloque mayor=%u\n",
+                  static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
+                  static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+}
+#endif
+
 void parse_line(const char *line)
 {
+#ifndef BANCO_UI_PREVIEW
     if (strcmp(line, "SD DIAG INFO") == 0) {
         if (get_state() != State::IDLE) {
             Serial.println("[SD-INFO] ABORTADO: termina primero la captura DIAG.1 en curso.");
             return;
         }
         sd_file_info_test_run();
+        return;
+    }
+
+    if (strcmp(line, "SD DIAG LIST") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[SD-LIST] ABORTADO: termina primero el diagnóstico activo.");
+            return;
+        }
+        sd_file_list_test_run();
+        return;
+    }
+
+    constexpr char SD_PUSH_PREFIX[] = "SD PUSH ";
+    if (strncmp(line, SD_PUSH_PREFIX, sizeof(SD_PUSH_PREFIX) - 1U) == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[PUSH] FALLO: termina primero el diagnóstico o la captura activos.");
+            return;
+        }
+        sd_push_receive(line + sizeof(SD_PUSH_PREFIX) - 1U);
+        return;
+    }
+
+    if (strcmp(line, "DATOS PRUEBA") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[DATOS] ABORTADO: termina primero el diagnóstico activo.");
+            return;
+        }
+        roster_diagnostic_run();
+        return;
+    }
+
+    if (strcmp(line, "AVATAR HIDE") == 0) { avatar_debug_show(nullptr); return; }
+    constexpr char AVATAR_SHOW_PREFIX[] = "AVATAR SHOW ";
+    if (strncmp(line, AVATAR_SHOW_PREFIX, sizeof(AVATAR_SHOW_PREFIX) - 1U) == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[AVATAR] ABORTADO: termina primero el diagnóstico activo.");
+            return;
+        }
+        avatar_debug_show(line + sizeof(AVATAR_SHOW_PREFIX) - 1U);
+        return;
+    }
+
+    constexpr char SD_DIAG_FILE_PREFIX[] = "SD DIAG FILE ";
+    if (strncmp(line, SD_DIAG_FILE_PREFIX, sizeof(SD_DIAG_FILE_PREFIX) - 1U) == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[SD-FILE] ABORTADO: termina primero el diagnóstico activo.");
+            return;
+        }
+        const char *path = line + sizeof(SD_DIAG_FILE_PREFIX) - 1U;
+        if (*path == '\0') {
+            Serial.println("[SD-FILE] ABORTADO: indica una ruta dentro de Imagenes/ o panel-maestro/.");
+            return;
+        }
+        sd_file_read_file_test_run(path);
         return;
     }
 
@@ -317,6 +454,24 @@ void parse_line(const char *line)
         return;
     }
 
+    if (strcmp(line, "SD DIAG STEP WIFI") == 0) {
+        if (get_state() != State::IDLE) {
+            Serial.println("[SD-STEP] ABORTADO: termina primero la captura DIAG.1 en curso.");
+            return;
+        }
+        start_sd_diagnostic_task(SdDiagnosticTask::STEP_WIFI);
+        return;
+    }
+
+    if (strcmp(line, "SD DIAG STEP") == 0) {
+        if (get_state() != State::IDLE) {
+            Serial.println("[SD-STEP] ABORTADO: termina primero la captura DIAG.1 en curso.");
+            return;
+        }
+        start_sd_diagnostic_task(SdDiagnosticTask::STEP);
+        return;
+    }
+
     if (strcmp(line, "SD DIAG READ") == 0) {
         if (get_state() != State::IDLE) {
             Serial.println("[SD-READ] ABORTADO: termina primero la captura DIAG.1 en curso.");
@@ -334,13 +489,19 @@ void parse_line(const char *line)
         sd_file_test_run();
         return;
     }
+#endif
 
     if (strcmp(line, diag_capture::REQUEST_LINE) == 0) {
         if (s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
             Serial.println("DIAG.1 ABORTADO: termina primero el diagnóstico avanzado de microSD.");
             return;
         }
-        if (!terminal_capture_request()) s_busy_response_pending = true;
+#ifdef BANCO_UI_PREVIEW
+        const bool show_progress = true; // The preview draws its own progress bar.
+#else
+        const bool show_progress = false;
+#endif
+        if (!terminal_capture_request(show_progress)) s_busy_response_pending = true;
         return;
     }
 
@@ -408,10 +569,13 @@ void read_serial_lines()
     }
 }
 
+#ifndef BANCO_UI_PREVIEW
 void sd_diagnostic_task(void *argument)
 {
     const SdDiagnosticTask task = static_cast<SdDiagnosticTask>(reinterpret_cast<uintptr_t>(argument));
     if (task == SdDiagnosticTask::VERIFY) sd_file_verify_test_run();
+    else if (task == SdDiagnosticTask::STEP) sd_file_step_test_run();
+    else if (task == SdDiagnosticTask::STEP_WIFI) sd_file_step_test_run(true);
     else sd_file_large_test_run();
     s_sd_diagnostic_task_active.store(false, std::memory_order_release);
     vTaskDelete(nullptr);
@@ -427,12 +591,19 @@ void start_sd_diagnostic_task(SdDiagnosticTask task)
     }
     if (xTaskCreate(sd_diagnostic_task, "sd_diag", 8192,
                     reinterpret_cast<void *>(static_cast<uintptr_t>(task)), 1, nullptr) != pdPASS) {
+        Serial.printf("[SD-DIAG] Sin memoria para tarea de 8 KiB (interna libre=%u, bloque mayor=%u). Se ejecuta en el hilo principal; la pantalla puede congelarse unos minutos.\n",
+                      static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
+                      static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+        if (task == SdDiagnosticTask::VERIFY) sd_file_verify_test_run();
+        else if (task == SdDiagnosticTask::STEP) sd_file_step_test_run();
+        else if (task == SdDiagnosticTask::STEP_WIFI) sd_file_step_test_run(true);
+        else sd_file_large_test_run();
         s_sd_diagnostic_task_active.store(false, std::memory_order_release);
-        Serial.println("[SD-DIAG] ABORTADO: no hay memoria suficiente para iniciar la tarea de diagnóstico.");
         return;
     }
     Serial.println("[SD-DIAG] Tarea manual iniciada en segundo plano.");
 }
+#endif
 
 void capture_timer_cb(lv_timer_t *timer)
 {
@@ -473,6 +644,9 @@ void capture_timer_cb(lv_timer_t *timer)
         }
         s_capture_started_ms = millis();
         set_state(State::CAPTURING);
+#ifdef BANCO_UI_PREVIEW
+        preview_capture_about_to_copy();
+#endif
         lv_obj_invalidate(lv_scr_act());
         // This timer runs inside LVGL's locked task. Render the invalidated
         // screen now so every captured rectangle belongs to one LVGL refresh
@@ -651,9 +825,13 @@ void send_end()
 
 const char *sd_capture_status()
 {
+#ifdef BANCO_UI_PREVIEW
+    return preview_capture_page_name();
+#else
     return sd_manager.isReady()
         ? "SD disponible; guardado de captura aún no implementado"
         : "SD no disponible";
+#endif
 }
 
 void send_sd_status()
@@ -685,6 +863,10 @@ bool terminal_capture_request(bool show_ui)
     }
     portEXIT_CRITICAL(&s_mux);
     if (accepted && show_ui) {
+        // Forget the previous result, otherwise the new progress is rejected.
+        portENTER_CRITICAL(&s_ui_mux);
+        s_ui_snapshot = terminal_capture_ui::Snapshot{};
+        portEXIT_CRITICAL(&s_ui_mux);
         publish_ui_snapshot(terminal_capture_ui::State::PREPARING, 0, 0, 0, 0, false);
     }
     return accepted;
@@ -717,14 +899,20 @@ void terminal_capture_ui_dismiss()
     portEXIT_CRITICAL(&s_ui_mux);
 }
 
+bool terminal_capture_busy()
+{
+    return get_state() != State::IDLE;
+}
+
 void terminal_capture_poll()
 {
     const uint32_t poll_started_us = micros();
     read_serial_lines();
 
-    // Drain USB in bounded, non-blocking slices from loop(). The LVGL flush
-    // callback never performs protocol I/O, and one poll cannot wait for a
-    // complete 1 KiB frame to leave the serial TX buffer.
+    // Send from loop(); the LVGL flush callback never performs protocol I/O.
+    // The whole pending frame goes to write_tx_bytes(). Do not gate it on
+    // availableForWrite(): on native USB (HWCDC) a full TX buffer only resumes
+    // draining on write().
     if (s_tx_offset < s_tx_length) {
         if (s_phase == TransferPhase::WAIT_ACK && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
             s_retries < MAX_CHUNK_ATTEMPTS) {
@@ -743,7 +931,6 @@ void terminal_capture_poll()
             if (s_phase == TransferPhase::WAIT_ACK && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
                 s_retries < MAX_CHUNK_ATTEMPTS)
                 ++s_attempt_metrics[s_sequence][s_retries].no_space_polls;
-            return;
         }
         SendAttemptMetrics *attempt_metrics = nullptr;
         if (s_phase == TransferPhase::WAIT_ACK && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
@@ -755,11 +942,22 @@ void terminal_capture_poll()
                 attempt_metrics->max_space = static_cast<uint16_t>(available > UINT16_MAX ? UINT16_MAX : available);
             ++attempt_metrics->write_calls;
         }
-        const size_t remaining = s_tx_length - s_tx_offset;
-        const size_t count = remaining < static_cast<size_t>(available)
-            ? remaining : static_cast<size_t>(available);
+        const size_t count = s_tx_length - s_tx_offset;
         const uint32_t write_started_us = micros();
-        const size_t written = Serial.write(s_packet + s_tx_offset, count);
+        const size_t written = write_tx_bytes(s_packet + s_tx_offset, count);
+        if (written != 0) {
+            s_tx_progress_ms = millis();
+        } else if (static_cast<uint32_t>(millis() - s_tx_progress_ms) >= TX_ABANDON_MS) {
+            s_tx_length = 0;
+            s_tx_offset = 0;
+            if (s_failure_report_queued || get_state() == State::FAILED) {
+                emit_transfer_metrics();
+                cleanup_capture();
+            } else if (get_state() != State::IDLE) {
+                fail(4);
+            }
+            return;
+        }
         if (attempt_metrics != nullptr) {
             attempt_metrics->write_active_us += micros() - write_started_us;
             attempt_metrics->bytes_accepted = static_cast<uint16_t>(attempt_metrics->bytes_accepted + written);

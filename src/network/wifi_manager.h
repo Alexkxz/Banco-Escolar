@@ -17,9 +17,18 @@ enum class WiFiManualResult : uint8_t {
     CANCELED
 };
 
+// Motivo del último intento fallido, según el evento de desconexión del Wi-Fi.
+enum class WiFiFailure : uint8_t {
+    NONE,
+    WRONG_PASSWORD,  // autenticación / handshake rechazado
+    NO_SIGNAL,       // la red no se encuentra o se perdió la señal
+    OTHER
+};
+
 struct WiFiSnapshot {
     WiFiState state;
     bool connected;
+    WiFiFailure failure;
     char ssid[33];
     char ip[16];
     int32_t rssi;
@@ -41,6 +50,10 @@ public:
     bool isConnected() const;
 
     bool hasSavedCredentials() const;
+    bool hasSavedNetwork(const String &ssid) const;
+    bool getSavedPassword(const String &ssid, String &password) const;
+    std::vector<String> savedNetworks() const;
+    bool forgetNetwork(const String &ssid);
     bool startScan();
     bool isScanInProgress() const;
     bool hasScanCompleted() const;
@@ -53,6 +66,10 @@ public:
     bool retryPendingConnection();
     void cancelPendingConnection();
     WiFiManualResult manualConnectionResult() const;
+    WiFiFailure lastFailure() const;
+    // true si la red guardada activa fue rechazada por contraseña: hay que pedirla de nuevo.
+    bool passwordRejected() const;
+    String rejectedSsid() const;
 
     bool saveCredentials(const String &ssid, const String &password);
     bool loadCredentials();
@@ -80,6 +97,8 @@ private:
     Preferences preferences_;
     bool preferences_ready_ = false;
     bool saved_credentials_valid_ = false;
+    struct SavedNetwork { String ssid; String password; };
+    std::vector<SavedNetwork> saved_networks_;
     bool fallback_suppressed_ = false;
     String saved_ssid_;
     String saved_password_;
@@ -88,6 +107,9 @@ private:
     String pending_ssid_;
     String pending_password_;
     bool manual_attempt_pending_ = false;
+    bool profiles_locked_ = false;  // índices RAM/NVS desalineados: no guardar ni borrar perfiles
+    WiFiFailure last_failure_ = WiFiFailure::NONE;
+    String rejected_ssid_;
 
     bool scan_in_progress_ = false;
     bool scan_completed_ = false;

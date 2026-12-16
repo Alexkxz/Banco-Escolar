@@ -1,6 +1,8 @@
 #include "sd_file_test.h"
 
 #include <Arduino.h>
+#include <WiFi.h>
+#include <esp_err.h>
 #include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <ff.h>
@@ -23,6 +25,8 @@ constexpr char ALM5A_DIRECTORY[] = "sd_diag_alm5a";
 constexpr size_t ALM5A_BLOCK_BYTES = 4096;
 constexpr uint32_t ALM5A_LARGE_BYTES = 1024U * 1024U;
 constexpr size_t ALM5A_MAX_RECORDS = 16;
+constexpr size_t SD_DIAG_LIST_LIMIT = 10;
+constexpr uint32_t SD_DIAG_FILE_TIMEOUT_MS = 15000;
 
 struct DiagnosticLease {
     bool acquired = false;
@@ -73,6 +77,70 @@ bool stream_crc_chunk(void *context, const uint8_t *data, size_t length)
     auto *check = static_cast<StreamCheck *>(context);
     check->crc = crc_update(check->crc, data, length);
     check->bytes += length;
+    return true;
+}
+
+struct ReadOnlyStreamCheck {
+    uint64_t expected_size = 0;
+    uint64_t bytes = 0;
+    uint32_t started_ms = 0;
+    bool timed_out = false;
+};
+
+bool read_only_stream_start(void *context, uint64_t file_size)
+{
+    auto *check = static_cast<ReadOnlyStreamCheck *>(context);
+    check->expected_size = file_size;
+    return true;
+}
+
+bool read_only_stream_chunk(void *context, const uint8_t *, size_t length)
+{
+    auto *check = static_cast<ReadOnlyStreamCheck *>(context);
+    if (static_cast<uint32_t>(millis() - check->started_ms) >= SD_DIAG_FILE_TIMEOUT_MS) {
+        check->timed_out = true;
+        return false;
+    }
+    check->bytes += length;
+    return true;
+}
+
+bool is_allowed_sd_diag_file_path(const char *path)
+{
+    if (path == nullptr) return false;
+    constexpr char IMAGE_PREFIX[] = "Imagenes/";
+    constexpr char PANEL_PREFIX[] = "panel-maestro/";
+    const char *relative = nullptr;
+    if (strncmp(path, IMAGE_PREFIX, sizeof(IMAGE_PREFIX) - 1U) == 0)
+        relative = path + sizeof(IMAGE_PREFIX) - 1U;
+    else if (strncmp(path, PANEL_PREFIX, sizeof(PANEL_PREFIX) - 1U) == 0)
+        relative = path + sizeof(PANEL_PREFIX) - 1U;
+    if (relative == nullptr || *relative == '\0') return false;
+    // Nested paths are allowed here; SDManager::streamFile validates components
+    // and rejects traversal, absolute paths, invalid separators, and reserved names.
+    return strchr(relative, '\\') == nullptr;
+}
+
+bool print_sd_directory(const char *path)
+{
+    std::vector<SdFileInfo> entries;
+    const SdFileResult result = sd_manager.listDirectory(path, entries);
+    if (!result.ok()) {
+        Serial.printf("[SD-LIST] FALLO %s: %s (errno=%d)\n",
+                      path, sd_file_error_name(result.error), result.system_error);
+        return false;
+    }
+    Serial.printf("[SD-LIST] %s: %u entrada(s); mostrando hasta %u\n", path,
+                  static_cast<unsigned>(entries.size()), static_cast<unsigned>(SD_DIAG_LIST_LIMIT));
+    const size_t count = entries.size() < SD_DIAG_LIST_LIMIT ? entries.size() : SD_DIAG_LIST_LIMIT;
+    for (size_t i = 0; i < count; ++i) {
+        const SdFileInfo &entry = entries[i];
+        Serial.printf("[SD-LIST]   %s%s (%llu bytes)\n", entry.is_directory ? "[DIR] " : "[FILE] ",
+                      entry.name.c_str(), static_cast<unsigned long long>(entry.size_bytes));
+    }
+    if (entries.size() > SD_DIAG_LIST_LIMIT)
+        Serial.printf("[SD-LIST]   ... %u entrada(s) omitida(s)\n",
+                      static_cast<unsigned>(entries.size() - SD_DIAG_LIST_LIMIT));
     return true;
 }
 
@@ -415,6 +483,80 @@ void sd_file_info_test_run()
     Serial.println("[SD-INFO] RESULTADO: consulta completada.");
 }
 
+void sd_file_list_test_run()
+{
+    Serial.println("[SD-LIST] Consulta inmediata de solo lectura; no abre ni lee contenido de archivos.");
+    if (!sd_manager.isReady()) {
+        Serial.printf("[SD-LIST] ABORTADO: microSD no montada (%s).\n", sd_manager.errorName());
+        return;
+    }
+    const bool images_ok = print_sd_directory("Imagenes");
+    const bool panel_ok = print_sd_directory("panel-maestro");
+    Serial.printf("[SD-LIST] RESULTADO: %s.\n", images_ok && panel_ok ? "PASS" : "FALLO");
+}
+
+void sd_file_read_file_test_run(const char *relative_path)
+{
+    if (!is_allowed_sd_diag_file_path(relative_path)) {
+        Serial.println("[SD-FILE] ABORTADO: solo se aceptan archivos inmediatos de Imagenes/ o panel-maestro/.");
+        return;
+    }
+    if (!sd_manager.isReady()) {
+        Serial.printf("[SD-FILE] ABORTADO: microSD no montada (%s).\n", sd_manager.errorName());
+        return;
+    }
+
+    ReadOnlyStreamCheck check;
+    check.started_ms = millis();
+    const uint32_t memory_before = memory_available();
+    uint64_t file_size = 0;
+    uint64_t bytes_streamed = 0;
+    SdChipSelectDiagnostics chip_select_diagnostics{};
+    const TaskHandle_t task = xTaskGetCurrentTaskHandle();
+    const char *task_name = pcTaskGetName(task);
+    Serial.printf("[SD-CS] TRACE INICIO archivo=%s tarea=%s handle=%p\n", relative_path,
+                  task_name != nullptr ? task_name : "unknown", static_cast<void *>(task));
+    const SdFileResult result = sd_manager.streamFile(relative_path, read_only_stream_start,
+                                                       read_only_stream_chunk, &check, false,
+                                                       file_size, bytes_streamed, &chip_select_diagnostics);
+    const uint32_t elapsed_ms = millis() - check.started_ms;
+    const uint32_t memory_after = memory_available();
+    Serial.printf("[SD-CS] TRACE FIN llamadas=%lu mutex_ok=%lu mutex_no_adquirido=%lu fallos=%lu "
+                  "duracion_total_us=%llu duracion_max_us=%lu ultimo_inicio_us=%lu ultimo_fin_us=%lu "
+                  "ultima_duracion_us=%lu mutex_ultimo=%s i2c_resultado=%s(%d) tarea=%s handle=%p\n",
+                  static_cast<unsigned long>(chip_select_diagnostics.calls),
+                  static_cast<unsigned long>(chip_select_diagnostics.mutex_acquired),
+                  static_cast<unsigned long>(chip_select_diagnostics.mutex_not_acquired),
+                  static_cast<unsigned long>(chip_select_diagnostics.failures),
+                  static_cast<unsigned long long>(chip_select_diagnostics.total_duration_us),
+                  static_cast<unsigned long>(chip_select_diagnostics.max_duration_us),
+                  static_cast<unsigned long>(chip_select_diagnostics.last_started_us),
+                  static_cast<unsigned long>(chip_select_diagnostics.last_finished_us),
+                  static_cast<unsigned long>(chip_select_diagnostics.last_duration_us),
+                  chip_select_diagnostics.last_mutex_acquired ? "SI" : "NO",
+                  chip_select_diagnostics.calls != 0 ? esp_err_to_name(static_cast<esp_err_t>(chip_select_diagnostics.last_result)) : "SIN_OPERACION",
+                  chip_select_diagnostics.last_result,
+                  chip_select_diagnostics.task_name[0] != '\0' ? chip_select_diagnostics.task_name : "sin-dato",
+                  static_cast<void *>(chip_select_diagnostics.task));
+    const bool complete = result.ok() && file_size == check.expected_size &&
+                          bytes_streamed == check.expected_size && check.bytes == check.expected_size;
+    Serial.printf("[SD-FILE] archivo=%s tamaño=%llu bytes_leidos=%llu tiempo_ms=%lu heap_libre_antes=%lu heap_libre_despues=%lu\n",
+                  relative_path, static_cast<unsigned long long>(file_size),
+                  static_cast<unsigned long long>(check.bytes), static_cast<unsigned long>(elapsed_ms),
+                  static_cast<unsigned long>(memory_before), static_cast<unsigned long>(memory_after));
+    if (check.timed_out) {
+        Serial.printf("[SD-FILE] RESULTADO: FALLO; excedió el límite de %lu ms entre bloques.\n",
+                      static_cast<unsigned long>(SD_DIAG_FILE_TIMEOUT_MS));
+    } else if (!result.ok()) {
+        Serial.printf("[SD-FILE] RESULTADO: FALLO; %s (errno=%d).\n",
+                      sd_file_error_name(result.error), result.system_error);
+    } else if (complete) {
+        Serial.println("[SD-FILE] RESULTADO: PASS; lectura completa; contenido no mostrado.");
+    } else {
+        Serial.println("[SD-FILE] RESULTADO: FALLO; tamaño o cantidad de bytes leídos no coincide.");
+    }
+}
+
 void sd_file_write_test_run()
 {
     Serial.println("[SD-WRITE] Inicio manual; conserva todo archivo que alcance a crear.");
@@ -698,3 +840,113 @@ void sd_file_verify_test_run()
                       all_passed ? "PASS" : "FAIL", static_cast<unsigned>(checked));
     }
 }
+
+
+void sd_file_step_test_run(bool keep_wifi)
+{
+    constexpr char STEP_DIRECTORY[] = "sd_diag_step";
+    constexpr uint32_t STEP_SIZES_MIB[] = {1, 2, 4, 8};
+    Serial.println("[SD-STEP] Escalera 1/2/4/8 MiB; cada archivo se verifica con CRC y se borra. Se detiene en el primer fallo.");
+    if (!sd_manager.isReady()) {
+        Serial.printf("[SD-STEP] ABORTADO: microSD no montada (%s).\n", sd_manager.errorName());
+        return;
+    }
+    DiagnosticLease lease;
+    if (!lease.acquired) {
+        Serial.println("[SD-STEP] ABORTADO: SD ocupada o no se pudo adquirir exclusividad en 10 s.");
+        return;
+    }
+    if (keep_wifi) {
+        Serial.printf("[SD-STEP] Wi-Fi ACTIVO durante la prueba (estado=%d, RSSI=%d dBm).\n",
+                      static_cast<int>(WiFi.status()), static_cast<int>(WiFi.RSSI()));
+    } else {
+        // Se apaga el radio Wi-Fi durante la escalera para descartar interferencia; el gestor lo reanuda después.
+        WiFi.disconnect(true, false);
+        delay(300);
+        Serial.println("[SD-STEP] Wi-Fi apagado durante la prueba.");
+    }
+    bool dir_exists = false;
+    SdFileResult result = sd_manager.fileExists(STEP_DIRECTORY, dir_exists);
+    if (!result.ok()) {
+        Serial.printf("[SD-STEP] ABORTADO: consulta de carpeta: %s (errno=%d)\n",
+                      sd_file_error_name(result.error), result.system_error);
+        return;
+    }
+    if (!dir_exists) {
+        result = sd_manager.createDirectory(STEP_DIRECTORY);
+        if (!result.ok()) {
+            Serial.printf("[SD-STEP] ABORTADO: no se pudo crear %s: %s (errno=%d)\n", STEP_DIRECTORY,
+                          sd_file_error_name(result.error), result.system_error);
+            return;
+        }
+    }
+
+    constexpr size_t STEP_BLOCK_BYTES = 16384;
+    uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc(STEP_BLOCK_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (buffer == nullptr) {
+        Serial.println("[SD-STEP] ABORTADO: sin PSRAM para el bloque de 16 KiB.");
+        return;
+    }
+    uint32_t largest_ok_mib = 0;
+    bool all_passed = true;
+    for (const uint32_t size_mib : STEP_SIZES_MIB) {
+        const uint64_t total = static_cast<uint64_t>(size_mib) * 1024ULL * 1024ULL;
+        char path[64];
+        snprintf(path, sizeof(path), "%s/step_%luMiB.bin", STEP_DIRECTORY, static_cast<unsigned long>(size_mib));
+        bool exists = false;
+        if (sd_manager.fileExists(path, exists).ok() && exists) {
+            Serial.printf("[SD-STEP] ABORTADO: ya existe %s; no se sobrescribe.\n", path);
+            all_passed = false;
+            break;
+        }
+        uint32_t pattern_state = 0x5EED0000U ^ size_mib;
+        uint32_t crc_state = 0xFFFFFFFFU;
+        uint64_t generated = 0;
+        const uint32_t write_started = millis();
+        result = sd_manager.beginExclusiveStreamWrite(path);
+        while (result.ok() && generated < total) {
+            const size_t count = static_cast<size_t>(total - generated < STEP_BLOCK_BYTES ? total - generated : STEP_BLOCK_BYTES);
+            fill_pattern(buffer, count, pattern_state);
+            crc_state = crc_update(crc_state, buffer, count);
+            size_t written = 0;
+            result = sd_manager.writeExclusiveStreamChunk(buffer, count, written);
+            if (result.ok() && written != count) result = {SdFileError::WRITE_FAILED, 0};
+            generated += written;
+            if (!result.ok()) break;
+        }
+        const uint32_t write_ms = millis() - write_started;
+        if (result.ok()) result = sd_manager.finishExclusiveStreamWrite();
+        else sd_manager.finishExclusiveStreamWrite();
+        const uint32_t expected_crc = crc_state ^ 0xFFFFFFFFU;
+        if (!result.ok()) {
+            Serial.printf("[SD-STEP] %lu MiB FALLO escritura: %s (errno=%d) tras %llu bytes en %lu ms\n",
+                          static_cast<unsigned long>(size_mib), sd_file_error_name(result.error),
+                          result.system_error, static_cast<unsigned long long>(generated),
+                          static_cast<unsigned long>(write_ms));
+            sd_manager.removeFile(path);
+            all_passed = false;
+            break;
+        }
+        uint32_t read_size = 0, actual_crc = 0, read_ms = 0;
+        const bool verified = stream_verify_file(path, total, expected_crc, read_size, actual_crc, read_ms);
+        const SdFileResult removed = sd_manager.removeFile(path);
+        Serial.printf("[SD-STEP] %lu MiB %s: escritura %lu ms (%lu B/s), lectura %lu ms (%lu B/s), CRC esperado=%08lX leído=%08lX, borrado=%s\n",
+                      static_cast<unsigned long>(size_mib), verified ? "PASS" : "FAIL",
+                      static_cast<unsigned long>(write_ms),
+                      static_cast<unsigned long>(bytes_per_second(static_cast<uint32_t>(total), write_ms)),
+                      static_cast<unsigned long>(read_ms),
+                      static_cast<unsigned long>(bytes_per_second(read_size, read_ms)),
+                      static_cast<unsigned long>(expected_crc), static_cast<unsigned long>(actual_crc),
+                      removed.ok() ? "si" : "NO");
+        if (!verified || !removed.ok()) {
+            all_passed = false;
+            break;
+        }
+        largest_ok_mib = size_mib;
+    }
+    heap_caps_free(buffer);
+    Serial.printf("[SD-STEP] Wi-Fi %s. Estado final=%d.\n", keep_wifi ? "activo" : "apagado", static_cast<int>(WiFi.status()));
+    Serial.printf("[SD-STEP] Mayor tamaño verificado: %lu MiB. RESULTADO: %s\n",
+                  static_cast<unsigned long>(largest_ok_mib), all_passed ? "PASS" : "FAIL");
+}
+

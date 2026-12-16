@@ -17,6 +17,7 @@ Banco Escolar es una terminal educativa para primaria. El firmware actual combin
 
 ## Cómo trabajar
 
+0. Lee `memoria.md` en la raíz del repositorio: estado actual, trabajo inconcluso y procedimientos. Trabaja por bloques: al cerrar cada bloque avisa al usuario y actualiza ese archivo (solo tu área); si llevas mucho sin actualizarlo, pregunta "¿Deseas actualizar la memoria?".
 1. Lee primero las referencias pertinentes y verifica cada afirmación contra los archivos fuente indicados allí.
 2. Resume alcance y límites antes de editar; modifica solo lo pedido.
 3. Cuando se solicite firmware, ejecuta BUILD, corrige fallos y reporta RAM, Flash y warnings disponibles. No hagas Upload ni Upload and Monitor sin autorización explícita.

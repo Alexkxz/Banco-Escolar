@@ -178,7 +178,9 @@ lv_obj_t *wifi_password_textarea = nullptr;
 lv_obj_t *wifi_manual_ssid_textarea = nullptr;
 lv_obj_t *wifi_keyboard = nullptr;
 lv_obj_t *wifi_connect_status_label = nullptr;
+lv_obj_t *wifi_forget_status_label = nullptr;
 String wifi_selected_ssid;
+String wifi_forget_ssid;
 bool wifi_selected_secured = false;
 bool wifi_manual_network = false;
 uint32_t wifi_rendered_scan_revision = UINT32_MAX;
@@ -578,6 +580,9 @@ void wifi_scan_event(lv_event_t *event);
 void wifi_other_network_event(lv_event_t *event);
 void wifi_forget_event(lv_event_t *event);
 void wifi_forget_confirm_event(lv_event_t *event);
+void wifi_forget_select_event(lv_event_t *event);
+void wifi_forget_all_event(lv_event_t *event);
+void wifi_correct_password_event(lv_event_t *event);
 void wifi_network_select_event(lv_event_t *event);
 void wifi_password_cancel_event(lv_event_t *event);
 void wifi_connect_event(lv_event_t *event);
@@ -706,20 +711,18 @@ const char *performance_screen_name(Pantalla screen);
 void update_wifi_ui();
 void update_wifi_setup_ui();
 
-constexpr bool PN532_ENABLED = false;
-constexpr int PN532_SDA = 43;
-constexpr int PN532_SCL = 44;
-constexpr uint8_t PN532_EXPECTED_ADDRESS = 0x24;
-static_assert(PN532_I2C_ADDRESS == PN532_EXPECTED_ADDRESS, "Unexpected PN532 I2C address");
-
-TwoWire pn532_wire(1);
+constexpr bool PN532_ENABLED = true;
+// UART2 connector is switched onto UART0 signals on Waveshare Rev. 1.2.
+constexpr int PN532_UART_TX = 43; // ESP_TXD -> PN532 RX
+constexpr int PN532_UART_RX = 44; // ESP_RXD <- PN532 TX
+constexpr uint32_t PN532_UART_BAUD = 115200;
 Adafruit_PN532 *pn532 = nullptr;
 
 enum NfcState : uint8_t { NFC_INITIALIZING, NFC_READY, NFC_NO_DEVICE, NFC_CARD_DETECTED };
 volatile NfcState nfc_state = NFC_INITIALIZING;
 volatile uint32_t nfc_detection_serial = 0;
 volatile bool nfc_card_latched = false;
-uint8_t nfc_uid[7] = {};
+uint8_t nfc_uid[10] = {};
 uint8_t nfc_uid_length = 0;
 portMUX_TYPE nfc_mux = portMUX_INITIALIZER_UNLOCKED;
 TaskHandle_t nfc_task_handle = nullptr;
@@ -1173,10 +1176,12 @@ void nfc_get_uid(uint8_t *uid, uint8_t *uid_length)
 void nfc_task(void *parameter)
 {
     (void)parameter;
-    // The device is constructed only when NFC is enabled. The Adafruit 1.3.4
-    // I2C constructor calls pinMode() for IRQ and RESET immediately.
-    pn532 = new Adafruit_PN532(-1, -1, &pn532_wire);
+    // Adafruit PN532 1.3.4 HSU uses HardwareSerial and 115200 baud.
+    // This test does not drive PN532 reset; the local 1.3.4 fork handles -1 safely.
+    Serial0.begin(PN532_UART_BAUD, SERIAL_8N1, PN532_UART_RX, PN532_UART_TX);
+    pn532 = new Adafruit_PN532(-1, &Serial0);
     bool initialized = false;
+    bool no_reader_logged = false;
     uint32_t next_init_attempt = 0;
     uint32_t no_card_since = 0;
 
@@ -1189,11 +1194,14 @@ void nfc_task(void *parameter)
                 continue;
             }
 
-            pn532_wire.begin(PN532_SDA, PN532_SCL, 100000);
             pn532->begin();
             const uint32_t firmware = pn532->getFirmwareVersion();
             if (firmware == 0 || !pn532->SAMConfig()) {
                 nfc_set_state(NFC_NO_DEVICE);
+                if (!no_reader_logged) {
+                    Serial.println("[PN532] No se detecta el lector NFC; se reintentará.");
+                    no_reader_logged = true;
+                }
                 next_init_attempt = millis() + 2000;
                 vTaskDelay(pdMS_TO_TICKS(100));
                 continue;
@@ -1202,10 +1210,13 @@ void nfc_task(void *parameter)
             // Limita cada sondeo para que la tarea NFC nunca bloquee LVGL.
             pn532->setPassiveActivationRetries(0x01);
             initialized = true;
+            no_reader_logged = false;
             nfc_set_state(NFC_READY);
+            Serial.printf("[PN532] Lector NFC detectado (firmware 0x%08lX).\n",
+                          static_cast<unsigned long>(firmware));
         }
 
-        uint8_t uid[7] = {};
+        uint8_t uid[10] = {};
         uint8_t uid_length = 0;
         const bool card_found = pn532->readPassiveTargetID(
             PN532_MIFARE_ISO14443A, uid, &uid_length, 50);
@@ -1215,6 +1226,11 @@ void nfc_task(void *parameter)
             if (!nfc_card_latched) {
                 nfc_card_latched = true;
                 nfc_copy_uid(uid, uid_length);
+                Serial.print("[PN532] UID: ");
+                for (uint8_t i = 0; i < uid_length; ++i) {
+                    Serial.printf(i == 0 ? "%02X" : ":%02X", uid[i]);
+                }
+                Serial.println();
             }
         } else if (nfc_card_latched) {
             if (no_card_since == 0) no_card_since = millis();
@@ -1505,10 +1521,10 @@ void update_nfc_ui_timer(lv_timer_t *timer)
     const uint32_t now = millis();
 
     if (serial != previous_serial) {
-        uint8_t uid[7] = {};
+        uint8_t uid[10] = {};
         uint8_t uid_length = 0;
         nfc_get_uid(uid, &uid_length);
-        char uid_text[32] = "UID: ";
+        char uid_text[40] = "UID: ";
         format_uid(uid, uid_length, uid_text + 5, sizeof(uid_text) - 5);
         lv_label_set_text(nfc_message_label, "Tarjeta detectada");
         lv_label_set_text(nfc_hint_label, uid_text);
@@ -1520,24 +1536,24 @@ void update_nfc_ui_timer(lv_timer_t *timer)
 
     if (state != previous_state && !(state == NFC_CARD_DETECTED && now < show_uid_until)) {
         if (state == NFC_INITIALIZING) {
-            lv_label_set_text(nfc_message_label, "Inicializando NFC...");
-            lv_label_set_text(nfc_hint_label, "Preparando el lector");
+            lv_label_set_text(nfc_message_label, "Buscando lector NFC...");
+            lv_label_set_text(nfc_hint_label, "Esperando respuesta del lector");
             if (nfc_status_label) lv_label_set_text(nfc_status_label, "NFC pendiente");
         } else if (state == NFC_NO_DEVICE) {
-            lv_label_set_text(nfc_message_label, "NFC no encontrado");
-            lv_label_set_text(nfc_hint_label, "Revisa la conexión del lector");
+            lv_label_set_text(nfc_message_label, "No se detecta el lector NFC");
+            lv_label_set_text(nfc_hint_label, "La terminal seguirá funcionando");
             if (nfc_status_label) lv_label_set_text(nfc_status_label, "NFC pendiente");
         } else if (state == NFC_READY) {
-            lv_label_set_text(nfc_message_label, "Acerca tu tarjeta");
-            lv_label_set_text(nfc_hint_label, "Identif\xC3\xAD" "cate para continuar");
+            lv_label_set_text(nfc_message_label, "Lector NFC detectado");
+            lv_label_set_text(nfc_hint_label, "Acerca una tarjeta para leer su UID");
             if (nfc_status_label) lv_label_set_text(nfc_status_label, "NFC listo");
         }
         previous_state = state;
     }
 
     if (show_uid_until != 0 && now >= show_uid_until && state == NFC_CARD_DETECTED) {
-        lv_label_set_text(nfc_message_label, "Acerca tu tarjeta");
-        lv_label_set_text(nfc_hint_label, "Identif\xC3\xAD" "cate para continuar");
+        lv_label_set_text(nfc_message_label, "Lector NFC detectado");
+        lv_label_set_text(nfc_hint_label, "Acerca una tarjeta para leer su UID");
         show_uid_until = 0;
     }
 }
@@ -1580,7 +1596,10 @@ void update_wifi_ui()
     if (wifi_config_state_label) {
         const char *state_text = current.connected ? "Conectado" :
             (current.state == WiFiState::CONNECTING ? "Conectando..." :
-             (current.state == WiFiState::ERROR ? "Error de conexi\xC3\xB3n" : "Sin conexi\xC3\xB3n"));
+             (current.state == WiFiState::ERROR ?
+                  (current.failure == WiFiFailure::WRONG_PASSWORD ? "Contrase\xC3\xB1" "a incorrecta" :
+                   current.failure == WiFiFailure::NO_SIGNAL ? "Sin se\xC3\xB1" "al" : "Error de conexi\xC3\xB3n") :
+                  "Sin conexi\xC3\xB3n"));
         lv_label_set_text(wifi_config_state_label, state_text);
     }
     if (wifi_config_ssid_label) lv_label_set_text(wifi_config_ssid_label, current.state == WiFiState::DISCONNECTED ? "--" : (current.ssid[0] ? current.ssid : "--"));
@@ -2240,8 +2259,8 @@ void create_nfc_area(lv_obj_t *screen)
     nfc_ring_inner = make_shape(visual_column, 184, 184, SKY); lv_obj_set_style_bg_opa(nfc_ring_inner, LV_OPA_TRANSP, 0); lv_obj_set_style_border_width(nfc_ring_inner, 2, 0); lv_obj_set_style_border_color(nfc_ring_inner, lv_color_hex(BLUE), 0); lv_obj_align(nfc_ring_inner, LV_ALIGN_CENTER, 0, 0);
     nfc_card_visual = create_card_icon(visual_column); lv_obj_align(nfc_card_visual, LV_ALIGN_CENTER, 0, 0);
     lv_obj_t *info = lv_obj_create(card); lv_obj_remove_style_all(info); lv_obj_set_size(info, 410, 238); lv_obj_align(info, LV_ALIGN_RIGHT_MID, -16, 0); apply_arcade_panel_style(info, 0xF7FBFF, 18, PURPLE, false);
-    nfc_message_label = lv_label_create(info); lv_label_set_text(nfc_message_label, "Acerca tu tarjeta"); lv_obj_set_style_text_font(nfc_message_label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(nfc_message_label, lv_color_hex(INK), 0); lv_obj_set_width(nfc_message_label, 380); lv_obj_set_style_text_align(nfc_message_label, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(nfc_message_label, LV_ALIGN_TOP_MID, 0, 36);
-    nfc_hint_label = lv_label_create(info); lv_label_set_text(nfc_hint_label, "Identif\xC3\xAD" "cate para continuar"); lv_obj_set_style_text_font(nfc_hint_label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(nfc_hint_label, lv_color_hex(MUTED), 0); lv_obj_set_width(nfc_hint_label, 380); lv_obj_set_style_text_align(nfc_hint_label, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(nfc_hint_label, LV_ALIGN_TOP_MID, 0, 82);
+    nfc_message_label = lv_label_create(info); lv_label_set_text(nfc_message_label, "Buscando lector NFC..."); lv_obj_set_style_text_font(nfc_message_label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(nfc_message_label, lv_color_hex(INK), 0); lv_obj_set_width(nfc_message_label, 380); lv_obj_set_style_text_align(nfc_message_label, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(nfc_message_label, LV_ALIGN_TOP_MID, 0, 36);
+    nfc_hint_label = lv_label_create(info); lv_label_set_text(nfc_hint_label, "Esperando respuesta del lector"); lv_obj_set_style_text_font(nfc_hint_label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(nfc_hint_label, lv_color_hex(MUTED), 0); lv_obj_set_width(nfc_hint_label, 380); lv_obj_set_style_text_align(nfc_hint_label, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(nfc_hint_label, LV_ALIGN_TOP_MID, 0, 82);
     waiting_indicator = make_shape(info, 12, 12, PURPLE); lv_obj_align(waiting_indicator, LV_ALIGN_TOP_MID, -152, 145);
     motivation_label = lv_label_create(info); lv_label_set_text(motivation_label, "Esperando tarjeta..."); lv_obj_set_style_text_font(motivation_label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(motivation_label, lv_color_hex(PURPLE), 0); lv_obj_set_width(motivation_label, 300); lv_obj_set_style_text_align(motivation_label, LV_TEXT_ALIGN_CENTER, 0); lv_obj_align(motivation_label, LV_ALIGN_TOP_MID, 10, 139);
     lv_obj_t *demo_button = lv_obj_create(info); lv_obj_remove_style_all(demo_button); lv_obj_set_size(demo_button, 220, 40); lv_obj_align(demo_button, LV_ALIGN_TOP_MID, 0, 186);
@@ -2641,11 +2660,30 @@ void wifi_forget_event(lv_event_t *event)
     }
 }
 
+void wifi_forget_select_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    const size_t index = static_cast<size_t>(reinterpret_cast<uintptr_t>(lv_event_get_user_data(event)));
+    const auto networks = wifi_manager.savedNetworks();
+    if (index >= networks.size()) return;
+    wifi_forget_ssid = networks[index];
+    mostrar_pantalla(PANTALLA_WIFI_OLVIDAR);
+}
+
+void wifi_forget_all_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) { wifi_manager.clearCredentials(); mostrar_pantalla(PANTALLA_CONFIGURACION); }
+}
+
 void wifi_forget_confirm_event(lv_event_t *event)
 {
     if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     if (ota_maintenance_active.load()) return;
-    wifi_manager.clearCredentials();
+    if (!wifi_manager.forgetNetwork(wifi_forget_ssid)) {
+        if (wifi_forget_status_label) lv_label_set_text(wifi_forget_status_label, "No se pudo borrar este perfil de NVS.");
+        return;
+    }
+    wifi_forget_ssid = "";
     mostrar_pantalla(PANTALLA_CONFIGURACION);
 }
 
@@ -2658,7 +2696,14 @@ void wifi_network_select_event(lv_event_t *event)
     wifi_selected_ssid = network.ssid;
     wifi_selected_secured = network.secured;
     wifi_manual_network = false;
-    if (network.secured) {
+    String stored_password;
+    const bool password_rejected = wifi_manager.passwordRejected() && wifi_manager.rejectedSsid() == network.ssid;
+    if (password_rejected && network.secured) {
+        // La contraseña guardada fue rechazada: pedirla de nuevo en vez de reintentar la misma.
+        mostrar_pantalla(PANTALLA_WIFI_PASSWORD);
+    } else if (wifi_manager.getSavedPassword(network.ssid, stored_password)) {
+        if (wifi_manager.connectToNetwork(network.ssid, stored_password)) mostrar_pantalla(PANTALLA_WIFI_PROGRESS);
+    } else if (network.secured) {
         mostrar_pantalla(PANTALLA_WIFI_PASSWORD);
     } else if (wifi_manager.connectToNetwork(network.ssid, "")) {
         mostrar_pantalla(PANTALLA_WIFI_PROGRESS);
@@ -2723,6 +2768,14 @@ void wifi_change_network_event(lv_event_t *event)
     wifi_manager.cancelPendingConnection();
     wifi_selected_ssid = "";
     mostrar_pantalla(PANTALLA_WIFI_REDES);
+}
+
+void wifi_correct_password_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    wifi_manager.cancelPendingConnection();
+    wifi_manual_network = false;
+    mostrar_pantalla(PANTALLA_WIFI_PASSWORD);
 }
 
 void wifi_result_cancel_event(lv_event_t *event)
@@ -2810,7 +2863,8 @@ lv_obj_t *create_wifi_action_button(lv_obj_t *parent, lv_coord_t x, lv_coord_t y
                                     const char *text, lv_event_cb_t callback,
                                     uint32_t background = 0xDDF3FF,
                                     uint32_t accent = BLUE,
-                                    ButtonVariant variant = ButtonVariant::SECONDARY)
+                                    ButtonVariant variant = ButtonVariant::SECONDARY,
+                                    void *user_data = nullptr)
 {
     lv_obj_t *button = lv_obj_create(parent);
     lv_obj_remove_style_all(button);
@@ -2823,7 +2877,7 @@ lv_obj_t *create_wifi_action_button(lv_obj_t *parent, lv_coord_t x, lv_coord_t y
     }
     lv_obj_add_flag(button, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(button, arcade_button_feedback_event, LV_EVENT_ALL, nullptr);
-    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, nullptr);
+    lv_obj_add_event_cb(button, callback, LV_EVENT_CLICKED, user_data);
     lv_obj_t *label = lv_label_create(button);
     lv_label_set_text(label, text);
     lv_obj_set_style_text_font(label, &banco_escolar_font_16, 0);
@@ -5061,7 +5115,7 @@ void create_storage_screen(lv_obj_t *screen)
 
     lv_obj_t *description = lv_label_create(screen);
     lv_label_set_text(description, storage_status_message != nullptr ? storage_status_message :
-        (internal_ready ? "MicroSD comprobada en solo lectura y desmontada; LittleFS conserva los datos locales." :
+        (internal_ready ? (sd_ready ? "MicroSD montada (lectura y escritura sin validar en hardware); LittleFS conserva las cuentas." : "MicroSD no disponible; LittleFS conserva los datos locales.") :
                           "Almacenamiento interno no disponible"));
     lv_obj_set_style_text_font(description, &lv_font_montserrat_14, 0);
     const uint32_t description_color = storage_status_message != nullptr ?
@@ -5331,8 +5385,10 @@ void create_wifi_result_screen(lv_obj_t *screen)
 
     lv_obj_t *message = lv_label_create(screen);
     lv_label_set_text(message, connected ?
-        (result == WiFiManualResult::SUCCEEDED ? "CONEXION EXITOSA" : "Conectada, pero no se pudo guardar la red.") :
-        "Revisa la contraseña o la señal de la red.");
+        (result == WiFiManualResult::SUCCEEDED ? "CONEXION EXITOSA" : "Conectada, no se pudo guardar (lista llena o error NVS).") :
+        (snapshot.failure == WiFiFailure::WRONG_PASSWORD ? "Contraseña incorrecta. Corrígela e inténtalo de nuevo." :
+         snapshot.failure == WiFiFailure::NO_SIGNAL ? "No se encontró la red o la señal es muy débil." :
+         "Revisa la contraseña o la señal de la red."));
     lv_obj_set_style_text_font(message, &banco_escolar_font_16, 0);
     lv_obj_set_style_text_color(message, lv_color_hex(connected ? GREEN : ORANGE), 0);
     lv_obj_align(message, LV_ALIGN_TOP_MID, 0, 94);
@@ -5348,6 +5404,8 @@ void create_wifi_result_screen(lv_obj_t *screen)
         create_wifi_action_button(screen, 626, 420, 150, 44, "ACEPTAR", wifi_result_accept_event,
                                   0xE4F7EC, GREEN);
     } else {
+        create_wifi_action_button(screen, 24, 350, 220, 44, "CORREGIR CONTRASEÑA", wifi_correct_password_event,
+                                  0xFFF1D8, ORANGE);
         create_wifi_action_button(screen, 24, 420, 220, 44, "REINTENTAR", wifi_retry_event,
                                   0xE4F7EC, GREEN);
         create_wifi_action_button(screen, 290, 420, 220, 44, "CAMBIAR RED", wifi_change_network_event,
@@ -5360,14 +5418,22 @@ void create_wifi_result_screen(lv_obj_t *screen)
 void create_wifi_forget_screen(lv_obj_t *screen)
 {
     create_wifi_page_header(screen, "OLVIDAR RED");
-    lv_obj_t *question = lv_label_create(screen);
-    lv_label_set_text(question, "¿OLVIDAR RED GUARDADA?");
-    lv_obj_set_style_text_font(question, &banco_escolar_font_16, 0);
-    lv_obj_set_style_text_color(question, lv_color_hex(theme_palette().primary_text), 0);
-    lv_obj_align(question, LV_ALIGN_TOP_MID, 0, 160);
-    create_wifi_action_button(screen, 210, 260, 170, 48, "CANCELAR", wifi_password_cancel_event,
+    const auto networks = wifi_manager.savedNetworks();
+    for (size_t i = 0; i < networks.size(); ++i) {
+        char label[48]; snprintf(label, sizeof(label), "OLVIDAR: %s", networks[i].c_str());
+        create_wifi_action_button(screen, 24, 76 + static_cast<lv_coord_t>(i * 44), 560, 38, label,
+                                  wifi_forget_select_event, 0xFBEAF2, PINK, ButtonVariant::SECONDARY,
+                                  reinterpret_cast<void *>(static_cast<uintptr_t>(i)));
+    }
+    wifi_forget_status_label = lv_label_create(screen);
+    lv_label_set_text(wifi_forget_status_label, wifi_forget_ssid.length() ? wifi_forget_ssid.c_str() : "Selecciona una red para olvidar.");
+    lv_obj_set_style_text_font(wifi_forget_status_label, &banco_escolar_font_16, 0);
+    lv_obj_set_style_text_color(wifi_forget_status_label, lv_color_hex(theme_palette().primary_text), 0);
+    lv_obj_align(wifi_forget_status_label, LV_ALIGN_TOP_MID, 0, 160);
+    create_wifi_action_button(screen, 600, 76, 176, 44, "BORRAR TODAS", wifi_forget_all_event, 0xFBEAF2, PINK);
+    create_wifi_action_button(screen, 210, 420, 170, 48, "CANCELAR", wifi_password_cancel_event,
                               0xE8F0FF, BLUE);
-    create_wifi_action_button(screen, 420, 260, 170, 48, "OLVIDAR", wifi_forget_confirm_event,
+    create_wifi_action_button(screen, 420, 420, 170, 48, "OLVIDAR", wifi_forget_confirm_event,
                               0xFBEAF2, PINK);
 }
 
@@ -5720,9 +5786,9 @@ void create_achievements_screen(lv_obj_t *screen)
     lv_obj_t *badge_mark = lv_label_create(badge); lv_label_set_text(badge_mark, "1");
     lv_obj_set_style_text_font(badge_mark, &lv_font_montserrat_26, 0);
     lv_obj_set_style_text_color(badge_mark, lv_color_hex(GOLD_LIGHT), 0); lv_obj_center(badge_mark);
-    lv_obj_t *label = lv_label_create(panel); lv_label_set_text(label, "Logro de demostración"); lv_obj_set_style_text_font(label, &lv_font_montserrat_26, 0); lv_obj_set_style_text_color(label, lv_color_hex(NAVY), 0); lv_obj_align(label, LV_ALIGN_TOP_LEFT, 208, 62);
+    lv_obj_t *label = lv_label_create(panel); lv_label_set_text(label, "Logro de demostración"); lv_obj_set_style_text_font(label, &banco_escolar_font_26, 0); lv_obj_set_style_text_color(label, lv_color_hex(NAVY), 0); lv_obj_align(label, LV_ALIGN_TOP_LEFT, 208, 62);
     label = lv_label_create(panel); lv_label_set_text(label, "Diseño preparado para futuros logros\nSin reglas automáticas todavía"); lv_obj_set_style_text_font(label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(label, lv_color_hex(MUTED), 0); lv_obj_align(label, LV_ALIGN_TOP_LEFT, 208, 110);
-    label = lv_label_create(panel); lv_label_set_text(label, "Más logros próximamente"); lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0); lv_obj_set_style_text_color(label, lv_color_hex(BLUE), 0); lv_obj_align(label, LV_ALIGN_BOTTOM_RIGHT, -24, -20);
+    label = lv_label_create(panel); lv_label_set_text(label, "Más logros próximamente"); lv_obj_set_style_text_font(label, &banco_escolar_font_16, 0); lv_obj_set_style_text_color(label, lv_color_hex(BLUE), 0); lv_obj_align(label, LV_ALIGN_BOTTOM_RIGHT, -24, -20);
     create_back_button(screen);
 }
 
@@ -5967,8 +6033,10 @@ void create_movement_history_screen(lv_obj_t *screen)
             char fallback[40] = {};
             const char *student_name = movement_student_display_name(
                 movement.student_id, fallback, sizeof(fallback));
+            char name_and_reason[160];
+            snprintf(name_and_reason, sizeof(name_and_reason), "%s  ·  %s", student_name, movement.reason);
             lv_obj_t *name = lv_label_create(row);
-            lv_label_set_text(name, student_name);
+            lv_label_set_text(name, name_and_reason);
             lv_obj_set_style_text_font(name, &banco_escolar_font_16, 0);
             lv_obj_set_style_text_color(name, lv_color_hex(INK), 0);
             lv_obj_set_width(name, 390);
@@ -5993,14 +6061,6 @@ void create_movement_history_screen(lv_obj_t *screen)
             lv_obj_set_style_text_color(amount, lv_color_hex(amount_accent), 0);
             lv_obj_center(amount);
 
-            lv_obj_t *reason = lv_label_create(row);
-            lv_label_set_text(reason, movement.reason);
-            lv_obj_set_style_text_font(reason, &banco_escolar_font_16, 0);
-            lv_obj_set_style_text_color(reason, lv_color_hex(theme_palette().primary_text), 0);
-            lv_obj_set_width(reason, 390);
-            lv_label_set_long_mode(reason, LV_LABEL_LONG_DOT);
-            lv_obj_align(reason, LV_ALIGN_TOP_LEFT, 12, 16);
-
             char date_time[40];
             const time_t timestamp = static_cast<time_t>(movement.timestamp);
             struct tm local_time = {};
@@ -6016,9 +6076,9 @@ void create_movement_history_screen(lv_obj_t *screen)
             lv_label_set_text(date, date_time);
             lv_obj_set_style_text_font(date, &banco_escolar_font_16, 0);
             lv_obj_set_style_text_color(date, lv_color_hex(MUTED), 0);
-            lv_obj_set_width(date, 286);
+            lv_obj_set_width(date, 230);
             lv_obj_set_style_text_font(date, &lv_font_montserrat_14, 0);
-            lv_obj_align(date, LV_ALIGN_TOP_RIGHT, -10, 16);
+            lv_obj_align(date, LV_ALIGN_BOTTOM_LEFT, 96, -1);
 
             const char *type_text = movement.type == StoredMovementType::ENTRY ? "Entrada" : "Salida";
             lv_obj_t *type = lv_label_create(row);
@@ -7053,6 +7113,11 @@ void setup()
         !board->configCallback(BoardConfig::STAGE_CALLBACK_POST_BOARD_DEL, sd_manager_post_board_delete) ||
         !board->init()) halt_on_error();
     if (!board->begin()) halt_on_error();
+    // EXIO5 (USB_SEL) selects the native USB path; HIGH selects the CAN path.
+    // This firmware has no CAN/TWAI use, and USB CDC is the diagnostic console.
+    auto io_expander = board->getIO_ExpanderShared();
+    auto io_expander_base = io_expander != nullptr ? io_expander->getBase() : nullptr;
+    if (io_expander_base == nullptr || !io_expander_base->digitalWrite(5, LOW)) halt_on_error();
     set_boot_progress(28, "Placa y periféricos inicializados");
     const esp_lv_adapter_config_t lvgl_config = ESP_LV_ADAPTER_DEFAULT_CONFIG(); if (esp_lv_adapter_init(&lvgl_config) != ESP_OK) halt_on_error();
     set_boot_progress(36, "Motor gráfico iniciado");
@@ -7081,14 +7146,9 @@ void setup()
     if (!capture_timer_ready || terminal_capture_ui_timer == nullptr)
         Serial.println("[DIAG1] No se pudieron crear los temporizadores de captura");
 
-    if (!PN532_ENABLED) {
-        nfc_set_state(NFC_NO_DEVICE);
-        Serial.println("[PN532] Deshabilitado temporalmente");
-    }
     wifi_manager.begin();
     boot_wifi_started_ms = millis();
     set_boot_progress(50, "Servicio Wi-Fi iniciado");
-    auto io_expander = board != nullptr ? board->getIO_ExpanderShared() : nullptr;
     set_boot_progress(56, "MicroSD: comprobando");
     sd_manager.begin(std::move(io_expander)); // Retains the same CH422G until coordinated Board teardown.
     panel_http_server.begin();
@@ -7118,7 +7178,7 @@ void setup()
     };
     if (!ota_manager.setMaintenanceHooks(maintenance_hooks))
         Serial.println("[OTA] Modo mantenimiento no disponible; las actualizaciones se rechazarían");
-    if (PN532_ENABLED) xTaskCreatePinnedToCore(nfc_task, "pn532_i2c1", 4096, nullptr, 1, &nfc_task_handle, 1);
+    if (PN532_ENABLED) xTaskCreatePinnedToCore(nfc_task, "pn532_uart2", 4096, nullptr, 1, &nfc_task_handle, 1);
 }
 
 void loop()
@@ -7191,6 +7251,8 @@ void loop()
         }
     }
     storage_manager.updateSelfTest();
-    vTaskDelay(pdMS_TO_TICKS(50));
+    // Durante una captura DIAG.1 cada vuelta envía solo un tramo pequeño y lee
+    // el ACK; con la espera normal la imagen tarda varios minutos.
+    vTaskDelay(pdMS_TO_TICKS(terminal_capture_busy() ? 1 : 50));
 }
 

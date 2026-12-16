@@ -1,0 +1,30 @@
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+#include "lvgl.h"
+#include "login_screen.h" // reuses LoginUser (id, display name, role label, optional avatar)
+
+namespace banco_ui {
+
+// Verifier supplied by the caller. The password is valid only during this synchronous call;
+// the receiver must not keep or log it. Returns true when the password is correct.
+using UserPasswordVerify = bool (*)(uint32_t user_id, const char *password, void *context);
+using UserLoginEvent = void (*)(uint32_t user_id, void *context);
+using UserLoginBack = void (*)(void *context);
+
+struct UserLoginActions {
+    UserPasswordVerify verify = nullptr;
+    UserLoginEvent accepted = nullptr; // password verified
+    UserLoginEvent locked = nullptr;   // 3 failed attempts: notify the teacher
+    UserLoginBack back = nullptr;      // left the picker without choosing
+    void *context = nullptr;
+};
+
+// Two views on one screen: a paged avatar picker (teacher first, then the rest in the
+// order given) and the 8-digit numeric password entry for the chosen user.
+// Visual component only: it stores no password and grants no access by itself.
+lv_obj_t *create_user_login_screen(lv_obj_t *screen, const LoginUser *users,
+                                   size_t user_count, UserLoginActions actions = {});
+
+} // namespace banco_ui

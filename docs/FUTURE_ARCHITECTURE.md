@@ -47,8 +47,9 @@ física se indica por separado y no se deduce de compilar.
   físicamente.
 - **IMPLEMENTADO:** `TimeManager` con NTP y zona `America/Mexico_City` usando
   `CST6`; el arranque espera sincronización con fallback no bloqueante.
-- **PREPARADO / DESHABILITADO:** lógica de lectura PN532 desarrollada, pero
-  `PN532_ENABLED=false` y el lector está desconectado. No se considera operativo.
+- **IMPLEMENTADO / VALIDACIÓN FÍSICA PENDIENTE:** lectura de UID con PN532 por UART2/HSU
+  (`Serial0`, GPIO43/44, 115200). `PN532_ENABLED=true`; el usuario confirma lector conectado.
+  La lectura aún no se ha validado en el equipo y no abre sesión ni modifica cuentas.
 - **IMPLEMENTADO / DEMO:** modelo de 13 alumnos provisionales y vistas académicas; las cuentas y movimientos monetarios usan persistencia local.
 - **IMPLEMENTADO / VALIDADO:** registrar salida y entrada manual usan `StudentAccount` y el journal transaccional; la entrada 5D se validó tras reinicio.
 - **IMPLEMENTADO / VALIDADO:** el historial guarda movimientos en LittleFS y resuelve el nombre visible desde el `student_id` persistido.
@@ -264,11 +265,9 @@ microSD. No hay implementación nueva de respaldos en esta fase.
 ## Identificación NFC
 
 El UID NFC identifica al alumno y no contiene su saldo. La lectura UID se
-desarrolló anteriormente, pero el lector está actualmente desconectado y
-`PN532_ENABLED=false`; el código no inicia I²C1 ni crea el dispositivo mientras
-esté deshabilitado. I²C1 GPIO43/44 queda reservado para una futura conexión
-separada de I²C0. El cableado, alimentación y niveles lógicos seguros siguen
-pendientes. El futuro servicio de datos buscará el `Student` correspondiente.
+implementó por UART2/HSU (`Serial0`, RX=44/TX=43, 115200) con `PN532_ENABLED=true`;
+el usuario confirma el lector conectado. La prueba solo muestra el UID en pantalla y
+consola; la validación física de la lectura sigue pendiente. El futuro servicio de datos buscará el `Student` correspondiente.
 Nunca escribir saldo o historial en la tarjeta.
 
 ## Fase 2: interfaz y navegación del alumno

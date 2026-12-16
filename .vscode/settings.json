@@ -1,0 +1,5 @@
+{
+    // PlatformIO: no rebuilding the IntelliSense index by itself (command-line builds of the UI
+    // preview kept triggering it). Rebuild by hand: "PlatformIO: Rebuild IntelliSense Index".
+    "platformio-ide.autoRebuildAutocompleteIndex": false
+}

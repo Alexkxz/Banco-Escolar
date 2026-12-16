@@ -15,3 +15,16 @@ Banco-Escolar-backup-Fase-0S.3/
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 .vscode/ipch
+
+# Datos personales de alumnos: no subir
+docs/*.xlsx
+docs/*.xls
+Imagenes/alumnos_miniaturas/
+capturas_terminal/*.bmp
+capturas_terminal/*.jpg
+capturas_terminal/historial/
+datos_sd/
+
+# Archivos locales y pesados
+__pycache__/
+arte/*/originales/

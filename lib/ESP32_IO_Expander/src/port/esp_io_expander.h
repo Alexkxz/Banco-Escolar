@@ -121,6 +121,16 @@ esp_err_t esp_io_expander_set_dir(esp_io_expander_handle_t handle, uint32_t pin_
 esp_err_t esp_io_expander_set_level(esp_io_expander_handle_t handle, uint32_t pin_num_mask, uint8_t level);
 
 /**
+ * @brief Diagnostic variant of set_level that reports mutex acquisition separately.
+ *
+ * The returned error is the raw operation result (including the underlying I2C
+ * error). Driver error logs are deferred while the operation mutex is held.
+ */
+esp_err_t esp_io_expander_set_level_with_diagnostics(esp_io_expander_handle_t handle,
+                                                      uint32_t pin_num_mask, uint8_t level,
+                                                      bool *mutex_acquired);
+
+/**
  * @brief Get the input level of a set of target IOs
  *
  * @note This function can be called whenever target IOs are in input mode or output mode

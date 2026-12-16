@@ -1,7 +1,7 @@
 /*******************************************************************************
  * Size: 16 px
  * Bpp: 4
- * Opts: --no-compress --no-prefilter --bpp 4 --size 16 --font lib\lvgl\scripts\built_in_font\DejaVuSans.ttf -r 0x20-0x7F,0xA0-0xFF,0x100-0x17F --format lvgl -o src\fonts\banco_escolar_font_16.c --force-fast-kern-format
+ * Opts: --size 16 --bpp 4 --no-compress --no-prefilter --font lib/lvgl/scripts/built_in_font/DejaVuSans.ttf -r 0x20-0x7F,0xA0-0xFF,0x100-0x17F,0x2014 --format lvgl --output src/fonts/banco_escolar_font_16.c --force-fast-kern-format
  ******************************************************************************/
 
 #ifdef LV_LVGL_H_INCLUDE_SIMPLE
@@ -2975,7 +2975,11 @@ static LV_ATTRIBUTE_LARGE_CONST const uint8_t glyph_bitmap[] = {
     0x0, 0xaf, 0xf3, 0x0, 0x15, 0xf3, 0x0, 0x4,
     0xf3, 0x0, 0x4, 0xf3, 0x0, 0x4, 0xf3, 0x0,
     0x4, 0xf3, 0x0, 0x4, 0xf3, 0x0, 0x4, 0xf3,
-    0x0, 0x4, 0xf3, 0x0
+    0x0, 0x4, 0xf3, 0x0,
+
+    /* U+2014 "—" */
+    0x3f, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xf3,
+    0x2, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x20
 };
 
 
@@ -3303,7 +3307,8 @@ static const lv_font_fmt_txt_glyph_dsc_t glyph_dsc[] = {
     {.bitmap_index = 17305, .adv_w = 134, .box_w = 8, .box_h = 12, .ofs_x = 0, .ofs_y = 0},
     {.bitmap_index = 17353, .adv_w = 175, .box_w = 11, .box_h = 15, .ofs_x = 0, .ofs_y = 0},
     {.bitmap_index = 17436, .adv_w = 134, .box_w = 8, .box_h = 13, .ofs_x = 0, .ofs_y = 0},
-    {.bitmap_index = 17488, .adv_w = 90, .box_w = 6, .box_h = 12, .ofs_x = 0, .ofs_y = 0}
+    {.bitmap_index = 17488, .adv_w = 90, .box_w = 6, .box_h = 12, .ofs_x = 0, .ofs_y = 0},
+    {.bitmap_index = 17524, .adv_w = 256, .box_w = 16, .box_h = 2, .ofs_x = 0, .ofs_y = 3}
 };
 
 /*---------------------
@@ -3321,6 +3326,10 @@ static const lv_font_fmt_txt_cmap_t cmaps[] =
     },
     {
         .range_start = 160, .range_length = 224, .glyph_id_start = 96,
+        .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
+    },
+    {
+        .range_start = 8212, .range_length = 1, .glyph_id_start = 320,
         .unicode_list = NULL, .glyph_id_ofs_list = NULL, .list_length = 0, .type = LV_FONT_FMT_TXT_CMAP_FORMAT0_TINY
     }
 };
@@ -3346,7 +3355,7 @@ static lv_font_fmt_txt_dsc_t font_dsc = {
     .cmaps = cmaps,
     .kern_dsc = NULL,
     .kern_scale = 0,
-    .cmap_num = 2,
+    .cmap_num = 3,
     .bpp = 4,
     .kern_classes = 0,
     .bitmap_format = 0,

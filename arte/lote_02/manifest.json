@@ -1,0 +1,44 @@
+[
+  {
+    "archivo": "png/prioridad_1/icono_configuracion.png",
+    "tamano": 64,
+    "original": "originales/icono_configuracion.png",
+    "descripcion": "One friendly blue cogwheel, gold central hub, clean simple silhouette"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_actualizaciones.png",
+    "tamano": 64,
+    "original": "originales/icono_actualizaciones.png",
+    "descripcion": "One electric blue cloud with a large gold downward download arrow in front, clear software update symbol"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_desarrollo.png",
+    "tamano": 64,
+    "original": "originales/icono_desarrollo.png",
+    "descripcion": "Blue desktop screen with a clearly recognizable small gold camera on its display, USB screenshot development menu. No programming text"
+  },
+  {
+    "archivo": "png/prioridad_2/icono_campana.png",
+    "tamano": 48,
+    "original": "originales/icono_campana.png",
+    "descripcion": "One simple gold notification bell, blue clapper or small accent, NO red dot and NO badge"
+  },
+  {
+    "archivo": "png/prioridad_2/icono_candado.png",
+    "tamano": 64,
+    "original": "originales/icono_candado.png",
+    "descripcion": "One closed gold padlock with blue shackle and simple navy keyhole"
+  },
+  {
+    "archivo": "png/prioridad_2/icono_advertencia.png",
+    "tamano": 64,
+    "original": "originales/icono_advertencia.png",
+    "descripcion": "One friendly rounded gold warning triangle with navy exclamation symbol, calm approachable warning"
+  },
+  {
+    "archivo": "png/prioridad_2/icono_salir.png",
+    "tamano": 40,
+    "original": "originales/icono_salir.png",
+    "descripcion": "One white open door and bold white arrow pointing outward to the right, navy outline for contrast, will appear on a red logout button. Large simple silhouette"
+  }
+]

@@ -110,6 +110,22 @@ struct SdFileInfo {
     uint64_t size_bytes = 0;
 };
 
+struct SdChipSelectDiagnostics {
+    uint32_t calls = 0;
+    uint32_t mutex_acquired = 0;
+    uint32_t mutex_not_acquired = 0;
+    uint32_t failures = 0;
+    uint32_t last_started_us = 0;
+    uint32_t last_finished_us = 0;
+    uint32_t last_duration_us = 0;
+    uint32_t max_duration_us = 0;
+    uint64_t total_duration_us = 0;
+    int last_result = 0;
+    bool last_mutex_acquired = false;
+    TaskHandle_t task = nullptr;
+    char task_name[configMAX_TASK_NAME_LEN] = {};
+};
+
 constexpr SdState sd_state_after_mount_failure(SdCardType card_type)
 {
     // CARD_UNKNOWN means the SD driver could not get a valid response from a
@@ -160,7 +176,8 @@ public:
     // Reads a file with a fixed-size buffer and forwards chunks to the callback.
     SdFileResult streamFile(const char *path, SdStreamStartCallback on_start,
                             SdStreamCallback on_chunk, void *context, bool headers_only,
-                            uint64_t &file_size_bytes, uint64_t &bytes_streamed);
+                            uint64_t &file_size_bytes, uint64_t &bytes_streamed,
+                            SdChipSelectDiagnostics *chip_select_diagnostics = nullptr);
     SdFileResult listDirectory(const char *path, std::vector<SdFileInfo> &entries);
     SdFileResult createDirectory(const char *path);
     SdFileResult writeFile(const char *path, const uint8_t *data, size_t length,
@@ -197,6 +214,10 @@ private:
     bool unmountImpl();
     bool listRoot();
     bool releaseBus();
+    static bool setExternalSdCsCallback(void *context, bool selected);
+    bool setExternalSdCs(bool selected);
+    void beginChipSelectTrace();
+    SdChipSelectDiagnostics endChipSelectTrace();
     bool initializeBus();
     SdFileResult validateAndBuildPath(const char *path, String &full_path) const;
     SdFileResult recoverWrite(const String &full_path);
@@ -228,6 +249,8 @@ private:
     uint64_t free_bytes_ = 0;
     bool filesystem_stats_available_ = false;
     size_t root_entry_count_ = 0;
+    bool chip_select_trace_active_ = false;
+    SdChipSelectDiagnostics chip_select_trace_{};
 };
 
 extern SDManager sd_manager;

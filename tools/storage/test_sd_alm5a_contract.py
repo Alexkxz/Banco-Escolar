@@ -31,7 +31,7 @@ class SdAlm5aContractTests(unittest.TestCase):
         self.assertIn("diagnostic_owner_", begin)
         self.assertIn("bytes_written += static_cast<size_t>(count)", chunk)
         self.assertIn("bytes_written != length", chunk)
-        self.assertIn("SD_MAX_EXCLUSIVE_WRITE_CHUNK_BYTES = 4096", MANAGER_CPP)
+        self.assertIn("SD_MAX_EXCLUSIVE_WRITE_CHUNK_BYTES = 16384", MANAGER_CPP)
         self.assertIn("fsync(exclusive_write_descriptor_)", finish)
         self.assertIn("close(exclusive_write_descriptor_)", finish)
         self.assertNotIn("unlink(", begin + chunk + finish)

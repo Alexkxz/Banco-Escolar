@@ -1,0 +1,35 @@
+#pragma once
+
+#include "lvgl.h"
+
+namespace banco_ui {
+
+// DISENO VISUAL: todos los textos que recibe esta pantalla son DATOS DE EJEMPLO inventados.
+// Los punteros de SystemSettingsInfo deben sobrevivir a la pantalla.
+
+enum class SystemSettingsAction : uint8_t {
+    BACK,
+    OPEN_WIFI,
+    OPEN_TIME,
+    TOGGLE_THEME,
+    OPEN_STORAGE,
+    TIMEOUT
+};
+
+struct SystemSettingsActions {
+    void (*action)(SystemSettingsAction action, void *context);
+    void *context;
+};
+
+struct SystemSettingsInfo {
+    const char *wifi_status;    // for example "Conectado a Red de ejemplo 1"
+    const char *time_status;    // for example "10 dic 2026 · 09:15"
+    bool dark_theme;            // initial theme; the switch flips it locally
+    const char *storage_status; // for example "1,2 GB usados de 8 GB"
+};
+
+// Configuracion: 2x2 menu of large cards (Wi-Fi, Hora y fecha, Tema, Almacenamiento).
+lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsInfo &info,
+                                        SystemSettingsActions actions);
+
+} // namespace banco_ui

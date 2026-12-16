@@ -1,0 +1,20 @@
+[
+  {
+    "archivo": "png/prioridad_1/avatar_alumna_128.png",
+    "tamano": 128,
+    "original": "originales/avatar_alumna_128.png",
+    "descripcion": "Alumna de primaria"
+  },
+  {
+    "archivo": "png/prioridad_1/avatar_alumno_128.png",
+    "tamano": 128,
+    "original": "originales/avatar_alumno_128.png",
+    "descripcion": "Alumno existente, copia exacta"
+  },
+  {
+    "archivo": "png/prioridad_1/avatar_maestro_128.png",
+    "tamano": 128,
+    "original": "originales/avatar_maestro_128.png",
+    "descripcion": "Docente adulto con lentes y libro"
+  }
+]

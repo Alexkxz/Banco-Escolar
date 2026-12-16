@@ -240,7 +240,13 @@
  */
 #define ESP_PANEL_BOARD_TOUCH_RST_IO            (-1)    // Reset pin, -1 if not used
 #define ESP_PANEL_BOARD_TOUCH_RST_LEVEL         (0)     // Reset active level, 0: low, 1: high
+// BANCO_TOUCH_NO_INT (diagnostic, preview only): the driver polls instead of using the GPIO4
+// interrupt. The reset sequence below still drives GPIO4 to select the I2C address.
+#ifdef BANCO_TOUCH_NO_INT
+#define ESP_PANEL_BOARD_TOUCH_INT_IO            (-1)
+#else
 #define ESP_PANEL_BOARD_TOUCH_INT_IO            (4)    // Interrupt pin, -1 if not used
+#endif
 #define ESP_PANEL_BOARD_TOUCH_INT_LEVEL         (0)     // Interrupt active level, 0: low, 1: high
 
 #endif // ESP_PANEL_BOARD_USE_TOUCH
@@ -376,7 +382,7 @@
  */
 #define ESP_PANEL_BOARD_TOUCH_PRE_BEGIN_FUNCTION(p) \
     {  \
-        constexpr gpio_num_t TP_INT = static_cast<gpio_num_t>(ESP_PANEL_BOARD_TOUCH_INT_IO); \
+        constexpr gpio_num_t TP_INT = static_cast<gpio_num_t>(4); \
         constexpr int TP_RST = 1; \
         auto board = static_cast<Board *>(p);  \
         auto expander = board->getIO_Expander()->getBase(); \

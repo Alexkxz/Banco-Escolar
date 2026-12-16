@@ -247,19 +247,23 @@ static esp_err_t write_output_reg_unlocked(esp_io_expander_handle_t handle, uint
 
     // WR-OC
     if (wr_oc_data) {
-        ESP_RETURN_ON_ERROR(
-            i2c_master_write_to_device(ch422g->i2c_num, CH422G_REG_WR_OC, &wr_oc_data, sizeof(wr_oc_data), pdMS_TO_TICKS(I2C_TIMEOUT_MS)),
-            TAG, "Write WR-OC reg failed"
-        );
+        esp_err_t ret = i2c_master_write_to_device(ch422g->i2c_num, CH422G_REG_WR_OC, &wr_oc_data,
+                                                    sizeof(wr_oc_data), pdMS_TO_TICKS(I2C_TIMEOUT_MS));
+        if (ret != ESP_OK) {
+            if (!handle->defer_error_logs) ESP_LOGE(TAG, "Write WR-OC reg failed: %s", esp_err_to_name(ret));
+            return ret;
+        }
         ch422g->regs.wr_oc = wr_oc_data;
     }
 
     // WR-IO
     if (wr_io_data) {
-        ESP_RETURN_ON_ERROR(
-            i2c_master_write_to_device(ch422g->i2c_num, CH422G_REG_WR_IO, &wr_io_data, sizeof(wr_io_data), pdMS_TO_TICKS(I2C_TIMEOUT_MS)),
-            TAG, "Write WR-IO reg failed"
-        );
+        esp_err_t ret = i2c_master_write_to_device(ch422g->i2c_num, CH422G_REG_WR_IO, &wr_io_data,
+                                                    sizeof(wr_io_data), pdMS_TO_TICKS(I2C_TIMEOUT_MS));
+        if (ret != ESP_OK) {
+            if (!handle->defer_error_logs) ESP_LOGE(TAG, "Write WR-IO reg failed: %s", esp_err_to_name(ret));
+            return ret;
+        }
         ch422g->regs.wr_io = wr_io_data;
     }
 

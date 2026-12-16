@@ -62,13 +62,17 @@ static esp_err_t set_dir_unlocked(esp_io_expander_handle_t handle, uint32_t pin_
 
 static esp_err_t set_level_unlocked(esp_io_expander_handle_t handle, uint32_t pin_num_mask, uint8_t level)
 {
-    ESP_RETURN_ON_FALSE(handle, ESP_ERR_INVALID_ARG, TAG, "Invalid handle");
+    if (!handle) return ESP_ERR_INVALID_ARG;
     if (pin_num_mask >= BIT64(VALID_IO_COUNT(handle))) {
         ESP_LOGW(TAG, "Pin num mask out of range, bit higher than %d won't work", VALID_IO_COUNT(handle) - 1);
     }
 
     uint32_t dir_reg, dir_bit;
-    ESP_RETURN_ON_ERROR(read_reg(handle, REG_DIRECTION, &dir_reg), TAG, "Read direction reg failed");
+    esp_err_t ret = read_reg(handle, REG_DIRECTION, &dir_reg);
+    if (ret != ESP_OK) {
+        if (!handle->defer_error_logs) ESP_LOGE(TAG, "Read direction reg failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
 
     uint8_t io_count = VALID_IO_COUNT(handle);
     /* Check every target pin's direction, must be in output mode */
@@ -79,7 +83,7 @@ static esp_err_t set_level_unlocked(esp_io_expander_handle_t handle, uint32_t pi
             if ((dir_bit && handle->config.flags.dir_out_bit_zero) || (!dir_bit && !handle->config.flags.dir_out_bit_zero)) {
                 /* 1. 1 && Set 1 to input */
                 /* 2. 0 && Set 0 to input */
-                ESP_LOGE(TAG, "Pin[%d] can't set level in input mode", i);
+                if (!handle->defer_error_logs) ESP_LOGE(TAG, "Pin[%d] can't set level in input mode", i);
                 return ESP_ERR_INVALID_STATE;
             }
         }
@@ -87,7 +91,11 @@ static esp_err_t set_level_unlocked(esp_io_expander_handle_t handle, uint32_t pi
 
     uint32_t output_reg, temp;
     /* Read the current output level */
-    ESP_RETURN_ON_ERROR(read_reg(handle, REG_OUTPUT, &output_reg), TAG, "Read Output reg failed");
+    ret = read_reg(handle, REG_OUTPUT, &output_reg);
+    if (ret != ESP_OK) {
+        if (!handle->defer_error_logs) ESP_LOGE(TAG, "Read output reg failed: %s", esp_err_to_name(ret));
+        return ret;
+    }
     temp = output_reg;
     /* Set expected output level */
     if ((level && !handle->config.flags.output_high_bit_zero) || (!level && handle->config.flags.output_high_bit_zero)) {
@@ -101,7 +109,11 @@ static esp_err_t set_level_unlocked(esp_io_expander_handle_t handle, uint32_t pi
     }
     /* Write to reg only when different */
     if (output_reg != temp) {
-        ESP_RETURN_ON_ERROR(write_reg(handle, REG_OUTPUT, output_reg), TAG, "Write Output reg failed");
+        ret = write_reg(handle, REG_OUTPUT, output_reg);
+        if (ret != ESP_OK) {
+            if (!handle->defer_error_logs) ESP_LOGE(TAG, "Write output reg failed: %s", esp_err_to_name(ret));
+            return ret;
+        }
     }
 
     return ESP_OK;
@@ -241,6 +253,22 @@ esp_err_t esp_io_expander_set_level(esp_io_expander_handle_t handle, uint32_t pi
     esp_err_t ret = esp_io_expander_operation_begin(handle);
     if (ret != ESP_OK) return ret;
     ret = set_level_unlocked(handle, pin_num_mask, level);
+    esp_io_expander_operation_end(handle);
+    return ret;
+}
+
+esp_err_t esp_io_expander_set_level_with_diagnostics(esp_io_expander_handle_t handle,
+                                                      uint32_t pin_num_mask, uint8_t level,
+                                                      bool *mutex_acquired)
+{
+    if (mutex_acquired != NULL) *mutex_acquired = false;
+    esp_err_t ret = esp_io_expander_operation_begin(handle);
+    if (ret != ESP_OK) return ret;
+
+    if (mutex_acquired != NULL) *mutex_acquired = true;
+    handle->defer_error_logs = true;
+    ret = set_level_unlocked(handle, pin_num_mask, level);
+    handle->defer_error_logs = false;
     esp_io_expander_operation_end(handle);
     return ret;
 }

@@ -2,16 +2,17 @@
 
 ## Estado actual
 
-`PN532_ENABLED = false` en `src/main.cpp`. El lector está reportado físicamente desconectado; mientras siga así, el selector Waveshare permanece en UART1, no se inicia I²C1 ni se construye el objeto Adafruit PN532. No uses GPIO43/44 ni actives PN532 fuera de una fase explícita.
+`PN532_ENABLED = true` para la prueba NFC.2. El usuario confirmó el lector conectado al encabezado UART2, TX/RX cruzados, alimentación conectada y selectores del lector en modo UART. La lectura aún no se ha validado físicamente.
 
-## Diseño previsto
+## Prueba UART/HSU
 
-Se prevé Adafruit PN532 1.3.4 por I²C1 separado: GPIO43 SDA, GPIO44 SCL. I²C0 ya atiende GT911/CH422G; PN532 suele usar dirección 0x24, en conflicto con CH422G. La tarjeta solo debe aportar UID: nunca guardar saldo ni historial en ella. El UID se vinculará a `student_id` estable.
+Adafruit PN532 1.3.4 usa su constructor `HardwareSerial` y HSU a 115200 baudios. En la Waveshare Rev. 1.2, el conector rotulado UART2 selecciona los pines UART0 físicos: GPIO43 es ESP_TXD y GPIO44 ESP_RXD; por eso el firmware usa `Serial0` con RX=44/TX=43, no `Serial2`. `Serial` queda en USB Serial/JTAG con `ARDUINO_USB_CDC_ON_BOOT=1`.
 
-## Fallos históricos que no deben repetirse
+El CH422G EXIO5 (`USB_SEL`) se fija a LOW para conectar el USB nativo; HIGH selecciona el camino CAN. El firmware actual no inicializa CAN/TWAI, así que durante esta prueba ese camino queda indisponible. La tarjeta solo aporta UID: esta prueba lo presenta en pantalla y consola; no abre sesiones ni modifica cuentas, saldos o movimientos.
 
-- Inicializar `pn532_wire.begin(43,44,...)` mientras esos pines están asociados a UART alteró el monitor Serial.
-- En Adafruit PN532 1.3.4, usar el constructor global con pines `-1` terminó pasando 255 y reportó `Invalid IO 255`.
-- Mantener la construcción e inicio del bus dentro de una condición habilitada; cuando está desactivado, no debe existir construcción global que produzca efectos.
+## Consideraciones
 
-La alimentación y niveles lógicos del módulo no están cerrados. Antes de una conexión física, verifica la especificación exacta de la placa PN532; no prescribas 5 V automáticamente. No reutilices los pines UART ni I²C0.
+- El constructor HSU de Adafruit llama `pinMode()` para RESET incluso cuando recibe `-1`. La copia local de Adafruit PN532 1.3.4 omite ese `pinMode()` si RESET no está conectado, evitando el pin inválido 255.
+- Mantener la construcción del lector dentro de la tarea habilitada; no crear el objeto globalmente.
+
+La prueba no verifica por sí misma niveles eléctricos ni el modo del módulo; esos estados se toman del reporte del usuario. No conecta el PN532 a I²C ni usa GPIO43/44 como SDA/SCL.

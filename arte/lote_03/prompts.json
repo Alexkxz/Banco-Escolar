@@ -1,0 +1,14 @@
+{
+  "avatar_alumna_128": {
+    "referencia": "arte/lote_01/originales/avatar_generico_128.png",
+    "prompt": "Use case: precise-object-edit. Banco Escolar avatar family, PNG UI asset for 128x128 final output. Input image: style and school uniform reference, not a real person. Create a matching PRIMARY SCHOOL GIRL counterpart to the attached boy. Preserve the same friendly face design, eye style, warm skin tone, smiling expression, head-to-bust proportions, same electric-blue school polo, teal collar, gold sleeve trim, small gold shield with navy bank building emblem, and bold dark-navy rounded linework. Change the hair to a simple dark navy shoulder-length schoolgirl hairstyle with a small teal hair accessory. Same frontal bust crop and scale. Do not add book or props. Maintain coherent electric blue #2389E8, navy #142B49, teal #11CBB9 and gold #F5BE3D palette. Flat polished friendly cartoon with slight bevel, minimum detail, legible on pale and navy UI backgrounds. One centered bust only, square canvas with 7 percent transparent margin. Actual alpha transparent background. No circle frame, border frame, text, watermark, labels, scene, backdrop, external shadow or extra people."
+  },
+  "avatar_alumno_128": {
+    "metodo": "Copia exacta; sin generación ni remuestreo",
+    "origen": "arte/lote_01/png/prioridad_2/avatar_generico_128.png"
+  },
+  "avatar_maestro_128": {
+    "referencia": "arte/lote_01/originales/avatar_generico_128.png",
+    "prompt": "Use case: precise-object-edit. Banco Escolar avatar family, PNG UI asset for 128x128 final output. Input image: style and school uniform reference, not a real person. Create a clearly ADULT friendly SCHOOL TEACHER avatar matching the attached school's illustration style. Front facing head and shoulders, mature face, neat short navy hair, simple glasses, calm welcoming smile, electric-blue collared shirt with teal details and small gold accents; holding a small gold-and-teal book at chest. Adult facial and shoulder proportions must distinguish the teacher from the child. No beard needed. Match bold navy rounded outlines, face rendering, clean simple shapes and restrained highlights. No schoolchild uniform badge needed. Maintain coherent electric blue #2389E8, navy #142B49, teal #11CBB9 and gold #F5BE3D palette. Flat polished friendly cartoon with slight bevel, minimum detail, legible on pale and navy UI backgrounds. One centered bust only, square canvas with 7 percent transparent margin. Actual alpha transparent background. No circle frame, border frame, text, watermark, labels, scene, backdrop, external shadow or extra people."
+  }
+}

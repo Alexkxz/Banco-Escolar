@@ -1,0 +1,23 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/avatar_alumna_128.png",
+        "ancho":  128,
+        "alto":  128,
+        "pixeles_transparentes":  8875,
+        "bytes":  18314
+    },
+    {
+        "archivo":  "png/prioridad_1/avatar_alumno_128.png",
+        "ancho":  128,
+        "alto":  128,
+        "pixeles_transparentes":  9079,
+        "bytes":  17628
+    },
+    {
+        "archivo":  "png/prioridad_1/avatar_maestro_128.png",
+        "ancho":  128,
+        "alto":  128,
+        "pixeles_transparentes":  9366,
+        "bytes":  19557
+    }
+]

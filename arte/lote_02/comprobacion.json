@@ -1,0 +1,51 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/icono_configuracion.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1997,
+        "bytes":  5363
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_actualizaciones.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2586,
+        "bytes":  4433
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_desarrollo.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1519,
+        "bytes":  7164
+    },
+    {
+        "archivo":  "png/prioridad_2/icono_campana.png",
+        "ancho":  48,
+        "alto":  48,
+        "pixeles_transparentes":  1399,
+        "bytes":  2617
+    },
+    {
+        "archivo":  "png/prioridad_2/icono_candado.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2289,
+        "bytes":  4318
+    },
+    {
+        "archivo":  "png/prioridad_2/icono_advertencia.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2445,
+        "bytes":  4083
+    },
+    {
+        "archivo":  "png/prioridad_2/icono_salir.png",
+        "ancho":  40,
+        "alto":  40,
+        "pixeles_transparentes":  824,
+        "bytes":  2208
+    }
+]

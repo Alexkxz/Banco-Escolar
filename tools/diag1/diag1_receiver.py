@@ -67,11 +67,16 @@ def encode_frame(kind: int, capture_id: int, payload: bytes = b"", *,
 def read_exact(port, count: int, deadline: float) -> bytes:
     result = bytearray()
     while len(result) < count:
-        if time.monotonic() >= deadline:
+        expired = time.monotonic() - deadline
+        if expired >= 5.0:
             raise TransferTimeout("Timeout: transferencia incompleta")
         block = port.read(count - len(result))
         if block:
             result.extend(block)
+        elif expired >= 0:
+            # Only give up on silence: cutting a frame that is still arriving
+            # would discard it (the start of a capture can land on a deadline).
+            raise TransferTimeout("Timeout: transferencia incompleta")
         else:
             time.sleep(0.001)
     return bytes(result)
@@ -347,7 +352,8 @@ def receive_capture(port, mode: str, output_dir: Path, *, timeout: float = 25.0,
         try:
             status = read_frame(port, 1.5)
             if status.kind == STATUS:
-                print(status.payload.decode("utf-8", errors="replace"))
+                metrics["device_status"] = status.payload.decode("utf-8", errors="replace")
+                print(metrics["device_status"])
         except TransferTimeout:
             pass
         metrics["result"] = "verified"

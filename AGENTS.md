@@ -1,11 +1,13 @@
 # Banco Escolar: reglas del repositorio
 
+- Lee primero `memoria.md` (estado, trabajo inconcluso y procedimientos para retomar).
+- Trabaja por etapas o bloques definidos con el usuario. Al cerrar cada bloque, avísale y actualiza `memoria.md` (solo tu área y la bitácora), no en cada paso. Si llevas mucho sin actualizarla o la conversación se alarga, pregunta: "¿Deseas actualizar la memoria?".
 - Para tareas de Banco Escolar, incluida la arquitectura del Panel Maestro y la sincronización, consulta la Skill `.agents/skills/banco-escolar/SKILL.md` y las referencias pertinentes.
 - Ejecuta BUILD y reporta el resultado antes de cualquier carga. No ejecutes Upload ni Upload and Monitor sin autorización explícita.
 - No inventes pines, estado físico del hardware, UIDs NFC, datos académicos ni resultados de prueba.
 - No cambies GT911/I²C0 ni RGB/PSRAM/buffers solo para ocultar warnings conocidos; investiga en una fase específica.
 - En firmware normal conserva desactivados los tests de rendimiento, `STORAGE_SELF_TEST` y `STORAGE_ALLOW_ONE_TIME_FORMAT`.
-- Mantén `PN532_ENABLED=false` hasta una fase NFC autorizada y verificación de cableado/alimentación seguros.
+- El PN532 está conectado por UART2/HSU (`Serial0`, GPIO43/44) y `PN532_ENABLED=true` para la prueba de lectura de UID. No lo pases a I²C ni reutilices GPIO43/44 sin una fase autorizada; la tarjeta solo aporta UID.
 - No incluyas ni imprimas contraseñas, tokens, API keys u otros secretos.
 
 ## Cierre de procesos y conexiones temporales

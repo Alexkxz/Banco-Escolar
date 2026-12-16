@@ -43,3 +43,8 @@ Configurar actividad mantiene dos columnas: número y recompensa a la izquierda;
 El resumen se distribuye en cuatro bloques (Actividad, Tiempo, Recompensa y Alumnos). Seleccionar alumnos conserva la lista desplazable y la selección múltiple; las filas dan espacio al nombre y muestran grado/grupo con el ordinal español. Configuración preparada repite los cuatro bloques y conserva los avisos de que la actividad no se guarda ni inicia. Los colores proceden de la paleta común para LIGHT y DARK; no se añaden animaciones ni cambia ActivityDraft o sus validaciones.
 
 La suspensión de timeout de la Fase 5E.1A se conserva en todas las pantallas del contexto Maestro.
+
+
+## Rediseño `src/ui/` y vista previa (sin integrar)
+
+`src/ui/` (auth, shared, system, teacher) contiene el rediseño nuevo: Bienvenida, Login, PIN, Menú Maestro, Cuentas, Tarjetas NFC, Finanzas, OTA, Almacenamiento y Configuración. **`src/main.cpp` no incluye estos módulos**: solo los compila el perfil `platformio.preview.ini` junto con `tools/display/preview_main.cpp`, con acciones desconectadas y banner de previsualización. El firmware normal sigue usando las pantallas de `main.cpp`. Ver `tools/display/README.md`. Integrarlo es una fase pendiente.

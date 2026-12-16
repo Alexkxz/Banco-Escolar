@@ -2,7 +2,7 @@
 
 ## Wi-Fi
 
-`WiFiManager` opera en `WIFI_STA`, usa scan asíncrono, elimina SSID duplicados conservando la señal más fuerte y ordena resultados por RSSI. Redes abiertas se conectan sin contraseña; las protegidas usan teclado LVGL. Los datos persistidos viven en Preferences, namespace `banco_wifi`, keys `ssid` y `password`; el gestor confirma conexión y guardado antes de conservar las nuevas credenciales. No imprimas contraseñas en Serial ni las documentes aquí.
+`WiFiManager` opera en `WIFI_STA`, usa scan asíncrono, elimina SSID duplicados conservando la señal más fuerte y ordena resultados por RSSI. Redes abiertas se conectan sin contraseña; las protegidas usan teclado LVGL. Hasta ocho perfiles se guardan en Preferences, namespace `banco_wifi`, con `count` y pares indexados `nN_s`/`nN_p`. Los perfiles solo se guardan o actualizan tras conexión confirmada. Las claves heredadas `ssid`/`password` se migran al perfil cero y solo se eliminan después de verificar la nueva copia. La UI permite olvidar un perfil o todos. No imprimas contraseñas en Serial ni las documentes aquí.
 
 `src/network/wifi_credentials.h` es configuración de ejemplo y debe permanecer sin credenciales no vacías. La conexión Wi-Fi ya fue reportada físicamente validada; una compilación no vuelve a validar acceso al punto de acceso.
 

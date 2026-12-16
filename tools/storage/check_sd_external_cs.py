@@ -30,13 +30,17 @@ def body(source: str, signature: str) -> str:
     raise AssertionError(f"unclosed function: {signature}")
 
 
-select = body(DRIVER, "bool sdSelectCard(uint8_t pdrv)")
+select = body(DRIVER, "bool sdSelectCard(uint8_t pdrv, sd_status_trace_t *trace")
 deselect = body(DRIVER, "void sdDeselectCard(uint8_t pdrv)")
 init = body(DRIVER, "uint8_t sdcard_init_external_cs(")
 manager_begin = body(MANAGER, "bool SDManager::begin(")
 initialize_bus = body(MANAGER, "bool SDManager::initializeBus(")
 release_bus = body(MANAGER, "bool SDManager::releaseBus(")
-cs_callback = body(MANAGER, "bool set_external_sd_cs(")
+cs_callback = body(MANAGER, "bool SDManager::setExternalSdCs(bool selected)")
+status_wait = body(DRIVER, "bool sdWait(")
+status_command = body(DRIVER, "char sdCommand(")
+status_transaction = body(DRIVER, "char sdTransaction(")
+status_check = body(DRIVER, "DSTATUS ff_sd_status(")
 disk_write = body(DRIVER, "DRESULT ff_sd_write(")
 write_file = body(MANAGER, "SdFileResult SDManager::writeFile(const char *path, const uint8_t *data")
 read_file = body(MANAGER, "SdFileResult SDManager::readFile(")
@@ -63,13 +67,22 @@ assert "sdcard_init(" not in MANAGER and "SD_SPI_CS_GPIO" not in MANAGER
 assert "card->chip_select.configure(cs_callback, cs_context)" in init
 assert "callback_(context_, true)" in body(SELECTOR, "bool select()")
 assert "callback_(context_, false)" in body(SELECTOR, "bool deselect()")
-assert select.index("chip_select.select()") < select.index("sdWait(pdrv, 500)")
+assert select.index("chip_select.select()") < select.index("sdWait(pdrv, 500, trace)")
 assert "sdDeselectCard(pdrv);" in select[select.index("if (!s)") :]
 assert "card->chip_select.deselect()" in deselect and "card->cs_error = true" in deselect
-assert "set_external_sd_cs, expander_" in initialize_bus
+assert "setExternalSdCsCallback, this" in initialize_bus
 assert "expander_->digitalWrite(SD_CS_EXIO, HIGH)" in initialize_bus
 assert "expander_->digitalWrite(SD_CS_EXIO, HIGH)" in release_bus
 assert "selected ? LOW : HIGH" in cs_callback
+assert "digitalWriteWithDiagnostics" in cs_callback
+assert "trace->wait_response" in status_wait and "trace->wait_ok" in status_wait
+assert "trace->select_ok" in select and "trace->select_attempted" in select
+assert "trace->cmd13_r1" in status_command and "cmd == SEND_STATUS" in status_command
+assert "sdCommand(pdrv, cmd, arg, resp, trace)" in status_transaction
+assert "sdTransaction(pdrv, SEND_STATUS, 0, NULL, &trace)" in status_check
+assert "trace.cs_error_before" in status_check and "trace.card_status_after" in status_check
+assert "[SD-STATUS]" in status_check
+assert status_check.index("  }\n  if (result & STA_NOINIT)") < status_check.index('log_e("[SD-STATUS]')
 assert "SD_FORMAT_IF_EMPTY = false" in MANAGER
 assert "sdWriteSectors(" in disk_write and "sdWriteSector(" in disk_write
 assert "card->cs_error" in disk_write and "RES_NOTRDY" in disk_write
@@ -185,6 +198,7 @@ assert 'validate_sd_path("data//file")' in PATHS
 
 print("PASS: CS se activa antes de esperar/transmitir y se libera tras timeout/error.")
 print("PASS: el driver no configura ni escribe un GPIO para CS (incluido GPIO 255).")
+print("PASS: SD-STATUS captura seleccion, espera, R1, estado y tipo fuera del mutex SPI.")
 print("PASS: CH422G reutilizado; montaje persistente sin formato automático.")
 print("PASS: API FAT con rutas relativas, lectura/listado y operaciones de archivo.")
 print("PASS: escritura temporal con sincronización, respaldo y recuperación por ruta.")

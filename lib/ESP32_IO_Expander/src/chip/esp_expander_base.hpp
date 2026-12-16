@@ -202,6 +202,9 @@ public:
      */
     bool digitalWrite(uint8_t pin, uint8_t value);
 
+    /** Diagnostic form of digitalWrite; reports the raw driver error and whether its mutex was acquired. */
+    esp_err_t digitalWriteWithDiagnostics(uint8_t pin, uint8_t value, bool &mutex_acquired);
+
     /**
      * @brief Read pin level
      *

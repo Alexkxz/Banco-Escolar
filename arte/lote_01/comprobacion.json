@@ -1,0 +1,205 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/moneda_aureo_32.png",
+        "ancho":  32,
+        "alto":  32,
+        "pixeles_transparentes":  482,
+        "bytes":  1914
+    },
+    {
+        "archivo":  "png/prioridad_1/moneda_aureo_48.png",
+        "ancho":  48,
+        "alto":  48,
+        "pixeles_transparentes":  1117,
+        "bytes":  3497
+    },
+    {
+        "archivo":  "png/prioridad_1/moneda_aureo_96.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  4616,
+        "bytes":  10186
+    },
+    {
+        "archivo":  "png/prioridad_1/alcancia_128.png",
+        "ancho":  128,
+        "alto":  128,
+        "pixeles_transparentes":  8867,
+        "bytes":  16922
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_mi_cuenta.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2447,
+        "bytes":  4463
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_registrar_entrada.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2206,
+        "bytes":  5838
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_mi_progreso.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2558,
+        "bytes":  4219
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_registrar_salida.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2355,
+        "bytes":  5382
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_mis_metas.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2354,
+        "bytes":  5863
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_logros.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2105,
+        "bytes":  5653
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_actividades.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1852,
+        "bytes":  4856
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_alumnos.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2125,
+        "bytes":  6886
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_finanzas.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2623,
+        "bytes":  4647
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_tarjetas_nfc.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2059,
+        "bytes":  5531
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_01.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2636,
+        "bytes":  8414
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_02.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2866,
+        "bytes":  7381
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_03.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2786,
+        "bytes":  7924
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_04.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2714,
+        "bytes":  7726
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_05.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2992,
+        "bytes":  6686
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_06.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2630,
+        "bytes":  8082
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_07.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  3173,
+        "bytes":  6458
+    },
+    {
+        "archivo":  "png/prioridad_2/medalla_08.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2435,
+        "bytes":  8685
+    },
+    {
+        "archivo":  "png/prioridad_2/avatar_generico_128.png",
+        "ancho":  128,
+        "alto":  128,
+        "pixeles_transparentes":  9079,
+        "bytes":  17628
+    },
+    {
+        "archivo":  "png/prioridad_2/icono_tarjeta_nfc.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  4706,
+        "bytes":  13214
+    },
+    {
+        "archivo":  "png/prioridad_2/icono_usuario_clave.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  5119,
+        "bytes":  10892
+    },
+    {
+        "archivo":  "png/prioridad_3/icono_wifi.png",
+        "ancho":  48,
+        "alto":  48,
+        "pixeles_transparentes":  1517,
+        "bytes":  2985
+    },
+    {
+        "archivo":  "png/prioridad_3/icono_hora.png",
+        "ancho":  48,
+        "alto":  48,
+        "pixeles_transparentes":  993,
+        "bytes":  4173
+    },
+    {
+        "archivo":  "png/prioridad_3/icono_tema.png",
+        "ancho":  48,
+        "alto":  48,
+        "pixeles_transparentes":  1169,
+        "bytes":  4144
+    },
+    {
+        "archivo":  "png/prioridad_3/icono_almacenamiento.png",
+        "ancho":  48,
+        "alto":  48,
+        "pixeles_transparentes":  1266,
+        "bytes":  2543
+    }
+]
