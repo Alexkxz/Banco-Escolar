@@ -425,7 +425,7 @@ void render_records(State *s)
         lv_obj_set_style_text_font(pencil, &lv_font_montserrat_16, 0);
         lv_obj_set_pos(pencil, 710, 12);
     }
-    if (s->rec_count == 0) add_label(c, "Todav\xC3\xADa no hay registros. Usa \"Agregar nuevo\".", COLOR_MUTED, 24, 220, 752);
+    if (s->rec_count == 0) add_label(c, "Todav\xC3\xAD" "a no hay registros. Usa \"Agregar nuevo\".", COLOR_MUTED, 24, 220, 752);
     add_button(s, c, "Atr\xC3\xA1s", 24, 400, 160, 44, BLUE_SOLID, BLUE_PRESSED, data_of(A_BACK));
     add_pager(s, c, s->rec_count);
 }

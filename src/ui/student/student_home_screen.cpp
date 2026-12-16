@@ -196,9 +196,12 @@ void add_balance_card(lv_obj_t *screen, const StudentHomeInfo &info, StudentHome
     lv_obj_set_style_border_width(avatar, 3, 0);
     lv_obj_set_style_border_color(avatar, lv_color_hex(COLOR_BLUE), 0);
     lv_obj_clear_flag(avatar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *picture = lv_img_create(avatar); // art avatar until the SD photo / gender field exists
-    lv_img_set_src(picture, &art::avatar_alumno_128);
-    lv_img_set_zoom(picture, static_cast<uint16_t>(256 * 74 / 128));
+    lv_obj_t *picture = lv_img_create(avatar); // the SD photo, or the art avatar without one
+    const lv_img_dsc_t *source = info.photo != nullptr && info.photo->header.w > 0
+                                     ? info.photo : &art::avatar_alumno_128;
+    lv_img_set_src(picture, source);
+    lv_img_set_zoom(picture, static_cast<uint16_t>(256 * 74 / source->header.w));
+    if (info.photo != nullptr) lv_obj_set_style_clip_corner(avatar, true, 0);
     lv_obj_center(picture);
     lv_obj_clear_flag(picture, LV_OBJ_FLAG_CLICKABLE);
 

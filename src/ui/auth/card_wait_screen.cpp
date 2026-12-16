@@ -1,6 +1,7 @@
 #include "card_wait_screen.h"
 
 #include <new>
+#include <string.h>
 
 #include "../art/art_images.h"
 #include "../shared/ui_theme.h"
@@ -32,6 +33,8 @@ struct CardWaitState {
     uint32_t last_seconds = 0;
     bool finished = false;
 };
+
+CardWaitState *s_open = nullptr;  // the screen on display
 
 void set_ring_color(CardWaitState *state, uint32_t color)
 {
@@ -86,7 +89,7 @@ void set_mode(CardWaitState *state, Mode mode)
         lv_label_set_text(state->badge_label, "!");
         lv_obj_set_style_text_font(state->badge_label, ui_title_font(), 0);
         lv_obj_set_style_text_color(state->badge_label, lv_color_hex(COLOR_RED), 0);
-        lv_label_set_text(state->title, "Tarjeta no registrada");
+        lv_label_set_text(state->title, "Tarjeta no registrada"); // caller may replace it
         lv_label_set_text(state->detail, "Volviendo al inicio...");
     } else {
         set_ring_color(state, COLOR_GREEN);
@@ -96,7 +99,7 @@ void set_mode(CardWaitState *state, Mode mode)
         lv_obj_set_style_text_font(state->badge_label, &lv_font_montserrat_26, 0);
         lv_obj_set_style_text_color(state->badge_label, lv_color_hex(COLOR_GREEN), 0);
         lv_label_set_text(state->title, "\xC2\xA1" "Tarjeta le\xC3\xAD" "da!");
-        lv_label_set_text(state->detail, "Alumno de ejemplo \xC2\xB7 entrando (demo)");
+        lv_label_set_text(state->detail, "Alumno de ejemplo \xC2\xB7 entrando (demo)"); // caller may replace it
     }
 }
 
@@ -123,7 +126,7 @@ void timer_cb(lv_timer_t *timer)
         const uint32_t seconds = (remaining + 999U) / 1000U;
         if (seconds != state->last_seconds) set_seconds_text(state, seconds);
     } else if (elapsed >= RESULT_MS) {
-        finish(state, state->mode == Mode::CARD_READ ? CardWaitAction::DEMO_CARD_READ
+        finish(state, state->mode == Mode::CARD_READ ? CardWaitAction::CARD_READ
                                                      : CardWaitAction::BACK_TO_START);
     }
 }
@@ -144,6 +147,7 @@ void free_state_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_DELETE) return;
     auto *state = static_cast<CardWaitState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
+    if (s_open == state) s_open = nullptr;
     if (state->timer != nullptr) lv_timer_del(state->timer);
     state->~CardWaitState();
     lv_mem_free(state);
@@ -180,7 +184,9 @@ lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions)
 {
     if (screen == nullptr) return nullptr;
     style_screen(screen);
-    create_page_heading(screen, "Con tarjeta", "Lector NFC \xC2\xB7 vista de dise\xC3\xB1o");
+    create_page_heading(screen, actions.title != nullptr ? actions.title : "Con tarjeta",
+                        actions.subtitle != nullptr ? actions.subtitle
+                                                    : "Lector NFC \xC2\xB7 vista de dise\xC3\xB1o");
 
     void *memory = lv_mem_alloc(sizeof(CardWaitState));
     if (memory == nullptr) return screen;
@@ -252,8 +258,35 @@ lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions)
 
     set_seconds_text(state, WAIT_WINDOW_MS / 1000U);
     set_mode(state, Mode::WAITING);
+    if (!actions.demo) {
+        lv_obj_add_flag(state->demo_missing, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(state->demo_read, LV_OBJ_FLAG_HIDDEN);
+    }
+    s_open = state;
     state->timer = lv_timer_create(timer_cb, 50, state);
     return screen;
+}
+
+void card_wait_show_accepted(const char *title, const char *detail)
+{
+    if (s_open == nullptr || s_open->finished || s_open->mode != Mode::WAITING) return;
+    set_mode(s_open, Mode::CARD_READ);
+    if (title != nullptr) lv_label_set_text(s_open->title, title);
+    if (detail != nullptr) lv_label_set_text(s_open->detail, detail);
+}
+
+void card_wait_show_rejected(const char *title)
+{
+    if (s_open == nullptr || s_open->finished || s_open->mode != Mode::WAITING) return;
+    set_mode(s_open, Mode::NOT_REGISTERED);
+    if (title != nullptr) lv_label_set_text(s_open->title, title);
+}
+
+void card_wait_set_reader_ready(bool ready)
+{
+    if (s_open == nullptr || s_open->finished || s_open->mode != Mode::WAITING) return;
+    const char *text = ready ? "Acerca tu tarjeta" : "Lector no detectado";
+    if (strcmp(lv_label_get_text(s_open->title), text) != 0) lv_label_set_text(s_open->title, text);
 }
 
 } // namespace banco_ui

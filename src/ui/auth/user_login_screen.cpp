@@ -31,8 +31,10 @@ struct LoginState {
     size_t selected = 0;
     char digits[PASSWORD_LENGTH + 1] = {};
     uint8_t length = 0;
-    uint8_t failures = 0;
     uint32_t lock_remaining = 0;
+    bool creating = false;                 // choosing a new password
+    bool confirming = false;               // second time
+    char first[PASSWORD_LENGTH + 1] = {};
 
     lv_obj_t *title = nullptr;
     lv_obj_t *leave_label = nullptr;
@@ -51,6 +53,19 @@ struct LoginState {
     lv_obj_t *keys = nullptr;
     lv_timer_t *timer = nullptr;
 };
+
+// Kept outside the screen so that leaving it does not reset them.
+uint8_t s_failures = 0;
+bool s_locked = false;
+uint32_t s_lock_started = 0;
+
+uint32_t lock_seconds_left()
+{
+    if (!s_locked) return 0;
+    const uint32_t elapsed = lv_tick_elaps(s_lock_started);
+    if (elapsed >= LOCK_SECONDS * 1000U) { s_locked = false; s_failures = 0; return 0; }
+    return (LOCK_SECONDS * 1000U - elapsed + 999U) / 1000U;
+}
 
 struct KeyContext { LoginState *state; char key; };
 struct TileContext { LoginState *state; size_t index; };
@@ -96,8 +111,11 @@ lv_obj_t *make_avatar(lv_obj_t *parent, const LoginUser &user, size_t index, lv_
     lv_obj_set_style_border_width(avatar, 3, 0);
     lv_obj_clear_flag(avatar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     if (user.avatar != nullptr) {
+        lv_obj_set_style_clip_corner(avatar, true, 0); // square photo inside the circle
         lv_obj_t *image = lv_img_create(avatar);
         lv_img_set_src(image, user.avatar);
+        if (user.avatar->header.w > 0)
+            lv_img_set_zoom(image, static_cast<uint16_t>(256 * (size - 6) / user.avatar->header.w));
         lv_obj_center(image);
         lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
     } else if (index != 0) { // students without their own picture: the generic art avatar
@@ -168,10 +186,9 @@ void lock_tick(lv_timer_t *timer)
 {
     auto *state = static_cast<LoginState *>(timer->user_data);
     if (state == nullptr) return;
-    if (state->lock_remaining > 0) --state->lock_remaining;
+    state->lock_remaining = lock_seconds_left();
     if (state->lock_remaining == 0) {
         lv_timer_pause(timer);
-        state->failures = 0;
         set_keys_enabled(state, true);
         set_message(state, "Ya puedes intentar de nuevo", COLOR_MUTED);
         return;
@@ -184,25 +201,54 @@ void submit(LoginState *state)
     const LoginUser &user = state->users[state->selected];
     char password[PASSWORD_LENGTH + 1];
     memcpy(password, state->digits, sizeof(password));
+    if (state->creating) {
+        if (!state->confirming) {
+            memcpy(state->first, password, sizeof(state->first));
+            memset(password, 0, sizeof(password));
+            state->confirming = true;
+            clear_entry(state);
+            set_message(state, "Escr\xC3\xAD" "bela otra vez", COLOR_MUTED);
+            return;
+        }
+        const bool same = memcmp(state->first, password, sizeof(password)) == 0;
+        const bool saved = same && state->actions.create_password(user.user_id, password,
+                                                                  state->actions.context);
+        memset(password, 0, sizeof(password));
+        memset(state->first, 0, sizeof(state->first));
+        state->confirming = false;
+        clear_entry(state);
+        if (!saved) {
+            set_message(state, same ? "No se pudo guardar. Intenta de nuevo"
+                                    : "No coinciden. Empieza de nuevo", COLOR_RED);
+            return;
+        }
+        set_message(state, "Clave guardada", COLOR_GREEN);
+        if (state->actions.accepted != nullptr)
+            state->actions.accepted(user.user_id, state->actions.context);
+        return;
+    }
     const bool ok = state->actions.verify != nullptr &&
                     state->actions.verify(user.user_id, password, state->actions.context);
     memset(password, 0, sizeof(password));
     if (ok) {
-        state->failures = 0;
+        s_failures = 0;
         memset(state->digits, 0, sizeof(state->digits));
         state->length = 0;
         paint_dots(state, COLOR_GREEN);
-        set_message(state, "Clave correcta (demo) \xC2\xB7 no se inicia sesi\xC3\xB3n", COLOR_GREEN);
+        set_message(state, state->actions.demo
+            ? "Clave correcta (demo) \xC2\xB7 no se inicia sesi\xC3\xB3n" : "Clave correcta", COLOR_GREEN);
         // Last use of `state`: accepted() may replace the screen.
         if (state->actions.accepted != nullptr)
             state->actions.accepted(user.user_id, state->actions.context);
         return;
     }
-    ++state->failures;
+    ++s_failures;
     paint_dots(state, COLOR_RED);
     memset(state->digits, 0, sizeof(state->digits));
     state->length = 0;
-    if (state->failures >= MAX_ATTEMPTS) {
+    if (s_failures >= MAX_ATTEMPTS) {
+        s_locked = true;
+        s_lock_started = lv_tick_get();
         state->lock_remaining = LOCK_SECONDS;
         set_keys_enabled(state, false);
         show_lock_message(state);
@@ -212,7 +258,7 @@ void submit(LoginState *state)
             state->actions.locked(user.user_id, state->actions.context);
     } else {
         char text[48];
-        const unsigned left = MAX_ATTEMPTS - state->failures;
+        const unsigned left = MAX_ATTEMPTS - s_failures;
         lv_snprintf(text, sizeof(text), "Clave incorrecta. Te quedan %u intento%s", left,
                     left == 1 ? "" : "s");
         set_message(state, text, COLOR_RED);
@@ -292,13 +338,23 @@ void show_entry(LoginState *state, size_t index)
     lv_obj_set_style_text_font(state->entry_name, ui_title_font(), 0);
     set_name_label(state->entry_name, user.display_name, 280, 64);
     clear_entry(state);
+    state->confirming = false;
+    memset(state->first, 0, sizeof(state->first));
+    state->creating = state->actions.create_password != nullptr &&
+        (state->actions.replace_password || state->actions.has_password == nullptr ||
+         !state->actions.has_password(user.user_id, state->actions.context));
+    if (state->creating) {
+        lv_label_set_text(state->title, "Crea tu clave");
+        lv_label_set_text(state->subtitle, "8 n\xC3\xBAmeros \xC2\xB7 la escribir\xC3\xA1s dos veces");
+    }
     // An active lock must survive going back and choosing a user again.
+    state->lock_remaining = lock_seconds_left();
     if (state->lock_remaining == 0) {
-        state->failures = 0;
         if (state->timer != nullptr) lv_timer_pause(state->timer);
         set_message(state, "", COLOR_MUTED);
     } else {
         show_lock_message(state);
+        if (state->timer != nullptr) lv_timer_resume(state->timer);
     }
     set_keys_enabled(state, state->lock_remaining == 0);
 }
@@ -309,7 +365,8 @@ void show_picker(LoginState *state)
     lv_obj_clear_flag(state->pager, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(state->entry, LV_OBJ_FLAG_HIDDEN);
     lv_label_set_text(state->title, "\xC2\xBF" "Qui\xC3\xA9n eres?");
-    lv_label_set_text(state->subtitle, "Toca tu nombre");
+    lv_label_set_text(state->subtitle, state->actions.picker_note != nullptr
+                                           ? state->actions.picker_note : "Toca tu nombre");
     lv_label_set_text(state->leave_label, "Volver");
     clear_entry(state);
 }
@@ -318,7 +375,16 @@ void tile_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *tile = static_cast<TileContext *>(lv_event_get_user_data(event));
-    if (tile != nullptr && tile->state != nullptr) show_entry(tile->state, tile->index);
+    if (tile == nullptr || tile->state == nullptr) return;
+    LoginState *state = tile->state;
+    const uint32_t user_id = state->users[tile->index].user_id;
+    if (state->actions.needs_password != nullptr &&
+        !state->actions.needs_password(user_id, state->actions.context)) {
+        // Last use of `state`: accepted() may replace the screen.
+        if (state->actions.accepted != nullptr) state->actions.accepted(user_id, state->actions.context);
+        return;
+    }
+    show_entry(state, tile->index);
 }
 
 void free_tile_event(lv_event_t *event)
@@ -409,7 +475,10 @@ void leave_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *state = static_cast<LoginState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
-    if (!lv_obj_has_flag(state->entry, LV_OBJ_FLAG_HIDDEN)) { show_picker(state); return; }
+    if (!state->actions.replace_password && !lv_obj_has_flag(state->entry, LV_OBJ_FLAG_HIDDEN)) {
+        show_picker(state);
+        return;
+    }
     if (state->actions.back != nullptr) state->actions.back(state->actions.context);
 }
 
@@ -420,6 +489,7 @@ void free_state_event(lv_event_t *event)
     if (state == nullptr) return;
     if (state->timer != nullptr) lv_timer_del(state->timer);
     memset(state->digits, 0, sizeof(state->digits));
+    memset(state->first, 0, sizeof(state->first));
     state->~LoginState();
     lv_mem_free(state);
 }
@@ -533,6 +603,7 @@ lv_obj_t *create_user_login_screen(lv_obj_t *screen, const LoginUser *users, siz
     lv_obj_add_flag(state->entry, LV_OBJ_FLAG_HIDDEN);
     fill_tiles(state);
     show_picker(state);
+    if (actions.replace_password) show_entry(state, 0);
     return screen;
 }
 

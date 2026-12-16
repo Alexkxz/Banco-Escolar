@@ -19,6 +19,7 @@ struct StudentHomeInfo {
     const char *name;
     const char *grade;
     const char *balance_text;
+    const lv_img_dsc_t *photo = nullptr; // square photo; the art avatar is used without it
 };
 
 lv_obj_t *create_student_home_screen(lv_obj_t *screen, const StudentHomeInfo &info,

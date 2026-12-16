@@ -17,8 +17,22 @@ struct WelcomeScreenActions {
     void *context = nullptr;
 };
 
+// Live values for the status row. Texts are copied.
+struct WelcomeStatus {
+    const char *system;
+    const char *nfc;
+    bool nfc_ok;
+    const char *wifi;
+    bool wifi_ok;
+    const char *clock;
+};
+
 // Start screen: choose how to sign in. Visual only; it never reads a card or grants access.
+// With `live` false the status row shows example values.
 lv_obj_t *create_welcome_screen(lv_obj_t *screen,
-                                WelcomeScreenActions actions = {});
+                                WelcomeScreenActions actions = {}, bool live = false);
+
+// Refreshes the status row of the live welcome screen currently open, if any.
+void update_welcome_status(const WelcomeStatus &status);
 
 } // namespace banco_ui

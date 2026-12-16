@@ -19,8 +19,17 @@ struct UserLoginActions {
     UserLoginEvent locked = nullptr;   // 3 failed attempts: notify the teacher
     UserLoginBack back = nullptr;      // left the picker without choosing
     void *context = nullptr;
+    // Optional. When it returns false the user enters by tapping the tile, with no password.
+    bool (*needs_password)(uint32_t user_id, void *context) = nullptr;
+    // Optional. With create_password set, a user who has none types a new one twice.
+    bool (*has_password)(uint32_t user_id, void *context) = nullptr;
+    bool (*create_password)(uint32_t user_id, const char *password, void *context) = nullptr;
+    bool replace_password = false;     // open the first user directly to choose a new one
+    bool demo = true;                  // say on screen that no session is opened
+    const char *picker_note = nullptr; // replaces "Toca tu nombre"
 };
 
+// Failed attempts and the lock survive leaving the screen (until restart).
 // Two views on one screen: a paged avatar picker (teacher first, then the rest in the
 // order given) and the 8-digit numeric password entry for the chosen user.
 // Visual component only: it stores no password and grants no access by itself.

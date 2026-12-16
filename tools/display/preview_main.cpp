@@ -450,7 +450,7 @@ void welcome_action(WelcomeAction action, void *)
 void card_wait_action(CardWaitAction action, void *)
 {
     show_page(PreviewPage::WELCOME);
-    if (action == CardWaitAction::DEMO_CARD_READ)
+    if (action == CardWaitAction::CARD_READ)
         set_preview_status("Tarjeta leída (demo): no se inicia sesión");
 }
 

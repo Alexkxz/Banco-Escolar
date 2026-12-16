@@ -2,6 +2,7 @@
 #include "../art/art_images.h"
 
 #include <new>
+#include <string.h>
 
 #include "../shared/ui_theme.h"
 
@@ -76,7 +77,23 @@ void add_choice(lv_obj_t *screen, lv_coord_t x, bool card_icon, const char *titl
     lv_obj_add_event_cb(choice, free_choice_context, LV_EVENT_DELETE, context);
 }
 
-void add_status_chip(lv_obj_t *screen, lv_coord_t x, lv_coord_t width, const char *text,
+struct Chip { lv_obj_t *dot; lv_obj_t *label; };
+struct LiveStatus { lv_obj_t *screen; Chip system; Chip nfc; Chip wifi; lv_obj_t *clock; };
+LiveStatus s_live = {};
+
+void forget_live_status(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_DELETE && s_live.screen == lv_event_get_target(event))
+        s_live = {};
+}
+
+void set_text_if_changed(lv_obj_t *label, const char *text)
+{
+    if (label != nullptr && text != nullptr && strcmp(lv_label_get_text(label), text) != 0)
+        lv_label_set_text(label, text);
+}
+
+Chip add_status_chip(lv_obj_t *screen, lv_coord_t x, lv_coord_t width, const char *text,
                      uint32_t dot_color)
 {
     lv_obj_t *chip = create_panel(screen, width, 36);
@@ -93,11 +110,12 @@ void add_status_chip(lv_obj_t *screen, lv_coord_t x, lv_coord_t width, const cha
     lv_obj_t *label = create_label(chip, text, COLOR_TEXT);
     set_single_line_label(label, width - 40);
     lv_obj_align(label, LV_ALIGN_LEFT_MID, 32, 0);
+    return {dot, label};
 }
 
 } // namespace
 
-lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions)
+lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions, bool live)
 {
     if (screen == nullptr) return nullptr;
     style_screen(screen);
@@ -111,14 +129,31 @@ lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions)
                "Elige tu nombre y escribe tu clave de 8 n\xC3\xBAmeros.",
                WelcomeAction::OPEN_USER_LOGIN, actions);
 
-    // Example indicators only; the real ones come from the system services.
-    add_status_chip(screen, 24, 170, "Sistema listo", COLOR_GREEN);
-    add_status_chip(screen, 206, 180, "NFC pendiente", COLOR_GOLD);
-    add_status_chip(screen, 398, 214, "Wi-Fi sin conexi\xC3\xB3n", COLOR_BLUE);
-    lv_obj_t *caption = create_label(screen, "Estado de ejemplo", COLOR_MUTED);
+    const Chip system = add_status_chip(screen, 24, 170, "Sistema listo", COLOR_GREEN);
+    const Chip nfc = add_status_chip(screen, 206, 180, "NFC pendiente", COLOR_GOLD);
+    const Chip wifi = add_status_chip(screen, 398, 214, "Wi-Fi sin conexi\xC3\xB3n", COLOR_BLUE);
+    lv_obj_t *caption = create_label(screen, live ? "" : "Estado de ejemplo", COLOR_MUTED);
     set_single_line_label(caption, 150);
     lv_obj_set_pos(caption, 628, 400);
+    if (live) {
+        lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_RIGHT, 0);
+        s_live = {screen, system, nfc, wifi, caption};
+        lv_obj_add_event_cb(screen, forget_live_status, LV_EVENT_DELETE, nullptr);
+    }
     return screen;
+}
+
+void update_welcome_status(const WelcomeStatus &status)
+{
+    if (s_live.screen == nullptr) return;
+    set_text_if_changed(s_live.system.label, status.system);
+    set_text_if_changed(s_live.nfc.label, status.nfc);
+    set_text_if_changed(s_live.wifi.label, status.wifi);
+    set_text_if_changed(s_live.clock, status.clock);
+    lv_obj_set_style_bg_color(s_live.nfc.dot,
+        lv_color_hex(status.nfc_ok ? COLOR_GREEN : COLOR_GOLD), 0);
+    lv_obj_set_style_bg_color(s_live.wifi.dot,
+        lv_color_hex(status.wifi_ok ? COLOR_GREEN : COLOR_BLUE), 0);
 }
 
 } // namespace banco_ui
