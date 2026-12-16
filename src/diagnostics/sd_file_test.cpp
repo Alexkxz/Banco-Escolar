@@ -627,8 +627,11 @@ void sd_file_write_test_run()
     Serial.println("[SD-WRITE] RESULTADO: PASS.");
 }
 
+// The 1 MiB write/verify test already passed (1-8 MiB). Build with BANCO_SD_LARGE_TEST=1 to get
+// it back (it costs a 4 KB static buffer).
 void sd_file_large_test_run()
 {
+#if defined(BANCO_SD_LARGE_TEST) && BANCO_SD_LARGE_TEST
     Serial.println("[SD-LARGE] Prueba manual exclusiva; tamaño físico máximo habilitado: 1 MiB.");
     if (!sd_manager.isReady()) {
         Serial.printf("[SD-LARGE] ABORTADO: microSD no montada (%s).\n", sd_manager.errorName());
@@ -743,6 +746,9 @@ void sd_file_large_test_run()
                   static_cast<unsigned long>(memory_before), static_cast<unsigned long>(memory_available()));
     Serial.printf("[SD-LARGE] RESULTADO: %s%s\n", passed ? "PASS" : "FAIL",
                   verified ? "" : "; tamaño o CRC de lectura no coincide");
+#else
+    Serial.println("[SD-LARGE] No incluida en este firmware (compilar con BANCO_SD_LARGE_TEST=1).");
+#endif
 }
 
 void sd_file_verify_test_run()

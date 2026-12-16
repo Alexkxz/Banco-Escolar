@@ -240,8 +240,8 @@
  */
 #define ESP_PANEL_BOARD_TOUCH_RST_IO            (-1)    // Reset pin, -1 if not used
 #define ESP_PANEL_BOARD_TOUCH_RST_LEVEL         (0)     // Reset active level, 0: low, 1: high
-// BANCO_TOUCH_NO_INT (diagnostic, preview only): the driver polls instead of using the GPIO4
-// interrupt. The reset sequence below still drives GPIO4 to select the I2C address.
+// BANCO_TOUCH_NO_INT (normal firmware and UI preview): the driver polls instead of using the GPIO4
+// interrupt, which could leave the board in a reboot loop at start-up. The reset sequence below still drives GPIO4 to select the I2C address.
 #ifdef BANCO_TOUCH_NO_INT
 #define ESP_PANEL_BOARD_TOUCH_INT_IO            (-1)
 #else

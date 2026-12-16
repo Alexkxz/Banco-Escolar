@@ -125,7 +125,17 @@ uint32_t s_metrics_ack_wait_ms[terminal_capture_ui::TOTAL_BLOCKS] = {};
 bool s_metrics_started = false;
 bool s_metrics_emitted = false;
 bool s_metrics_verified = false;
+// Per-attempt timing, only to diagnose a slow or failing capture (24 KB of internal RAM).
+#ifndef DIAG1_ATTEMPT_METRICS
+#define DIAG1_ATTEMPT_METRICS 0
+#endif
+#if DIAG1_ATTEMPT_METRICS
 SendAttemptMetrics s_attempt_metrics[terminal_capture_ui::TOTAL_BLOCKS][MAX_CHUNK_ATTEMPTS] = {};
+SendAttemptMetrics &attempt_slot(uint16_t sequence, uint8_t retry) { return s_attempt_metrics[sequence][retry]; }
+#else
+SendAttemptMetrics s_attempt_unused; // written and never read
+SendAttemptMetrics &attempt_slot(uint16_t, uint8_t) { return s_attempt_unused; }
+#endif
 uint32_t s_tx_last_poll_us = 0;
 uint32_t s_tx_enqueued_us = 0;
 bool s_tx_poll_started = false;
@@ -250,7 +260,7 @@ void emit_transfer_metrics()
                   "transfer_total_ms=%lu\n",
                   s_metrics_verified ? "verified" : "failed",
                   static_cast<unsigned long>(diag_capture::SERIAL_BAUD_RATE),
-                  static_cast<unsigned>(s_metrics_blocks_sent),
+                  static_cast<unsigned>(DIAG1_ATTEMPT_METRICS ? s_metrics_blocks_sent : 0), // 0: no ATTEMPT lines
                   static_cast<unsigned>(s_metrics_acks), static_cast<unsigned>(s_metrics_naks),
                   static_cast<unsigned>(s_metrics_timeouts), static_cast<unsigned>(s_metrics_retries),
                   static_cast<unsigned>(s_metrics_errors), static_cast<unsigned long>(total_ms));
@@ -259,6 +269,7 @@ void emit_transfer_metrics()
                       static_cast<unsigned>(sequence),
                       static_cast<unsigned long>(s_metrics_send_ms[sequence]),
                       static_cast<unsigned long>(s_metrics_ack_wait_ms[sequence]));
+#if DIAG1_ATTEMPT_METRICS
         for (uint8_t attempt = 0; attempt < MAX_CHUNK_ATTEMPTS; ++attempt) {
             const SendAttemptMetrics &m = s_attempt_metrics[sequence][attempt];
             if (m.polls == 0 && m.bytes_accepted == 0) continue;
@@ -276,6 +287,7 @@ void emit_transfer_metrics()
                           static_cast<unsigned long>(m.poll_gap_max_us),
                           static_cast<unsigned long>(m.ack_latency_us));
         }
+#endif
     }
 }
 
@@ -541,7 +553,7 @@ void parse_line(const char *line)
                 s_ack_received = true;
                 if (is_ack && s_last_reply_matches && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
                     s_retries < MAX_CHUNK_ATTEMPTS) {
-                    s_attempt_metrics[s_sequence][s_retries].ack_latency_us = micros() - s_tx_enqueued_us;
+                    attempt_slot(s_sequence, s_retries).ack_latency_us = micros() - s_tx_enqueued_us;
                 }
             }
         }
@@ -693,7 +705,9 @@ void begin_transfer()
     s_metrics_errors = 0;
     memset(s_metrics_send_ms, 0, sizeof(s_metrics_send_ms));
     memset(s_metrics_ack_wait_ms, 0, sizeof(s_metrics_ack_wait_ms));
+#if DIAG1_ATTEMPT_METRICS
     memset(s_attempt_metrics, 0, sizeof(s_attempt_metrics));
+#endif
     s_tx_poll_started = false;
     s_metrics_started = true;
     s_metrics_emitted = false;
@@ -916,7 +930,7 @@ void terminal_capture_poll()
     if (s_tx_offset < s_tx_length) {
         if (s_phase == TransferPhase::WAIT_ACK && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
             s_retries < MAX_CHUNK_ATTEMPTS) {
-            SendAttemptMetrics &m = s_attempt_metrics[s_sequence][s_retries];
+            SendAttemptMetrics &m = attempt_slot(s_sequence, s_retries);
             if (s_tx_poll_started) {
                 const uint32_t gap = poll_started_us - s_tx_last_poll_us;
                 m.poll_gap_sum_us += gap;
@@ -930,12 +944,12 @@ void terminal_capture_poll()
         if (available <= 0) {
             if (s_phase == TransferPhase::WAIT_ACK && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
                 s_retries < MAX_CHUNK_ATTEMPTS)
-                ++s_attempt_metrics[s_sequence][s_retries].no_space_polls;
+                ++attempt_slot(s_sequence, s_retries).no_space_polls;
         }
         SendAttemptMetrics *attempt_metrics = nullptr;
         if (s_phase == TransferPhase::WAIT_ACK && s_sequence < terminal_capture_ui::TOTAL_BLOCKS &&
             s_retries < MAX_CHUNK_ATTEMPTS) {
-            attempt_metrics = &s_attempt_metrics[s_sequence][s_retries];
+            attempt_metrics = &attempt_slot(s_sequence, s_retries);
             ++attempt_metrics->space_samples;
             attempt_metrics->space_sum += static_cast<uint32_t>(available);
             if (available > attempt_metrics->max_space)

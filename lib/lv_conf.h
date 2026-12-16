@@ -50,7 +50,7 @@
 #if LV_MEM_CUSTOM == 0
     /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
     #ifndef LV_MEM_SIZE /* the UI preview overrides this from its build flags */
-        #define LV_MEM_SIZE (48U * 1024U)      /*[bytes]*/
+        #define LV_MEM_SIZE (96U * 1024U)      /*[bytes]*/
     #endif
 
     /*Set an address for the memory pool instead of allocating it as a normal array. Can be in external SRAM too.*/
@@ -59,6 +59,11 @@
     #if LV_MEM_ADR == 0
         #undef LV_MEM_POOL_INCLUDE
         #undef LV_MEM_POOL_ALLOC
+        /* Normal firmware: the pool lives in PSRAM to free internal RAM. */
+        #ifndef BANCO_UI_PREVIEW
+            #define LV_MEM_POOL_INCLUDE <esp_heap_caps.h>
+            #define LV_MEM_POOL_ALLOC(size) heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+        #endif
     #endif
 
 #else       /*LV_MEM_CUSTOM*/
