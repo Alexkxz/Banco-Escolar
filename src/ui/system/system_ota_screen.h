@@ -24,7 +24,8 @@ struct SystemOtaActions {
     bool (*verify_code)(const char *code, void *context);
 };
 
-enum class SystemOtaStatus : uint8_t { UP_TO_DATE, UPDATE_AVAILABLE, OFFLINE };
+// UNAVAILABLE: el motor de actualizaciones no esta habilitado en este firmware (no hay botones activos).
+enum class SystemOtaStatus : uint8_t { UP_TO_DATE, UPDATE_AVAILABLE, OFFLINE, UNAVAILABLE };
 
 struct SystemOtaInfo {
     const char *current_version;   // por ejemplo "1.4.2"

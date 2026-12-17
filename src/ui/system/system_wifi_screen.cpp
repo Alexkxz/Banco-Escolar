@@ -16,7 +16,7 @@ constexpr lv_coord_t BODY_Y = 116;
 constexpr lv_coord_t BODY_H = 276;
 constexpr uint8_t MAX_LEN = 32;
 constexpr uint8_t MIN_LEN = 8;
-constexpr uint32_t CONNECT_DEMO_MS = 2200;
+constexpr uint8_t SECRET_SECONDS = 10;
 
 constexpr uint32_t BLUE_SOLID = 0x1D4ED8;
 constexpr uint32_t BLUE_PRESSED = 0x1E3A8A;
@@ -57,8 +57,7 @@ struct WifiState {
     bool show = false;
     bool upper = false;
     bool symbols = false;
-    bool demo_success = true;
-    lv_timer_t *timer = nullptr;
+    char message[96] = {0};  // detalle del resultado
 
     lv_obj_t *pills[3] = {nullptr, nullptr, nullptr};
     lv_obj_t *subtitle = nullptr;
@@ -68,7 +67,7 @@ struct WifiState {
     lv_obj_t *page_label = nullptr;
     lv_obj_t *prev = nullptr;
     lv_obj_t *next = nullptr;
-    lv_obj_t *demo_button = nullptr;
+    lv_obj_t *scan_button = nullptr;
 
     lv_obj_t *field_label = nullptr;
     lv_obj_t *show_button = nullptr;
@@ -87,6 +86,11 @@ struct WifiState {
 
     lv_obj_t *popup = nullptr;
     lv_obj_t *popup_text = nullptr;
+    lv_obj_t *secret_overlay = nullptr;  // ventana de "Ver clave"
+    lv_obj_t *secret_label = nullptr;
+    lv_obj_t *secret_hint = nullptr;
+    lv_timer_t *secret_timer = nullptr;
+    uint8_t secret_left = 0;
     lv_obj_t *guard_label = nullptr;
 };
 
@@ -126,6 +130,9 @@ lv_obj_t *add_button(lv_obj_t *parent, const char *text, lv_coord_t x, lv_coord_
     lv_obj_set_style_bg_color(button, lv_color_hex(pressed), LV_PART_MAIN | LV_STATE_PRESSED);
     return button;
 }
+
+WifiState *s_open = nullptr;        // la pantalla abierta
+const char *s_password = nullptr;   // clave, solo durante CONNECT_REQUESTED
 
 const SystemWifiNetwork *network_at(const WifiState *state, int32_t index)
 {
@@ -206,11 +213,11 @@ void row_event(lv_event_t *event)
     const SystemWifiNetwork *network = network_at(state, index);
     if (network == nullptr || is_connected(state, index)) return;
     state->selected = index;
-    if (network->secure) {
+    if (network->secure && !network->saved) {
         set_step(state, STEP_KEY);
     } else {
+        set_step(state, STEP_RESULT);  // primero la pantalla; el resultado llega despues
         send_action(state, SystemWifiAction::CONNECT_REQUESTED, index);
-        set_step(state, STEP_RESULT);
     }
 }
 
@@ -232,10 +239,21 @@ void forget_button_event(lv_event_t *event)
     if (state->guard_label != nullptr) lv_obj_move_foreground(state->guard_label);
 }
 
+void view_button_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *state = static_cast<WifiState *>(lv_obj_get_user_data(
+        static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    if (state == nullptr) return;
+    send_action(state, SystemWifiAction::SHOW_PASSWORD_REQUESTED,
+                static_cast<int32_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event))));
+}
+
 void add_row(WifiState *state, lv_obj_t *list, int32_t index, uint8_t slot)
 {
     const SystemWifiNetwork &network = state->info.networks[index];
     const bool connected = is_connected(state, index);
+    const bool known = connected || network.saved;
     lv_obj_t *row = create_panel(list, 752, ROW_H);
     lv_obj_set_pos(row, 0, static_cast<lv_coord_t>(slot * ROW_STEP));
     lv_obj_set_style_pad_all(row, 0, 0);
@@ -263,16 +281,22 @@ void add_row(WifiState *state, lv_obj_t *list, int32_t index, uint8_t slot)
         lv_obj_align(open, LV_ALIGN_LEFT_MID, 410, 0);
     }
 
-    if (connected) {
-        lv_obj_t *tag = plain_object(row, 112, 30);
-        lv_obj_align(tag, LV_ALIGN_LEFT_MID, 520, 0);
+    if (known) {
+        lv_obj_t *tag = plain_object(row, 92, 30);
+        lv_obj_align(tag, LV_ALIGN_LEFT_MID, 444, 0);
         lv_obj_set_style_radius(tag, LV_RADIUS_CIRCLE, 0);
         lv_obj_set_style_bg_opa(tag, LV_OPA_COVER, 0);
-        lv_obj_set_style_bg_color(tag, lv_color_hex(COLOR_GREEN), 0);
-        lv_obj_t *tag_text = create_label(tag, "Conectada", COLOR_BACKGROUND);
+        lv_obj_set_style_bg_color(tag, lv_color_hex(connected ? COLOR_GREEN : COLOR_BLUE), 0);
+        lv_obj_t *tag_text = create_label(tag, connected ? "Conectada" : "Guardada", COLOR_BACKGROUND);
         lv_obj_center(tag_text);
 
-        lv_obj_t *forget = add_button(row, "Olvidar", 640, 8, 100, 36, RED_SOLID, RED_PRESSED);
+        if (network.secure) {
+            lv_obj_t *view = add_button(row, "Ver clave", 544, 8, 96, 36, SLATE_SOLID, SLATE_PRESSED);
+            lv_obj_set_user_data(view, state);
+            lv_obj_add_event_cb(view, view_button_event, LV_EVENT_CLICKED,
+                                reinterpret_cast<void *>(static_cast<intptr_t>(index)));
+        }
+        lv_obj_t *forget = add_button(row, "Olvidar", 648, 8, 96, 36, RED_SOLID, RED_PRESSED);
         lv_obj_set_user_data(forget, state);
         lv_obj_add_event_cb(forget, forget_button_event, LV_EVENT_CLICKED,
                             reinterpret_cast<void *>(static_cast<intptr_t>(index)));
@@ -287,7 +311,8 @@ void refresh_list(WifiState *state)
 
     lv_obj_clean(state->pages[STEP_LIST]);
     if (total == 0 || state->info.networks == nullptr) {
-        lv_obj_t *empty = create_label(state->pages[STEP_LIST], "No se encontraron redes", COLOR_MUTED);
+        lv_obj_t *empty = create_label(state->pages[STEP_LIST],
+            state->info.scanning ? "Buscando redes..." : "No se encontraron redes", COLOR_MUTED);
         lv_obj_set_style_text_font(empty, ui_title_font(), 0);
         lv_obj_center(empty);
     } else {
@@ -394,8 +419,13 @@ void key_event(lv_event_t *event)
         break;
     case KEY_CONNECT:
         if (state->len >= MIN_LEN) {
+            char password[MAX_LEN + 1];
+            memcpy(password, state->text, sizeof(password));
+            set_step(state, STEP_RESULT); // wipes the text typed here
+            s_password = password;
             send_action(state, SystemWifiAction::CONNECT_REQUESTED, state->selected);
-            set_step(state, STEP_RESULT); // also wipes the demo text
+            s_password = nullptr;
+            memset(password, 0, sizeof(password));
             return;
         }
         break;
@@ -505,7 +535,8 @@ void apply_result(WifiState *state)
         lv_label_set_text(state->result_title, success ? "Conectado" : "No se pudo conectar");
         lv_obj_set_style_text_color(state->result_title, lv_color_hex(vivid), 0);
         if (success) lv_snprintf(detail, sizeof(detail), "Red: %s", selected_name(state));
-        else lv_snprintf(detail, sizeof(detail), "Revisa la clave e inténtalo de nuevo");
+        else lv_snprintf(detail, sizeof(detail), "%s",
+                         state->message[0] != '\0' ? state->message : "Revisa la clave e inténtalo de nuevo");
 
         set_hidden(state->retry_button, success);
         set_hidden(state->done_button, false);
@@ -516,35 +547,13 @@ void apply_result(WifiState *state)
             lv_color_hex(success ? GREEN_PRESSED : SLATE_PRESSED), LV_PART_MAIN | LV_STATE_PRESSED);
     }
     lv_label_set_text(state->result_detail, detail);
-
-    lv_obj_t *demo_text = lv_obj_get_child(state->demo_button, 0);
-    lv_label_set_text(demo_text, state->demo_success ? "Demo: Éxito" : "Demo: Fallo");
-}
-
-void connect_timer(lv_timer_t *timer)
-{
-    auto *state = static_cast<WifiState *>(timer->user_data);
-    if (state == nullptr) return;
-    state->timer = nullptr; // one-shot: LVGL deletes it after this call
-    state->result = state->demo_success ? Result::SUCCESS : Result::FAILURE;
-    apply_result(state);
-}
-
-void cancel_timer(WifiState *state)
-{
-    if (state->timer != nullptr) {
-        lv_timer_del(state->timer);
-        state->timer = nullptr;
-    }
 }
 
 void start_connecting(WifiState *state)
 {
-    cancel_timer(state);
     state->result = Result::CONNECTING;
+    state->message[0] = '\0';
     apply_result(state);
-    state->timer = lv_timer_create(connect_timer, CONNECT_DEMO_MS, state);
-    lv_timer_set_repeat_count(state->timer, 1);
 }
 
 void retry_event(lv_event_t *event)
@@ -552,8 +561,13 @@ void retry_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
-    send_action(state, SystemWifiAction::CONNECT_REQUESTED, state->selected);
+    const SystemWifiNetwork *network = network_at(state, state->selected);
+    if (network != nullptr && network->secure && !network->saved) {
+        set_step(state, STEP_KEY);  // la clave no se conserva: se escribe otra vez
+        return;
+    }
     start_connecting(state);
+    send_action(state, SystemWifiAction::CONNECT_REQUESTED, state->selected);
 }
 
 void done_event(lv_event_t *event)
@@ -562,15 +576,10 @@ void done_event(lv_event_t *event)
     send_action(static_cast<WifiState *>(lv_event_get_user_data(event)), SystemWifiAction::DONE, -1);
 }
 
-void demo_event(lv_event_t *event)
+void scan_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
-    if (state == nullptr) return;
-    state->demo_success = !state->demo_success;
-    if (state->result != Result::CONNECTING)
-        state->result = state->demo_success ? Result::SUCCESS : Result::FAILURE;
-    apply_result(state);
+    send_action(static_cast<WifiState *>(lv_event_get_user_data(event)), SystemWifiAction::SCAN_REQUESTED, -1);
 }
 
 void build_result_page(WifiState *state, lv_obj_t *page)
@@ -627,12 +636,11 @@ void update_pills(WifiState *state)
 
 void set_step(WifiState *state, Step step)
 {
-    if (step != STEP_RESULT) cancel_timer(state);
-    if (step != STEP_KEY) clear_secret(state); // the demo text never outlives step 2
+    if (step != STEP_KEY) clear_secret(state); // the typed key never outlives step 2
     state->step = step;
     for (int i = 0; i < 3; ++i) set_hidden(state->pages[i], i != step);
     set_hidden(state->pager, step != STEP_LIST);
-    set_hidden(state->demo_button, step != STEP_RESULT);
+    set_hidden(state->scan_button, step != STEP_LIST);
     update_pills(state);
 
     char text[112];
@@ -659,8 +667,13 @@ void back_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
-    if (state->step == STEP_LIST) send_action(state, SystemWifiAction::BACK, -1);
-    else set_step(state, STEP_LIST);
+    if (state->step == STEP_LIST) {
+        send_action(state, SystemWifiAction::BACK, -1);
+        return;
+    }
+    if (state->step == STEP_RESULT && state->result == Result::CONNECTING)
+        send_action(state, SystemWifiAction::CANCEL_REQUESTED, -1);
+    set_step(state, STEP_LIST);
 }
 
 void popup_confirm_event(lv_event_t *event)
@@ -669,7 +682,7 @@ void popup_confirm_event(lv_event_t *event)
     auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
     const int32_t index = state->forget_index;
-    if (index >= 0 && index < 32) state->forgotten_mask |= (1u << index); // visual only
+    if (index >= 0 && index < 32) state->forgotten_mask |= (1u << index); // hasta que llegue la lista nueva
     state->forget_index = -1;
     set_hidden(state->popup, true);
     send_action(state, SystemWifiAction::FORGET_REQUESTED, index);
@@ -714,6 +727,44 @@ void build_popup(WifiState *state, lv_obj_t *screen)
     lv_obj_add_event_cb(cancel, popup_cancel_event, LV_EVENT_CLICKED, state);
 }
 
+// ---------------------------------------------------------------- "Ver clave"
+
+void close_secret(WifiState *state)
+{
+    if (state->secret_timer != nullptr) {
+        lv_timer_del(state->secret_timer);
+        state->secret_timer = nullptr;
+    }
+    if (state->secret_label != nullptr) lv_label_set_text(state->secret_label, "");
+    if (state->secret_overlay != nullptr) lv_obj_del(state->secret_overlay);
+    state->secret_overlay = nullptr;
+    state->secret_label = nullptr;
+    state->secret_hint = nullptr;
+}
+
+void secret_hint_text(WifiState *state)
+{
+    char text[40];
+    lv_snprintf(text, sizeof(text), "Se oculta en %u s", static_cast<unsigned>(state->secret_left));
+    if (state->secret_hint != nullptr) lv_label_set_text(state->secret_hint, text);
+}
+
+void secret_tick(lv_timer_t *timer)
+{
+    auto *state = static_cast<WifiState *>(timer->user_data);
+    if (state == nullptr) return;
+    if (state->secret_left > 0) --state->secret_left;
+    if (state->secret_left == 0) close_secret(state);
+    else secret_hint_text(state);
+}
+
+void secret_close_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
+    if (state != nullptr) close_secret(state);
+}
+
 lv_obj_t *add_pager_button(WifiState *state, lv_obj_t *parent, const char *symbol, lv_coord_t x,
                            intptr_t delta)
 {
@@ -737,7 +788,8 @@ void free_state_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_DELETE) return;
     auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
-    cancel_timer(state);
+    if (s_open == state) s_open = nullptr;
+    close_secret(state);
     memset(state->text, 0, sizeof(state->text));
     state->~WifiState();
     lv_mem_free(state);
@@ -798,14 +850,75 @@ lv_obj_t *create_system_wifi_screen(lv_obj_t *screen, const SystemWifiInfo &info
     lv_obj_set_style_text_align(state->page_label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(state->page_label, LV_ALIGN_CENTER, 0, 0);
 
-    state->demo_button = add_button(screen, "Demo: Éxito", 616, 400, 160, 44, SLATE_SOLID, SLATE_PRESSED);
-    lv_obj_add_event_cb(state->demo_button, demo_event, LV_EVENT_CLICKED, state);
+    state->scan_button = add_button(screen, "Buscar redes", 150, 50, 150, 36, SLATE_SOLID, SLATE_PRESSED);
+    lv_obj_add_event_cb(state->scan_button, scan_event, LV_EVENT_CLICKED, state);
 
     build_popup(state, screen);
     refresh_list(state);
     set_step(state, STEP_LIST);
     state->guard_label = start_student_idle_guard(screen, 196, 404, 350, idle_timeout, state);
+    s_open = state;
     return screen;
+}
+
+const char *system_wifi_password() { return s_password; }
+
+void system_wifi_show_password(const char *network, const char *password)
+{
+    WifiState *state = s_open;
+    if (state == nullptr) return;
+    close_secret(state);
+    lv_obj_t *screen = lv_obj_get_screen(state->back);
+    state->secret_overlay = lv_obj_create(screen);
+    lv_obj_remove_style_all(state->secret_overlay);
+    lv_obj_set_size(state->secret_overlay, 800, 480);
+    lv_obj_set_style_bg_color(state->secret_overlay, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(state->secret_overlay, LV_OPA_60, 0);
+    lv_obj_add_flag(state->secret_overlay, LV_OBJ_FLAG_CLICKABLE);
+
+    lv_obj_t *dialog = create_panel(state->secret_overlay, 560, 250);
+    lv_obj_set_pos(dialog, 120, 115);
+    lv_obj_set_style_border_color(dialog, lv_color_hex(COLOR_BLUE), 0);
+    lv_obj_set_style_border_width(dialog, 2, 0);
+    char title_text[72];
+    lv_snprintf(title_text, sizeof(title_text), "Clave de %s", network != nullptr ? network : "");
+    lv_obj_t *title = create_label(dialog, title_text, COLOR_TEXT);
+    lv_obj_set_style_text_font(title, ui_title_font(), 0);
+    set_single_line_label(title, 520);
+    lv_obj_set_pos(title, 0, 0);
+    state->secret_label = create_label(dialog, password != nullptr ? password : "Esta red no tiene clave guardada",
+                                       password != nullptr ? COLOR_TEXT : COLOR_MUTED);
+    lv_obj_set_style_text_font(state->secret_label, ui_title_font(), 0);
+    lv_label_set_long_mode(state->secret_label, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(state->secret_label, 520);
+    lv_obj_set_pos(state->secret_label, 0, 52);
+    state->secret_hint = create_label(dialog, "", COLOR_MUTED);
+    lv_obj_set_pos(state->secret_hint, 0, 150);
+    lv_obj_t *close = add_button(dialog, "Ocultar", 160, 176, 200, 48, BLUE_SOLID, BLUE_PRESSED);
+    lv_obj_add_event_cb(close, secret_close_event, LV_EVENT_CLICKED, state);
+    state->secret_left = SECRET_SECONDS;
+    secret_hint_text(state);
+    state->secret_timer = lv_timer_create(secret_tick, 1000, state);
+}
+
+bool system_wifi_list_visible() { return s_open != nullptr && s_open->step == STEP_LIST; }
+
+void system_wifi_show_result(bool success, const char *detail)
+{
+    WifiState *state = s_open;
+    if (state == nullptr || state->step != STEP_RESULT || state->result != Result::CONNECTING) return;
+    state->result = success ? Result::SUCCESS : Result::FAILURE;
+    lv_snprintf(state->message, sizeof(state->message), "%s", detail != nullptr ? detail : "");
+    apply_result(state);
+}
+
+void system_wifi_update(const SystemWifiInfo &info)
+{
+    WifiState *state = s_open;
+    if (state == nullptr) return;
+    state->info = info;
+    state->forgotten_mask = 0;
+    refresh_list(state);
 }
 
 } // namespace banco_ui

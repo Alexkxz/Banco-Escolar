@@ -13,6 +13,8 @@ enum class SystemSettingsAction : uint8_t {
     OPEN_TIME,
     TOGGLE_THEME,
     OPEN_STORAGE,
+    LINK_CARD,    // "Vincular tarjeta": la tarjeta del maestro
+    CHANGE_CODE,  // "Cambiar clave" del maestro
     TIMEOUT
 };
 

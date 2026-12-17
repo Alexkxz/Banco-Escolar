@@ -138,6 +138,14 @@ void add_switch(lv_obj_t *card, SettingsState *state)
     lv_obj_set_style_bg_opa(state->knob, LV_OPA_COVER, 0);
 }
 
+void extra_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *state = static_cast<SettingsState *>(lv_event_get_user_data(event));
+    lv_obj_t *button = static_cast<lv_obj_t *>(lv_event_get_target(event));
+    send_action(state, static_cast<SystemSettingsAction>(reinterpret_cast<intptr_t>(lv_obj_get_user_data(button))));
+}
+
 } // namespace
 
 lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsInfo &info,
@@ -182,7 +190,22 @@ lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsIn
     lv_obj_set_style_bg_color(back, lv_color_hex(0x1E3A8A), LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, state);
 
-    start_student_idle_guard(screen, 196, 404, 350, idle_timeout, state);
+    const struct { const char *text; SystemSettingsAction action; lv_coord_t x; } EXTRA[2] = {
+        {"Vincular tarjeta", SystemSettingsAction::LINK_CARD, 456},
+        {"Cambiar clave", SystemSettingsAction::CHANGE_CODE, 624}};
+    for (const auto &extra : EXTRA) {
+        lv_obj_t *button = create_button(screen, extra.text);
+        lv_obj_set_size(button, 152, 44);
+        lv_obj_set_pos(button, extra.x, 400);
+        lv_obj_set_style_pad_all(button, 0, LV_PART_MAIN);
+        make_button_solid(button);
+        lv_obj_set_style_bg_color(button, lv_color_hex(0x475569), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(button, lv_color_hex(0x334155), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_add_event_cb(button, extra_event, LV_EVENT_CLICKED, state);
+        lv_obj_set_user_data(button, reinterpret_cast<void *>(static_cast<intptr_t>(extra.action)));
+    }
+
+    start_student_idle_guard(screen, 196, 404, 254, idle_timeout, state);
     return screen;
 }
 

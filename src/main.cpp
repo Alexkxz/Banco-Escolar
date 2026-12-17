@@ -48,6 +48,12 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "app/teacher_students.h"
 #include "services/card_registry.h"
 #include "ui/teacher/teacher_home_screen.h"
+#include "ui/system/system_settings_screen.h"
+#include "ui/system/system_storage_screen.h"
+#include "ui/system/system_dev_screen.h"
+#include "ui/system/system_time_screen.h"
+#include "ui/system/system_wifi_screen.h"
+#include "ui/system/system_ota_screen.h"
 #include "services/access_control.h"
 #include "services/student_directory.h"
 #include "ui/auth/card_wait_screen.h"
@@ -2048,8 +2054,14 @@ void update_top_clock()
     char time_text[16];
     obtener_texto_fecha_hora(date_text, sizeof(date_text), time_text, sizeof(time_text));
     char text[72] = "";  // sin hora confiable no se muestra nada
-    if (time_text[0] != '-')
+    struct tm local = {};
+    if (time_text[0] != '-' && !time_manager.use24Hour() && time_manager.getLocalTime(local)) {
+        const int hour12 = local.tm_hour % 12 == 0 ? 12 : local.tm_hour % 12;
+        snprintf(text, sizeof(text), "%s  \xC2\xB7  %d:%02d %s", date_text, hour12, local.tm_min,
+                 local.tm_hour < 12 ? "a. m." : "p. m.");
+    } else if (time_text[0] != '-') {
         snprintf(text, sizeof(text), "%s  \xC2\xB7  %.5s", date_text, time_text);
+    }
     // El aviso espera a que la imagen ya este copiada, para que no salga en la foto.
     if (photo_requested_ms != 0 && millis() - photo_requested_ms >= 600) {
         if (terminal_capture_busy()) snprintf(text, sizeof(text), "Enviando foto...");
@@ -2136,10 +2148,13 @@ void update_transfer_card()
     student_transfer::on_card(uid, length);
 }
 
+void update_system_views();
+
 void update_nfc_ui_timer(lv_timer_t *timer)
 {
     (void)timer;
     update_top_clock();
+    update_system_views();
     watch_notices();
     static bool transfers_checked = false;
     if (!transfers_checked && storage_manager.isReady()) {  // una transferencia que un corte dejo a medias
@@ -3776,6 +3791,358 @@ void create_admin_section_card(lv_obj_t *screen, lv_coord_t x, lv_coord_t y,
     lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 14, 10);
 }
 
+// ---- Configuracion del maestro (F5a): menu, tema, almacenamiento y desarrollo ----
+char settings_wifi_text[72];
+char settings_time_text[56];
+char settings_storage_text[40];
+char dev_build_date[24];
+
+uint32_t to_kb(uint64_t bytes)
+{
+    const uint64_t kb = bytes / 1024ULL;
+    return kb > 0xFFFFFFFFULL ? 0xFFFFFFFFUL : static_cast<uint32_t>(kb);
+}
+
+void settings_action(banco_ui::SystemSettingsAction action, void *)
+{
+    using banco_ui::SystemSettingsAction;
+    switch (action) {
+    case SystemSettingsAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case SystemSettingsAction::OPEN_WIFI: teacher_host::go(teacher_host::View::WIFI); break;
+    case SystemSettingsAction::OPEN_TIME: teacher_host::go(teacher_host::View::TIME); break;
+    case SystemSettingsAction::LINK_CARD: link_card_mode = true; mostrar_pantalla(PANTALLA_TARJETA); break;
+    case SystemSettingsAction::CHANGE_CODE: change_code_mode = true; mostrar_pantalla(PANTALLA_ACCESO); break;
+    case SystemSettingsAction::TOGGLE_THEME:
+        current_theme = current_theme == AppTheme::DARK ? AppTheme::LIGHT : AppTheme::DARK;
+        teacher_host::go(teacher_host::View::SETTINGS);
+        break;
+    case SystemSettingsAction::OPEN_STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
+    case SystemSettingsAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+void create_settings_view(lv_obj_t *screen)
+{
+    const WiFiSnapshot wifi = wifi_manager.snapshot();
+    if (wifi.connected) snprintf(settings_wifi_text, sizeof(settings_wifi_text), "Conectado a %s", wifi.ssid);
+    else if (wifi.state == WiFiState::CONNECTING) snprintf(settings_wifi_text, sizeof(settings_wifi_text), "Conectando...");
+    else snprintf(settings_wifi_text, sizeof(settings_wifi_text), "Sin conexi\xC3\xB3n");
+    char date_text[48];
+    char time_text[16];
+    obtener_texto_fecha_hora(date_text, sizeof(date_text), time_text, sizeof(time_text));
+    if (time_text[0] != '-') snprintf(settings_time_text, sizeof(settings_time_text), "%s \xC2\xB7 %.5s", date_text, time_text);
+    else snprintf(settings_time_text, sizeof(settings_time_text), "Sin hora sincronizada");
+    snprintf(settings_storage_text, sizeof(settings_storage_text), "%s",
+             sd_manager.isReady() ? "microSD conectada" : "microSD no disponible");
+    banco_ui::SystemSettingsInfo info = {settings_wifi_text, settings_time_text,
+                                         current_theme == AppTheme::DARK, settings_storage_text};
+    banco_ui::create_system_settings_screen(screen, info, {settings_action, nullptr});
+}
+
+void storage_action(banco_ui::SystemStorageAction action, void *)
+{
+    using banco_ui::SystemStorageAction;
+    switch (action) {
+    case SystemStorageAction::BACK: teacher_host::go(teacher_host::View::SETTINGS); break;
+    case SystemStorageAction::REFRESH: teacher_host::go(teacher_host::View::STORAGE); break;
+    case SystemStorageAction::CHECK:  // solo lectura: no toca archivos
+        teacher_host::note(sd_manager.isReady() ? "Revisado: la microSD responde"
+                                                : "Revisado: la microSD no est\xC3\xA1 disponible");
+        break;
+    case SystemStorageAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+void create_storage_view(lv_obj_t *screen)
+{
+    banco_ui::SystemStorageInfo info = {};
+    info.internal_memory = {storage_manager.isReady(), to_kb(storage_manager.getTotalBytes()),
+                            to_kb(storage_manager.getUsedBytes())};
+    const bool sd_stats = sd_manager.isReady() && sd_manager.filesystemStatsAvailable();
+    info.sd_card = {sd_stats, to_kb(sd_manager.totalBytes()), to_kb(sd_manager.usedBytes())};
+    info.students_saved = static_cast<uint32_t>(student_directory::count());
+    info.movements_saved = static_cast<uint32_t>(storage_manager.getMovementCount());
+    banco_ui::create_system_storage_screen(screen, info, {storage_action, nullptr});
+}
+
+void dev_action(banco_ui::SystemDevAction action, void *)
+{
+    using banco_ui::SystemDevAction;
+    switch (action) {
+    case SystemDevAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case SystemDevAction::CAPTURE_REQUESTED: {
+        // La captura se encola; la pantalla actual se copia antes de cambiar nada.
+        lv_obj_t *const current_screen = lv_scr_act();
+        if (terminal_capture_request(true)) terminal_capture_previous_screen = current_screen;
+        break;
+    }
+    case SystemDevAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+// Fecha y hora en que se compilo este programa, por ejemplo "17 dic 2026 09:32".
+void format_build_date(char *out, size_t size)
+{
+    static const char *const MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    static const char *const MESES[] = {"ene", "feb", "mar", "abr", "may", "jun",
+                                        "jul", "ago", "sep", "oct", "nov", "dic"};
+    const char *month = "";
+    for (int i = 0; i < 12; ++i) if (strncmp(__DATE__, MONTHS[i], 3) == 0) month = MESES[i];
+    snprintf(out, size, "%d %s %s %.5s", atoi(__DATE__ + 4), month, __DATE__ + 7, __TIME__);
+}
+
+void create_dev_view(lv_obj_t *screen)
+{
+    format_build_date(dev_build_date, sizeof(dev_build_date));
+    banco_ui::SystemDevInfo info = {};
+    info.capture_state = terminal_capture_busy() ? banco_ui::SystemDevCaptureState::CAPTURING
+                                                 : banco_ui::SystemDevCaptureState::READY;
+    info.last_capture = nullptr;
+    info.build_version = nullptr;  // el programa no lleva numero de version propio todavia
+    info.build_date = dev_build_date;
+    banco_ui::create_system_dev_screen(screen, info, {dev_action, nullptr});
+}
+
+// ---- Hora y fecha ----
+char time_last_sync_text[40];
+uint32_t time_view_refresh_ms = 0;
+
+const char *const MESES_CORTOS[12] = {"ene", "feb", "mar", "abr", "may", "jun",
+                                      "jul", "ago", "sep", "oct", "nov", "dic"};
+
+void time_action(banco_ui::SystemTimeAction action, const banco_ui::SystemTimeValues *values, void *)
+{
+    using banco_ui::SystemTimeAction;
+    switch (action) {
+    case SystemTimeAction::BACK: teacher_host::go(teacher_host::View::SETTINGS); break;
+    case SystemTimeAction::SYNC_NOW:
+        if (time_manager.requestSync(wifi_manager.isConnected())) {
+            teacher_host::note("Sincronizando con internet...");
+            time_view_refresh_ms = millis() + 3500;
+        } else {
+            teacher_host::note("Sin Wi-Fi: no se puede sincronizar");
+        }
+        break;
+    case SystemTimeAction::SET_MANUAL:
+        if (values != nullptr &&
+            time_manager.setManual(values->year, values->month, values->day, values->hour, values->minute))
+            teacher_host::note("Hora guardada");
+        else
+            teacher_host::note("No se pudo guardar: la fecha no es v\xC3\xA1lida");
+        break;
+    case SystemTimeAction::CHANGE_ZONE:
+        if (values != nullptr) time_manager.setZone(values->zone_index);
+        break;
+    case SystemTimeAction::CHANGE_FORMAT:
+        if (values != nullptr) time_manager.setUse24Hour(values->format24);
+        break;
+    case SystemTimeAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+void create_time_view(lv_obj_t *screen)
+{
+    time_view_refresh_ms = 0;
+    banco_ui::SystemTimeInfo info = {};
+    struct tm local = {};
+    const bool known = time_manager.getLocalTime(local);
+    info.values.year = known ? static_cast<uint16_t>(local.tm_year + 1900) : 2026;
+    info.values.month = known ? static_cast<uint8_t>(local.tm_mon + 1) : 1;
+    info.values.day = known ? static_cast<uint8_t>(local.tm_mday) : 1;
+    info.values.hour = known ? static_cast<uint8_t>(local.tm_hour) : 8;
+    info.values.minute = known ? static_cast<uint8_t>(local.tm_min) : 0;
+    info.values.zone_index = time_manager.zoneIndex();
+    info.values.format24 = time_manager.use24Hour();
+    info.values.source = !time_manager.isSynchronized() ? banco_ui::SystemTimeSource::UNSYNCED
+                         : time_manager.source() == TimeSource::MANUAL ? banco_ui::SystemTimeSource::MANUAL
+                                                                       : banco_ui::SystemTimeSource::INTERNET;
+    const time_t last = time_manager.lastSyncEpoch();
+    struct tm last_local = {};
+    if (last > 0 && localtime_r(&last, &last_local) != nullptr) {
+        snprintf(time_last_sync_text, sizeof(time_last_sync_text), "%d %s \xC2\xB7 %02d:%02d",
+                 last_local.tm_mday, MESES_CORTOS[last_local.tm_mon % 12], last_local.tm_hour, last_local.tm_min);
+        info.last_sync_text = time_last_sync_text;
+    }
+    banco_ui::create_system_time_screen(screen, info, {time_action, nullptr});
+}
+
+// ---- Wi-Fi ----
+constexpr size_t WIFI_VIEW_MAX = 16;
+char wifi_view_names[WIFI_VIEW_MAX][33];
+banco_ui::SystemWifiNetwork wifi_view_nets[WIFI_VIEW_MAX];
+uint16_t wifi_view_count = 0;
+uint32_t wifi_view_revision = UINT32_MAX;
+bool wifi_view_connecting = false;
+
+uint8_t wifi_view_bars(int32_t rssi)
+{
+    return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : rssi >= -85 ? 1 : 0;
+}
+
+void wifi_view_build()
+{
+    const WiFiSnapshot snapshot = wifi_manager.snapshot();
+    int32_t rssi[WIFI_VIEW_MAX] = {};
+    wifi_view_count = 0;
+    const size_t found = wifi_manager.getScanResultCount();
+    for (size_t i = 0; i < found && wifi_view_count < WIFI_VIEW_MAX; ++i) {
+        const WifiNetworkInfo info = wifi_manager.getScanResult(i);
+        if (info.ssid.length() == 0 || info.ssid.length() > 32) continue;
+        bool repeated = false;
+        for (uint16_t j = 0; j < wifi_view_count; ++j)
+            if (info.ssid == wifi_view_names[j]) repeated = true;
+        if (repeated) continue;
+        const uint16_t n = wifi_view_count++;
+        snprintf(wifi_view_names[n], sizeof(wifi_view_names[n]), "%s", info.ssid.c_str());
+        const bool connected = snapshot.connected && info.ssid == snapshot.ssid;
+        const bool rejected = wifi_manager.passwordRejected() && wifi_manager.rejectedSsid() == info.ssid;
+        wifi_view_nets[n] = {wifi_view_names[n], wifi_view_bars(info.rssi), info.secured, connected,
+                             !connected && !rejected && wifi_manager.hasSavedNetwork(info.ssid)};
+        rssi[n] = info.rssi;
+    }
+    // Conectada primero, luego las guardadas y despues por senal.
+    auto rank = [&](uint16_t n) { return (wifi_view_nets[n].connected ? 2 : wifi_view_nets[n].saved ? 1 : 0); };
+    for (uint16_t a = 0; a + 1 < wifi_view_count; ++a)
+        for (uint16_t b = 0; b + 1 < wifi_view_count - a; ++b) {
+            const bool swap = rank(b) < rank(b + 1) || (rank(b) == rank(b + 1) && rssi[b] < rssi[b + 1]);
+            if (!swap) continue;
+            banco_ui::SystemWifiNetwork tmp_net = wifi_view_nets[b];
+            wifi_view_nets[b] = wifi_view_nets[b + 1];
+            wifi_view_nets[b + 1] = tmp_net;
+            const int32_t tmp_rssi = rssi[b]; rssi[b] = rssi[b + 1]; rssi[b + 1] = tmp_rssi;
+        }
+}
+
+banco_ui::SystemWifiInfo wifi_view_info()
+{
+    banco_ui::SystemWifiInfo info = {};
+    info.networks = wifi_view_nets;
+    info.network_count = wifi_view_count;
+    info.scanning = wifi_manager.isScanInProgress();
+    return info;
+}
+
+void wifi_action(banco_ui::SystemWifiAction action, int32_t index, void *)
+{
+    using banco_ui::SystemWifiAction;
+    switch (action) {
+    case SystemWifiAction::BACK:
+        wifi_manager.cancelPendingConnection();
+        teacher_host::go(teacher_host::View::SETTINGS);
+        break;
+    case SystemWifiAction::CONNECT_REQUESTED: {
+        if (index < 0 || index >= wifi_view_count) break;
+        const String ssid = wifi_view_nets[index].name;
+        const char *typed = banco_ui::system_wifi_password();
+        String password = typed != nullptr ? String(typed) : String();
+        if (password.length() == 0) wifi_manager.getSavedPassword(ssid, password);
+        wifi_view_connecting = wifi_manager.connectToNetwork(ssid, password);
+        if (!wifi_view_connecting) banco_ui::system_wifi_show_result(false, "Revisa el nombre o la clave");
+        break;
+    }
+    case SystemWifiAction::FORGET_REQUESTED:
+        if (index >= 0 && index < wifi_view_count) {
+            wifi_manager.forgetNetwork(String(wifi_view_nets[index].name));
+            wifi_view_build();
+            banco_ui::system_wifi_update(wifi_view_info());
+        }
+        break;
+    case SystemWifiAction::SHOW_PASSWORD_REQUESTED:
+        if (index >= 0 && index < wifi_view_count) {
+            String saved;
+            const bool found = wifi_manager.getSavedPassword(String(wifi_view_nets[index].name), saved);
+            banco_ui::system_wifi_show_password(wifi_view_nets[index].name, found ? saved.c_str() : nullptr);
+        }
+        break;
+    case SystemWifiAction::CANCEL_REQUESTED:
+        wifi_manager.cancelPendingConnection();
+        wifi_view_connecting = false;
+        break;
+    case SystemWifiAction::SCAN_REQUESTED:
+        wifi_view_revision = UINT32_MAX;
+        wifi_manager.startScan();
+        banco_ui::system_wifi_update(wifi_view_info());
+        break;
+    case SystemWifiAction::DONE: teacher_host::go(teacher_host::View::SETTINGS); break;
+    case SystemWifiAction::TIMEOUT:
+        wifi_manager.cancelPendingConnection();
+        teacher_host::exit_session();
+        break;
+    }
+}
+
+void create_wifi_view(lv_obj_t *screen)
+{
+    wifi_manager.cancelPendingConnection();
+    wifi_view_connecting = false;
+    wifi_view_revision = UINT32_MAX;
+    wifi_manager.startScan();
+    wifi_view_build();
+    banco_ui::create_system_wifi_screen(screen, wifi_view_info(), {wifi_action, nullptr});
+}
+
+// ---- Actualizaciones ----
+void ota_action(banco_ui::SystemOtaAction action, void *)
+{
+    using banco_ui::SystemOtaAction;
+    switch (action) {
+    case SystemOtaAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case SystemOtaAction::CHECK_REQUESTED:
+    case SystemOtaAction::UPDATE_CONFIRMED:
+        teacher_host::note("Las actualizaciones a\xC3\xBAn no est\xC3\xA1n habilitadas");
+        break;
+    case SystemOtaAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+void create_ota_view(lv_obj_t *screen)
+{
+    // El motor de actualizaciones esta apagado en este firmware y su autorizacion la da el
+    // Panel Maestro (aun no conectado): la pantalla solo informa, sin botones activos.
+    static char version[24];
+    const OtaSnapshot snapshot = ota_manager.snapshot();
+    if (snapshot.current_version[0] != '\0') snprintf(version, sizeof(version), "%s", snapshot.current_version);
+    else format_build_date(version, sizeof(version));  // sin version propia: la fecha de compilacion
+    banco_ui::SystemOtaInfo info = {};
+    info.current_version = version;
+    info.status = banco_ui::SystemOtaStatus::UNAVAILABLE;
+    info.last_check = "Las autoriza el Panel Maestro";
+    banco_ui::create_system_ota_screen(screen, info, {ota_action, nullptr, nullptr});
+}
+
+// Se llama cada medio segundo: busquedas de Wi-Fi, resultado de conexion y avisos de la hora.
+void update_system_views()
+{
+    if (pantalla_actual != PANTALLA_MASTER_MENU || !teacher_session) return;
+    if (teacher_view == teacher_host::View::WIFI) {
+        if (banco_ui::system_wifi_list_visible() && wifi_manager.hasScanCompleted() &&
+            !wifi_manager.isScanInProgress() && wifi_view_revision != wifi_manager.scanRevision()) {
+            wifi_view_revision = wifi_manager.scanRevision();
+            wifi_view_build();
+            banco_ui::system_wifi_update(wifi_view_info());
+        }
+        if (wifi_view_connecting) {
+            const WiFiManualResult result = wifi_manager.manualConnectionResult();
+            if (result == WiFiManualResult::SUCCEEDED || result == WiFiManualResult::SAVE_FAILED) {
+                wifi_view_connecting = false;
+                banco_ui::system_wifi_show_result(true, nullptr);
+            } else if (result == WiFiManualResult::FAILED) {
+                wifi_view_connecting = false;
+                const WiFiFailure failure = wifi_manager.lastFailure();
+                banco_ui::system_wifi_show_result(false,
+                    failure == WiFiFailure::WRONG_PASSWORD ? "Clave incorrecta. Escr\xC3\xADbela de nuevo"
+                    : failure == WiFiFailure::NO_SIGNAL ? "No se encontr\xC3\xB3 la red o la se\xC3\xB1" "al es d\xC3\xA9" "bil"
+                                                        : "Revisa la clave y la se\xC3\xB1" "al de la red");
+            }
+        }
+    } else if (teacher_view == teacher_host::View::TIME && time_view_refresh_ms != 0 &&
+               static_cast<int32_t>(millis() - time_view_refresh_ms) >= 0) {
+        time_view_refresh_ms = 0;
+        teacher_host::go(teacher_host::View::TIME);
+    }
+}
+
 void teacher_home_action(banco_ui::TeacherHomeAction action, void *)
 {
     switch (action) {
@@ -3783,17 +4150,12 @@ void teacher_home_action(banco_ui::TeacherHomeAction action, void *)
     case banco_ui::TeacherHomeAction::FINANCES: teacher_host::go(teacher_host::View::FINANCE); break;
     case banco_ui::TeacherHomeAction::NFC: teacher_host::go(teacher_host::View::CARDS); break;
     case banco_ui::TeacherHomeAction::ACTIVITIES: teacher_host::go(teacher_host::View::ACTIVITIES); break;
-    case banco_ui::TeacherHomeAction::SETTINGS: mostrar_pantalla(PANTALLA_CONFIGURACION); break;
-    case banco_ui::TeacherHomeAction::STORAGE: mostrar_pantalla(PANTALLA_STORAGE_LOCAL); break;
+    case banco_ui::TeacherHomeAction::SETTINGS: teacher_host::go(teacher_host::View::SETTINGS); break;
+    case banco_ui::TeacherHomeAction::STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
     case banco_ui::TeacherHomeAction::LOGOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
-    case banco_ui::TeacherHomeAction::DEV_TOOLS: {
-        // La captura se encola; la pantalla actual se copia antes de cambiar nada.
-        lv_obj_t *const current_screen = lv_scr_act();
-        if (terminal_capture_request(true)) terminal_capture_previous_screen = current_screen;
-        break;
-    }
+    case banco_ui::TeacherHomeAction::DEV_TOOLS: teacher_host::go(teacher_host::View::DEV); break;
     case banco_ui::TeacherHomeAction::EDIT_DATA: teacher_host::go(teacher_host::View::EDIT_DATA); break;
-    case banco_ui::TeacherHomeAction::OTA:
+    case banco_ui::TeacherHomeAction::OTA: teacher_host::go(teacher_host::View::OTA); break;
     case banco_ui::TeacherHomeAction::NOTIFICATIONS:
         teacher_host::note("Disponible en el siguiente paso");
         break;
@@ -3814,6 +4176,12 @@ void create_master_menu_screen(lv_obj_t *screen)
     case teacher_host::View::ACTIVITIES: teacher_activities::create(screen); break;
     case teacher_host::View::STUDENT_FORM: teacher_data::create_form(screen); break;
     case teacher_host::View::EDIT_DATA: teacher_data::create_edit_data(screen); break;
+    case teacher_host::View::SETTINGS: create_settings_view(screen); break;
+    case teacher_host::View::STORAGE: create_storage_view(screen); break;
+    case teacher_host::View::DEV: create_dev_view(screen); break;
+    case teacher_host::View::TIME: create_time_view(screen); break;
+    case teacher_host::View::WIFI: create_wifi_view(screen); break;
+    case teacher_host::View::OTA: create_ota_view(screen); break;
     case teacher_host::View::CARDS:
         cards_waiting = false;
         teacher_cards::create(screen);

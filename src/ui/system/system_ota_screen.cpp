@@ -245,6 +245,8 @@ void status_style(SystemOtaStatus status, const char **text, uint32_t *vivid, ui
         *text = "Al día"; *vivid = COLOR_GREEN; *pale = COLOR_GREEN_PALE; break;
     case SystemOtaStatus::UPDATE_AVAILABLE:
         *text = "Hay actualización"; *vivid = COLOR_GOLD; *pale = COLOR_GOLD_PALE; break;
+    case SystemOtaStatus::UNAVAILABLE:
+        *text = "No habilitadas"; *vivid = COLOR_MUTED; *pale = COLOR_BUTTON_SECONDARY; break;
     default:
         *text = "Sin conexión"; *vivid = COLOR_MUTED; *pale = COLOR_BUTTON_SECONDARY; break;
     }
@@ -350,7 +352,8 @@ lv_obj_t *create_system_ota_screen(lv_obj_t *screen, const SystemOtaInfo &info,
     s->update = add_button(screen, "Actualizar ahora", 408, 296, 368, 64, GREEN_SOLID, GREEN_PRESSED);
     lv_obj_set_style_text_font(lv_obj_get_child(s->update, 0), ui_title_font(), 0);
     lv_obj_add_event_cb(s->update, update_event, LV_EVENT_CLICKED, s);
-    set_enabled(s->check, !info.updating && info.status != SystemOtaStatus::OFFLINE);
+    set_enabled(s->check, !info.updating && info.status != SystemOtaStatus::OFFLINE &&
+                         info.status != SystemOtaStatus::UNAVAILABLE);
     set_enabled(s->update,
                 !info.updating && info.status == SystemOtaStatus::UPDATE_AVAILABLE);
 

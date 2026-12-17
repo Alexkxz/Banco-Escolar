@@ -75,7 +75,7 @@ lv_obj_t *add_group(lv_obj_t *screen)
 {
     lv_obj_t *group = lv_obj_create(screen);
     lv_obj_remove_style_all(group);
-    lv_obj_set_size(group, 800, 300);
+    lv_obj_set_size(group, 800, 316);
     lv_obj_set_pos(group, 0, 80);
     lv_obj_clear_flag(group, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
     return group;
