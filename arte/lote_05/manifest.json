@@ -1,0 +1,68 @@
+[
+    {
+        "archivo":  "png/prioridad_1/estado_nfc_activo.png",
+        "tamano":  24,
+        "original":  "originales/estado_nfc_activo.png",
+        "descripcion":  "NFC activo"
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_nfc_sin_conexion.png",
+        "tamano":  24,
+        "original":  "originales/estado_nfc_sin_conexion.png",
+        "descripcion":  "NFC sin conexión"
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_wifi_activo.png",
+        "tamano":  24,
+        "original":  "originales/estado_wifi_activo.png",
+        "descripcion":  "Wi-Fi activo"
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_wifi_sin_conexion.png",
+        "tamano":  24,
+        "original":  "originales/estado_wifi_sin_conexion.png",
+        "descripcion":  "Wi-Fi sin conexión"
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_microsd_activa.png",
+        "tamano":  24,
+        "original":  "originales/estado_microsd_activa_v2.png",
+        "descripcion":  "microSD montada"
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_microsd_sin_conexion.png",
+        "tamano":  24,
+        "original":  "originales/estado_microsd_sin_conexion.png",
+        "descripcion":  "microSD sin conexión"
+    },
+    {
+        "archivo":  "png/prioridad_1/marca_banco_28.png",
+        "tamano":  28,
+        "original":  "originales/marca_banco_28.png",
+        "descripcion":  "Marca de la franja superior; moneda B existente del Lote 1"
+    },
+    {
+        "archivo":  "png/prioridad_1/bienvenida_alumno_160.png",
+        "tamano":  160,
+        "original":  "originales/bienvenida_alumno_160.png",
+        "descripcion":  "Bienvenida: alumno ilustrado con alcancía"
+    },
+    {
+        "archivo":  "png/prioridad_1/transferencia_listo_96.png",
+        "tamano":  96,
+        "original":  "originales/transferencia_listo_96.png",
+        "descripcion":  "Transferencia lista"
+    },
+    {
+        "archivo":  "png/prioridad_1/transferencia_error_96.png",
+        "tamano":  96,
+        "original":  "originales/transferencia_error_96.png",
+        "descripcion":  "Transferencia no realizada"
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_eliminar_24.png",
+        "tamano":  24,
+        "original":  "originales/icono_eliminar_24.png",
+        "descripcion":  "Eliminar"
+    }
+]

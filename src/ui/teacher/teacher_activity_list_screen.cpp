@@ -112,12 +112,13 @@ void add_card(ListState *s, uint16_t index, uint8_t slot)
     set_single_line_label(name, 440);
     lv_obj_align(name, LV_ALIGN_TOP_LEFT, 34, 10);
 
-    char text[96];
-    lv_snprintf(text, sizeof(text), "%s  \xC2\xB7  %u alumno%s",
-                item.time_text != nullptr ? item.time_text : "",
-                static_cast<unsigned>(item.student_count), item.student_count == 1 ? "" : "s");
+    char text[128];
+    lv_snprintf(text, sizeof(text), "%s  \xC2\xB7  %s  \xC2\xB7  %u de %u %s",
+                item.reward ? "Pagar" : "Cobrar", item.time_text != nullptr ? item.time_text : "",
+                static_cast<unsigned>(item.done_count), static_cast<unsigned>(item.student_count),
+                item.reward ? "pagados" : "cobrados");
     lv_obj_t *detail = create_label(card, text, COLOR_MUTED);
-    set_single_line_label(detail, 460);
+    set_single_line_label(detail, 510);
     lv_obj_align(detail, LV_ALIGN_BOTTOM_LEFT, 34, -12);
 
     lv_obj_t *pill = lv_obj_create(card);
@@ -277,6 +278,7 @@ lv_obj_t *create_teacher_activity_list_screen(lv_obj_t *screen, const TeacherAct
     auto *s = new (memory) ListState();
     s->info = info;
     s->actions = actions;
+    s->tab = info.initial_tab;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);
 
     lv_obj_t *title = create_label(screen, "Actividades", COLOR_TEXT);

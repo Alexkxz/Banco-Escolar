@@ -180,12 +180,12 @@ void add_row(FinanceState *s, uint8_t slot, uint8_t index)
     lv_obj_add_event_cb(row, on_event, LV_EVENT_CLICKED, data_of(A_ROW, index));
 
     add_avatar(row, 34, static_cast<lv_coord_t>(ROW_H / 2 - 1), 37);
-    lv_obj_t *name = add_label(row, "", COLOR_TEXT, 68, 17, 326);
-    set_name_label(name, student.name, 326, 22);
-    add_label(row, student.grade != nullptr ? student.grade : "", COLOR_MUTED, 400, 17, 40, LV_TEXT_ALIGN_CENTER);
+    lv_obj_t *name = add_label(row, "", COLOR_TEXT, 68, 17, 304);
+    set_name_label(name, student.name, 304, 22);
+    add_label(row, student.grade != nullptr ? student.grade : "", COLOR_MUTED, 374, 17, 40, LV_TEXT_ALIGN_CENTER);
     char text[32];
     lv_snprintf(text, sizeof(text), "%u \xC3\x81ureos", static_cast<unsigned>(student.balance));
-    add_label(row, text, COLOR_GOLD, 444, 13, 140, LV_TEXT_ALIGN_RIGHT, ui_title_font());
+    add_label(row, text, COLOR_GOLD, 416, 13, 170, LV_TEXT_ALIGN_RIGHT, ui_title_font());
 
     const TeacherFinanceMovement *move = last_movement(s, index);
     if (move == nullptr) {

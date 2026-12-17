@@ -10,7 +10,7 @@ namespace banco_ui {
 namespace {
 
 constexpr uint8_t MAX_STUDENTS = 64;
-constexpr uint8_t ROWS_PER_PAGE = 4;
+constexpr uint8_t ROWS_PER_PAGE = TEACHER_ACTIVITY_ROWS_PER_PAGE;
 constexpr lv_coord_t ROW_HEIGHT = 48;
 constexpr lv_coord_t ROW_STEP = 54;
 constexpr uint32_t BLUE_SOLID = 0x1D4ED8;
@@ -21,15 +21,16 @@ constexpr uint32_t ORANGE_SOLID = 0xC2410C;
 constexpr uint32_t ORANGE_PRESSED = 0x9A3412;
 constexpr uint32_t SLATE_SOLID = 0x475569;
 constexpr uint32_t SLATE_PRESSED = 0x334155;
+constexpr uint32_t RED_SOLID = 0xB91C1C;
+constexpr uint32_t RED_PRESSED = 0x7F1D1D;
 
 struct ChargeState {
     TeacherActivityChargeInfo info{};
     TeacherActivityChargeActions actions{nullptr, nullptr};
     uint8_t total = 0;
-    uint8_t charged[MAX_STUDENTS] = {0};
-    uint32_t balance[MAX_STUDENTS] = {0};
     uint16_t page = 0;
     uint16_t pending_index = 0;
+    TeacherActivityChargeAction pending_close = TeacherActivityChargeAction::FINISH;
     lv_obj_t *list = nullptr;
     lv_obj_t *summary = nullptr;
     lv_obj_t *page_label = nullptr;
@@ -56,7 +57,7 @@ uint16_t charged_count(const ChargeState *s)
 {
     uint16_t count = 0;
     for (uint8_t i = 0; i < s->total; ++i)
-        if (s->charged[i] != 0) ++count;
+        if (s->info.students[i].charged) ++count;
     return count;
 }
 
@@ -71,8 +72,9 @@ void refresh(ChargeState *s);
 void add_row(ChargeState *s, uint16_t index, uint8_t slot)
 {
     const TeacherActivityChargeStudent &student = s->info.students[index];
-    const bool done = s->charged[index] != 0;
-    const uint32_t vivid = done ? COLOR_GREEN : COLOR_GOLD;
+    const bool done = student.charged;
+    const bool blocked = !done && student.blocked != nullptr;
+    const uint32_t vivid = done ? COLOR_GREEN : (blocked ? COLOR_RED : COLOR_GOLD);
 
     lv_obj_t *row = create_panel(s->list, 752, ROW_HEIGHT);
     lv_obj_set_pos(row, 0, static_cast<lv_coord_t>(slot) * ROW_STEP);
@@ -112,28 +114,34 @@ void add_row(ChargeState *s, uint16_t index, uint8_t slot)
     lv_obj_align(name, LV_ALIGN_LEFT_MID, 54, 0);
 
     char text[40];
-    lv_snprintf(text, sizeof(text), "%u \xC3\x81" "ureos", static_cast<unsigned>(s->balance[index]));
+    lv_snprintf(text, sizeof(text), "%u \xC3\x81" "ureos", static_cast<unsigned>(student.balance));
     lv_obj_t *balance = create_label(row, text, COLOR_MUTED);
-    set_single_line_label(balance, 100);
+    set_single_line_label(balance, 104);
     lv_obj_align(balance, LV_ALIGN_LEFT_MID, 390, 0);
 
     lv_obj_t *pill = lv_obj_create(row);
     lv_obj_remove_style_all(pill);
-    lv_obj_set_size(pill, 112, 30);
-    lv_obj_align(pill, LV_ALIGN_RIGHT_MID, -140, 0);
+    lv_obj_set_size(pill, 124, 30);
+    lv_obj_align(pill, LV_ALIGN_RIGHT_MID, -134, 0);
     lv_obj_set_style_radius(pill, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(pill, lv_color_hex(done ? COLOR_GREEN_PALE : COLOR_GOLD_PALE), 0);
+    lv_obj_set_style_bg_color(pill,
+        lv_color_hex(done ? COLOR_GREEN_PALE : (blocked ? COLOR_RED_PALE : COLOR_GOLD_PALE)), 0);
     lv_obj_set_style_bg_opa(pill, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(pill, 1, 0);
     lv_obj_set_style_border_color(pill, lv_color_hex(vivid), 0);
     lv_obj_clear_flag(pill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *pill_text = create_label(pill, done ? "Cobrado" : "Pendiente", vivid);
+    const bool reward = s->info.reward;
+    const char *state = done ? (reward ? "Pagado" : "Cobrado")
+        : blocked ? student.blocked
+        : s->info.closed ? (reward ? "Sin pago" : "Sin cobro") : "Pendiente";
+    lv_obj_t *pill_text = create_label(pill, state, vivid);
     lv_obj_center(pill_text);
 
     if (!done) {
-        const bool enough = s->balance[index] >= s->info.amount;
-        lv_obj_t *button = add_button(row, enough ? "Cobrar" : "Sin saldo", 622, 5, 120, 38,
-                                      ORANGE_SOLID, ORANGE_PRESSED);
+        if (blocked || s->info.closed) return;
+        const bool enough = reward || student.balance >= s->info.amount;
+        lv_obj_t *button = add_button(row, !enough ? "Sin saldo" : (reward ? "Pagar" : "Cobrar"),
+                                      622, 5, 120, 38, ORANGE_SOLID, ORANGE_PRESSED);
         if (!enough) lv_obj_add_state(button, LV_STATE_DISABLED);
         lv_obj_set_user_data(button, s);
         lv_obj_add_event_cb(button, charge_click_event, LV_EVENT_CLICKED,
@@ -164,7 +172,8 @@ void refresh(ChargeState *s)
     }
 
     char text[40];
-    lv_snprintf(text, sizeof(text), "Cobrados %u de %u", static_cast<unsigned>(charged_count(s)),
+    lv_snprintf(text, sizeof(text), "%s %u de %u", s->info.reward ? "Pagados" : "Cobrados",
+                static_cast<unsigned>(charged_count(s)),
                 static_cast<unsigned>(s->total));
     lv_label_set_text(s->summary, text);
     lv_snprintf(text, sizeof(text), "%u / %u", static_cast<unsigned>(s->page + 1),
@@ -208,24 +217,15 @@ void confirm_event(lv_event_t *event)
     auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
     if (s == nullptr || s->overlay == nullptr) return;
     const uint16_t index = s->pending_index;
-    if (index < s->total && s->charged[index] == 0 && s->balance[index] >= s->info.amount) {
-        s->charged[index] = 1;
-        s->balance[index] -= s->info.amount;
-        if (s->actions.action != nullptr)
-            s->actions.action(TeacherActivityChargeAction::CHARGED, index, s->actions.context);
-    }
-    close_overlay(s);
-    refresh(s);
+    close_overlay(s);  // the window is gone before recording: one confirmation, one action
+    if (index < s->total && s->actions.action != nullptr)
+        s->actions.action(TeacherActivityChargeAction::CHARGED, index, s->actions.context);
 }
 
-void open_confirm(ChargeState *s, uint16_t index)
+// Dimmed layer with a centered window of 600 x `height`; nullptr if one is already open.
+lv_obj_t *open_window(ChargeState *s, lv_coord_t height, uint32_t border)
 {
-    if (s->overlay != nullptr || index >= s->total) return;
-    s->pending_index = index;
-    const TeacherActivityChargeStudent &student = s->info.students[index];
-    const uint32_t before = s->balance[index];
-    const bool enough = before >= s->info.amount;
-
+    if (s->overlay != nullptr) return nullptr;
     lv_obj_t *screen = lv_obj_get_screen(s->list);
     s->overlay = lv_obj_create(screen);
     lv_obj_remove_style_all(s->overlay);
@@ -236,15 +236,29 @@ void open_confirm(ChargeState *s, uint16_t index)
     lv_obj_clear_flag(s->overlay, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_add_flag(s->overlay, LV_OBJ_FLAG_CLICKABLE); // absorbe toques
 
-    lv_obj_t *window = create_panel(s->overlay, 600, 310);
+    lv_obj_t *window = create_panel(s->overlay, 600, height);
     lv_obj_set_pos(window, 100, 70);
-    lv_obj_set_style_border_color(window, lv_color_hex(COLOR_GOLD), 0);
+    lv_obj_set_style_border_color(window, lv_color_hex(border), 0);
     lv_obj_set_style_border_width(window, 2, 0);
     lv_obj_set_style_pad_all(window, 0, 0);
+    if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
+    return window;
+}
 
-    char text[96];
-    lv_snprintf(text, sizeof(text), "Cobrar %u \xC3\x81" "ureos a %s", static_cast<unsigned>(s->info.amount),
-                student.name != nullptr ? student.name : "");
+void open_confirm(ChargeState *s, uint16_t index)
+{
+    if (index >= s->total) return;
+    const TeacherActivityChargeStudent &student = s->info.students[index];
+    const uint32_t before = student.balance;
+    const bool reward = s->info.reward;
+    const bool enough = reward || before >= s->info.amount;
+    lv_obj_t *window = open_window(s, 310, COLOR_GOLD);
+    if (window == nullptr) return;
+    s->pending_index = index;
+
+    char text[128];
+    lv_snprintf(text, sizeof(text), "%s %u \xC3\x81" "ureos a %s", reward ? "Pagar" : "Cobrar",
+                static_cast<unsigned>(s->info.amount), student.name != nullptr ? student.name : "");
     lv_obj_t *title = create_label(window, text, COLOR_GOLD);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
     lv_obj_set_width(title, 540);
@@ -257,7 +271,7 @@ void open_confirm(ChargeState *s, uint16_t index)
     lv_obj_align(before_label, LV_ALIGN_TOP_MID, 0, 100);
     if (enough) {
         lv_snprintf(text, sizeof(text), "Saldo despu\xC3\xA9s: %u \xC3\x81" "ureos",
-                    static_cast<unsigned>(before - s->info.amount));
+                    static_cast<unsigned>(reward ? before + s->info.amount : before - s->info.amount));
     } else {
         lv_snprintf(text, sizeof(text), "Saldo insuficiente");
     }
@@ -272,8 +286,85 @@ void open_confirm(ChargeState *s, uint16_t index)
     lv_obj_t *no = add_button(window, "Cancelar", 310, 224, 250, 64, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_set_style_text_font(lv_obj_get_child(no, 0), ui_title_font(), 0);
     lv_obj_add_event_cb(no, cancel_event, LV_EVENT_CLICKED, s);
+}
 
-    if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
+// ---- Finish / cancel ----
+void close_confirm_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->overlay == nullptr) return;
+    close_overlay(s);
+    if (s->actions.action != nullptr) s->actions.action(s->pending_close, 0, s->actions.context);
+}
+
+void open_close_confirm(ChargeState *s, TeacherActivityChargeAction action)
+{
+    const bool cancel = action == TeacherActivityChargeAction::CANCEL;
+    const bool remove = action == TeacherActivityChargeAction::REMOVE;
+    const bool red = cancel || remove;
+    lv_obj_t *window = open_window(s, 290, red ? COLOR_RED : COLOR_BLUE);
+    if (window == nullptr) return;
+    s->pending_close = action;
+
+    lv_obj_t *title = create_label(window, remove ? "\xC2\xBF" "Eliminar la actividad?"
+                                           : cancel ? "\xC2\xBF" "Cancelar la actividad?"
+                                                    : "\xC2\xBF" "Finalizar la actividad?", COLOR_TEXT);
+    lv_obj_set_style_text_font(title, ui_title_font(), 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 28);
+    lv_obj_t *detail = create_label(window,
+        remove ? "Se borra de la lista y no se puede recuperar.\n"
+                 "Los movimientos siguen en el historial de cada cuenta."
+               : "Ya no se podr\xC3\xA1 pagar ni cobrar.\n"
+                 "Los movimientos ya hechos no se devuelven.", COLOR_GOLD);
+    lv_obj_set_width(detail, 540);
+    lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 106);
+
+    const char *confirm = remove ? "S\xC3\xAD, eliminar"
+                        : cancel ? "S\xC3\xAD, cancelar" : "S\xC3\xAD, finalizar";
+    lv_obj_t *yes = add_button(window, confirm, 40, 200, 250, 64,
+                               red ? RED_SOLID : GREEN_SOLID, red ? RED_PRESSED : GREEN_PRESSED);
+    lv_obj_set_style_text_font(lv_obj_get_child(yes, 0), ui_title_font(), 0);
+    lv_obj_add_event_cb(yes, close_confirm_event, LV_EVENT_CLICKED, s);
+    lv_obj_t *no = add_button(window, "Volver", 310, 200, 250, 64, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_set_style_text_font(lv_obj_get_child(no, 0), ui_title_font(), 0);
+    lv_obj_add_event_cb(no, cancel_event, LV_EVENT_CLICKED, s);
+}
+
+void finish_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
+    if (s != nullptr) open_close_confirm(s, TeacherActivityChargeAction::FINISH);
+}
+
+void remove_activity_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
+    if (s != nullptr) open_close_confirm(s, TeacherActivityChargeAction::REMOVE);
+}
+
+void cancel_activity_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
+    if (s != nullptr) open_close_confirm(s, TeacherActivityChargeAction::CANCEL);
+}
+
+void open_message(ChargeState *s)
+{
+    lv_obj_t *window = open_window(s, 310, COLOR_RED);
+    if (window == nullptr) return;
+    lv_obj_t *text = create_label(window, s->info.message, COLOR_TEXT);
+    lv_obj_set_style_text_font(text, ui_title_font(), 0);
+    lv_obj_set_width(text, 540);
+    lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(text, LV_ALIGN_TOP_MID, 0, 28);
+    lv_obj_t *ok = add_button(window, "Entendido", 170, 230, 260, 60, BLUE_SOLID, BLUE_PRESSED);
+    lv_obj_set_style_text_font(lv_obj_get_child(ok, 0), ui_title_font(), 0);
+    lv_obj_add_event_cb(ok, cancel_event, LV_EVENT_CLICKED, s);
 }
 
 void charge_click_event(lv_event_t *event)
@@ -343,7 +434,7 @@ void add_activity_card(lv_obj_t *screen, const ChargeState *s)
     set_single_line_label(amount, 200);
     lv_obj_set_style_text_align(amount, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(amount, LV_ALIGN_TOP_RIGHT, -20, 10);
-    lv_obj_t *caption = create_label(card, "por alumno", COLOR_MUTED);
+    lv_obj_t *caption = create_label(card, s->info.reward ? "premio por alumno" : "cobro por alumno", COLOR_MUTED);
     set_single_line_label(caption, 200);
     lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(caption, LV_ALIGN_BOTTOM_RIGHT, -20, -10);
@@ -364,10 +455,7 @@ lv_obj_t *create_teacher_activity_charge_screen(lv_obj_t *screen, const TeacherA
     s->actions = actions;
     s->total = info.students == nullptr ? 0
         : static_cast<uint8_t>(info.student_count > MAX_STUDENTS ? MAX_STUDENTS : info.student_count);
-    for (uint8_t i = 0; i < s->total; ++i) {
-        s->charged[i] = info.students[i].charged ? 1 : 0;
-        s->balance[i] = info.students[i].balance;
-    }
+    s->page = info.page;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);
 
     add_activity_card(screen, s);
@@ -394,8 +482,19 @@ lv_obj_t *create_teacher_activity_charge_screen(lv_obj_t *screen, const TeacherA
     lv_obj_t *back = add_button(screen, "Regresar", 24, 400, 160, 44, BLUE_SOLID, BLUE_PRESSED);
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, s);
 
+    if (!info.closed) {
+        lv_obj_t *finish = add_button(screen, "Finalizar", 552, 400, 108, 44, SLATE_SOLID, SLATE_PRESSED);
+        lv_obj_add_event_cb(finish, finish_event, LV_EVENT_CLICKED, s);
+        lv_obj_t *cancel = add_button(screen, "Cancelar", 668, 400, 108, 44, RED_SOLID, RED_PRESSED);
+        lv_obj_add_event_cb(cancel, cancel_activity_event, LV_EVENT_CLICKED, s);
+    } else {
+        lv_obj_t *remove = add_button(screen, "Eliminar actividad", 556, 400, 220, 44, RED_SOLID, RED_PRESSED);
+        lv_obj_add_event_cb(remove, remove_activity_event, LV_EVENT_CLICKED, s);
+    }
+
     refresh(s);
     s->warning = start_student_idle_guard(screen, 196, 404, 350, idle_timeout, s);
+    if (info.message != nullptr && info.message[0] != '\0') open_message(s);
     return screen;
 }
 

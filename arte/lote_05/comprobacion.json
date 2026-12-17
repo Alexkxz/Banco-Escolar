@@ -1,0 +1,79 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/estado_nfc_activo.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  327,
+        "bytes":  958
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_nfc_sin_conexion.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  274,
+        "bytes":  1272
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_wifi_activo.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  45,
+        "bytes":  1780
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_wifi_sin_conexion.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  301,
+        "bytes":  1210
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_microsd_activa.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  215,
+        "bytes":  1038
+    },
+    {
+        "archivo":  "png/prioridad_1/estado_microsd_sin_conexion.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  213,
+        "bytes":  1314
+    },
+    {
+        "archivo":  "png/prioridad_1/marca_banco_28.png",
+        "ancho":  28,
+        "alto":  28,
+        "pixeles_transparentes":  360,
+        "bytes":  1568
+    },
+    {
+        "archivo":  "png/prioridad_1/bienvenida_alumno_160.png",
+        "ancho":  160,
+        "alto":  160,
+        "pixeles_transparentes":  13630,
+        "bytes":  29191
+    },
+    {
+        "archivo":  "png/prioridad_1/transferencia_listo_96.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  4649,
+        "bytes":  10621
+    },
+    {
+        "archivo":  "png/prioridad_1/transferencia_error_96.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  4920,
+        "bytes":  9838
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_eliminar_24.png",
+        "ancho":  24,
+        "alto":  24,
+        "pixeles_transparentes":  282,
+        "bytes":  1097
+    }
+]

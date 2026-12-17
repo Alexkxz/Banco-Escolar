@@ -31,6 +31,7 @@
 #include "../../src/ui/student/student_dictation_screen.h"
 #include "../../src/ui/student/student_comprehension_screen.h"
 #include "../../src/ui/student/student_goals_screen.h"
+#include "../../src/ui/student/student_transfer_screen.h"
 #include "../../src/ui/student/student_achievements_screen.h"
 #include "../../src/ui/system/system_settings_screen.h"
 #include "../../src/ui/system/system_wifi_screen.h"
@@ -53,7 +54,7 @@ enum class PreviewPage : uint8_t {
     WELCOME, CARD_WAIT, LOGIN,
     STUDENT, MY_ACCOUNT, ENTRY, EXIT, PROGRESS, FLUENCY, DICTATION, COMPREHENSION, GOALS, ACHIEVEMENTS,
     TEACHER, ACT_LIST, ACT_WIZARD, ACT_CHARGE, T_STUDENTS, T_STUDENT_EDIT, T_STUDENT_ADD,
-    FINANCE, NFC, SETTINGS, WIFI, OTA, STORAGE, TIME, EDIT_DATA, DEV, MOVEMENTS, COUNT
+    FINANCE, NFC, SETTINGS, WIFI, OTA, STORAGE, TIME, EDIT_DATA, DEV, MOVEMENTS, TRANSFER, COUNT
 };
 
 // ---- Demo data only: nothing here is real (no real names, passwords or UIDs) ----
@@ -488,6 +489,7 @@ void student_action(StudentHomeAction action, void *)
     case StudentHomeAction::ACCOUNT: show_page(PreviewPage::MY_ACCOUNT); break;
     case StudentHomeAction::PROGRESS: show_page(PreviewPage::PROGRESS); break;
     case StudentHomeAction::GOALS: show_page(PreviewPage::GOALS); break;
+    case StudentHomeAction::TRANSFER: show_page(PreviewPage::TRANSFER); break;
     case StudentHomeAction::ACHIEVEMENTS: show_page(PreviewPage::ACHIEVEMENTS); break;
     }
 }
@@ -566,6 +568,21 @@ void goals_action(StudentGoalsAction action, void *)
     show_page(action == StudentGoalsAction::BACK ? PreviewPage::STUDENT : PreviewPage::WELCOME);
 }
 
+const StudentTransferPerson DEMO_TRANSFER_PEOPLE[] = {
+    {"Alumno A Ejemplo Núñez Ibáñez", "3.º"}, {"Alumna B Demostración Gutiérrez Peña", "3.º"},
+    {"Alumno C Prueba Hernández", "4.º"}, {"Alumno D", "4.º"}, {"Alumno E", "3.º"}, {"Alumno F", "3.º"},
+    {"Alumno G", "4.º"}, {"Alumno H", "4.º"}, {"Alumno I", "3.º"}, {"Alumno J", "3.º"}};
+
+void transfer_action(StudentTransferAction action, uint16_t index, uint32_t, void *)
+{
+    switch (action) {
+    case StudentTransferAction::BACK: show_page(PreviewPage::STUDENT); break;
+    case StudentTransferAction::TIMEOUT: show_page(PreviewPage::WELCOME); break;
+    case StudentTransferAction::SEND: student_transfer_show_result(true, "Enviaste 20 Áureos a Alumno A"); break;
+    case StudentTransferAction::FINISHED: show_page(index != 0 ? PreviewPage::STUDENT : PreviewPage::TRANSFER); break;
+    }
+}
+
 void achievements_action(StudentAchievementsAction action, void *)
 {
     show_page(action == StudentAchievementsAction::BACK ? PreviewPage::STUDENT
@@ -639,6 +656,11 @@ void activity_charge_action(TeacherActivityChargeAction action, uint16_t, void *
     case TeacherActivityChargeAction::TIMEOUT: show_page(PreviewPage::WELCOME); break;
     case TeacherActivityChargeAction::CHARGED:
         set_preview_status("Cobro de ejemplo: no se modifica ningún saldo");
+        break;
+    case TeacherActivityChargeAction::FINISH:
+    case TeacherActivityChargeAction::CANCEL:
+    case TeacherActivityChargeAction::REMOVE:
+        set_preview_status("Actividad de ejemplo: no se guarda nada");
         break;
     }
 }
@@ -809,9 +831,10 @@ uint8_t edit_load(void *, uint16_t student, EditDataKind kind, EditDataRecord *o
     return n;
 }
 
-void edit_save(void *, uint16_t, EditDataKind, const EditDataRecord *, bool)
+bool edit_save(void *, uint16_t, EditDataKind, const EditDataRecord *, bool)
 {
     set_preview_status("Correcci\xC3\xB3n de ejemplo: no se guarda en la tarjeta");
+    return true;
 }
 
 void edit_action(EditDataAction action, void *)
@@ -1086,6 +1109,16 @@ void build_page(PreviewPage page, lv_obj_t *screen)
         create_teacher_finance_screen(screen, info, {finance_action, nullptr});
         break;
     }
+    case PreviewPage::TRANSFER: {
+        StudentTransferInfo info;
+        info.name = "Alumno A Ejemplo";
+        info.grade = "4.º";
+        info.balance = 155;
+        info.people = DEMO_TRANSFER_PEOPLE;
+        info.people_count = count_of(DEMO_TRANSFER_PEOPLE);
+        create_student_transfer_screen(screen, info, {transfer_action, nullptr});
+        break;
+    }
     case PreviewPage::MOVEMENTS: {
         const TeacherMovementsInfo info = {use_real() ? real->finance : DEMO_FINANCE_STUDENTS,
             static_cast<uint8_t>(use_real() ? real->count : count_of(DEMO_FINANCE_STUDENTS)),
@@ -1200,7 +1233,7 @@ const char *const PAGE_NAMES[] = {
     "logros",
     "menu_maestro", "actividades", "nueva_actividad", "cobro_actividad", "alumnos",
     "editar_alumno", "agregar_alumno", "finanzas", "nfc", "configuracion", "wifi", "ota",
-    "almacenamiento", "hora_fecha", "modificar_datos", "desarrollo", "movimientos"
+    "almacenamiento", "hora_fecha", "modificar_datos", "desarrollo", "movimientos", "transferir"
 };
 constexpr int PAGE_COUNT = static_cast<int>(PreviewPage::COUNT);
 static_assert(sizeof(PAGE_NAMES) / sizeof(PAGE_NAMES[0]) == PAGE_COUNT, "One name per page");

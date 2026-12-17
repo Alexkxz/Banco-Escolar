@@ -9,7 +9,7 @@ namespace banco_ui {
 namespace {
 
 constexpr uint8_t ROWS_PER_PAGE = 4;
-constexpr uint8_t MAX_STUDENTS = 32;
+constexpr uint8_t MAX_STUDENTS = 40;
 constexpr lv_coord_t ROW_Y = 96;
 constexpr lv_coord_t ROW_PITCH = 72;
 constexpr uint32_t WAIT_WINDOW_MS = 5000;
@@ -27,7 +27,7 @@ constexpr uint32_t SLATE_PRESSED = 0x334155;
 constexpr ThemeColor AMBER_PALE{ColorToken::GOLD_PALE};
 constexpr const char *EXAMPLE_UID = "XX XX XX XX";
 
-enum class Mode : uint8_t { WAITING, SUCCESS, USED };
+enum class Mode : uint8_t { WAITING, VERIFYING, SUCCESS, USED };
 
 struct Row {
     lv_obj_t *panel = nullptr;
@@ -54,8 +54,17 @@ struct NfcState {
     lv_obj_t *page_label = nullptr;
     lv_obj_t *empty = nullptr;
     lv_obj_t *warning = nullptr;
+    // Reader chip
+    lv_obj_t *reader_chip = nullptr;
+    lv_obj_t *reader_dot = nullptr;
+    lv_obj_t *reader_label = nullptr;
+    // "Quitar" confirmation (real mode)
+    lv_obj_t *confirm = nullptr;
+    lv_obj_t *confirm_yes = nullptr;
+    lv_obj_t *confirm_no = nullptr;
     // "Acerca la tarjeta" window
     lv_obj_t *overlay = nullptr;
+    lv_obj_t *title = nullptr;
     lv_obj_t *ring = nullptr;
     lv_obj_t *seconds = nullptr;
     lv_obj_t *symbol = nullptr;
@@ -71,6 +80,8 @@ struct NfcState {
     uint8_t target = 0;
     lv_obj_t *screen = nullptr;
 };
+
+NfcState *s_open = nullptr;  // the screen on display
 
 void paint_button(lv_obj_t *button, uint32_t color, uint32_t pressed)
 {
@@ -133,7 +144,8 @@ void refresh(NfcState *s)
         set_name_label(row.name, student.name, 248, 44);
 
         char text[40];
-        if (linked) lv_snprintf(text, sizeof(text), "UID: %s", s->uid[index] != nullptr ? s->uid[index] : EXAMPLE_UID);
+        if (linked && !s->info.demo) lv_snprintf(text, sizeof(text), "Tarjeta registrada");
+        else if (linked) lv_snprintf(text, sizeof(text), "UID: %s", s->uid[index] != nullptr ? s->uid[index] : EXAMPLE_UID);
         else lv_snprintf(text, sizeof(text), "Sin tarjeta");
         lv_label_set_text(row.uid, text);
         lv_obj_set_style_text_color(row.uid, lv_color_hex(linked ? COLOR_GREEN : COLOR_MUTED), 0);
@@ -169,6 +181,7 @@ void close_window(NfcState *s)
     stop_timer(s);
     if (s->overlay != nullptr) lv_obj_del(s->overlay);
     s->overlay = nullptr;
+    s->title = nullptr;
     s->ring = s->seconds = s->symbol = s->detail = s->result = nullptr;
     s->demo_read = s->demo_used = s->cancel = nullptr;
 }
@@ -231,6 +244,7 @@ void timer_cb(lv_timer_t *timer)
 {
     auto *s = static_cast<NfcState *>(timer->user_data);
     if (s == nullptr || s->overlay == nullptr) return;
+    if (s->mode == Mode::VERIFYING) return;
     const uint32_t elapsed = lv_tick_elaps(s->mode_started);
     if (s->mode == Mode::WAITING) {
         if (elapsed >= WAIT_WINDOW_MS) { close_window(s); return; }
@@ -268,19 +282,86 @@ void window_button_event(lv_event_t *event)
     }
 }
 
+lv_obj_t *add_dim_layer(lv_obj_t *screen)
+{
+    lv_obj_t *layer = lv_obj_create(screen);
+    lv_obj_remove_style_all(layer);
+    lv_obj_set_size(layer, 800, 480);
+    lv_obj_set_pos(layer, 0, 0);
+    lv_obj_set_style_bg_color(layer, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(layer, LV_OPA_60, 0);
+    lv_obj_clear_flag(layer, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_flag(layer, LV_OBJ_FLAG_CLICKABLE); // swallows taps
+    return layer;
+}
+
+const char *window_title(const NfcState *s)
+{
+    return !s->info.demo && s->info.reader_state == TeacherNfcReaderState::DISCONNECTED
+               ? "Lector no detectado" : "Acerca la tarjeta";
+}
+
+// ---- "Quitar" confirmation (real mode) ----
+void close_confirm(NfcState *s)
+{
+    if (s->confirm != nullptr) lv_obj_del(s->confirm);
+    s->confirm = s->confirm_yes = s->confirm_no = nullptr;
+}
+
+void confirm_button_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<NfcState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->confirm == nullptr) return;
+    const bool accepted = lv_event_get_target(event) == s->confirm_yes;
+    const uint8_t index = s->target;
+    close_confirm(s);
+    if (accepted && index < s->count) notify(s, TeacherNfcAction::REMOVE_REQUESTED, index);
+}
+
+void open_confirm(NfcState *s, uint8_t index)
+{
+    if (s->overlay != nullptr || s->confirm != nullptr || index >= s->count) return;
+    s->target = index;
+    s->confirm = add_dim_layer(s->screen);
+
+    lv_obj_t *window = create_panel(s->confirm, 520, 250);
+    lv_obj_set_pos(window, 140, 105);
+    lv_obj_set_style_pad_all(window, 0, 0);
+    lv_obj_set_style_radius(window, 24, 0);
+    lv_obj_set_style_border_color(window, lv_color_hex(COLOR_GOLD), 0);
+    lv_obj_set_style_border_width(window, 2, 0);
+
+    lv_obj_t *title = create_label(window, "\xC2\xBF" "Quitar la tarjeta?", COLOR_TEXT);
+    lv_obj_set_style_text_font(title, ui_title_font(), 0);
+    set_single_line_label(title, 472);
+    lv_obj_set_pos(title, 24, 22);
+
+    const char *name = s->info.students[index].name != nullptr ? s->info.students[index].name : "";
+    lv_obj_t *who = create_label(window, name, COLOR_GOLD);
+    set_name_label(who, name, 472, 40);
+    lv_obj_set_pos(who, 24, 68);
+
+    lv_obj_t *detail = create_label(window, "Ya no podr\xC3\xA1 entrar con esa tarjeta.", COLOR_MUTED);
+    set_single_line_label(detail, 472);
+    lv_obj_set_pos(detail, 24, 116);
+
+    s->confirm_no = add_button(window, "Cancelar", 24, 170, 226, 56, BLUE_SOLID, BLUE_PRESSED);
+    s->confirm_yes = add_button(window, "Quitar", 270, 170, 226, 56, ORANGE_SOLID, ORANGE_PRESSED);
+    lv_obj_add_event_cb(s->confirm_no, confirm_button_event, LV_EVENT_CLICKED, s);
+    lv_obj_add_event_cb(s->confirm_yes, confirm_button_event, LV_EVENT_CLICKED, s);
+    refresh_button_contrast(window);
+
+    if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
+}
+
+// ---- "Acerca la tarjeta" window (opening) ----
 void open_window(NfcState *s, lv_obj_t *screen, uint8_t index)
 {
-    if (s->overlay != nullptr || index >= s->count) return;
+    if (s->overlay != nullptr || s->confirm != nullptr || index >= s->count) return;
     s->target = index;
 
-    s->overlay = lv_obj_create(screen);
-    lv_obj_remove_style_all(s->overlay);
-    lv_obj_set_size(s->overlay, 800, 480);
-    lv_obj_set_pos(s->overlay, 0, 0);
-    lv_obj_set_style_bg_color(s->overlay, lv_color_hex(0x000000), 0);
-    lv_obj_set_style_bg_opa(s->overlay, LV_OPA_60, 0);
-    lv_obj_clear_flag(s->overlay, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_flag(s->overlay, LV_OBJ_FLAG_CLICKABLE); // swallows taps
+    s->overlay = add_dim_layer(screen);
 
     lv_obj_t *window = create_panel(s->overlay, 600, 310);
     lv_obj_set_pos(window, 100, 60);
@@ -317,12 +398,12 @@ void open_window(NfcState *s, lv_obj_t *screen, uint8_t index)
     lv_obj_set_pos(s->symbol, 75, 140);
     lv_obj_add_flag(s->symbol, LV_OBJ_FLAG_HIDDEN);
 
-    lv_obj_t *title = create_label(window, "Acerca la tarjeta", COLOR_TEXT);
-    lv_obj_set_style_text_font(title, ui_title_font(), 0);
-    set_single_line_label(title, 340);
-    lv_obj_set_pos(title, 230, 22);
+    s->title = create_label(window, window_title(s), COLOR_TEXT);
+    lv_obj_set_style_text_font(s->title, ui_title_font(), 0);
+    set_single_line_label(s->title, 340);
+    lv_obj_set_pos(s->title, 230, 22);
 
-    char text[64];
+    char text[96];
     const char *name = s->info.students[index].name != nullptr ? s->info.students[index].name : "";
     lv_snprintf(text, sizeof(text), "Vincular a: %s", name);
     lv_obj_t *who = create_label(window, text, COLOR_GOLD);
@@ -338,13 +419,15 @@ void open_window(NfcState *s, lv_obj_t *screen, uint8_t index)
     lv_obj_set_pos(s->result, 230, 94);
     lv_obj_add_flag(s->result, LV_OBJ_FLAG_HIDDEN);
 
-    s->demo_read = add_button(window, "Demo: le\xC3\xAD" "da", 230, 170, 164, 48,
-                              GREEN_SOLID, GREEN_PRESSED);
-    s->demo_used = add_button(window, "Demo: ya usada", 406, 170, 164, 48,
-                              ORANGE_SOLID, ORANGE_PRESSED);
+    if (s->info.demo) {
+        s->demo_read = add_button(window, "Demo: le\xC3\xAD" "da", 230, 170, 164, 48,
+                                  GREEN_SOLID, GREEN_PRESSED);
+        s->demo_used = add_button(window, "Demo: ya usada", 406, 170, 164, 48,
+                                  ORANGE_SOLID, ORANGE_PRESSED);
+        lv_obj_add_event_cb(s->demo_read, window_button_event, LV_EVENT_CLICKED, s);
+        lv_obj_add_event_cb(s->demo_used, window_button_event, LV_EVENT_CLICKED, s);
+    }
     s->cancel = add_button(window, "Cancelar", 230, 238, 340, 52, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
-    lv_obj_add_event_cb(s->demo_read, window_button_event, LV_EVENT_CLICKED, s);
-    lv_obj_add_event_cb(s->demo_used, window_button_event, LV_EVENT_CLICKED, s);
     lv_obj_add_event_cb(s->cancel, window_button_event, LV_EVENT_CLICKED, s);
 
     if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
@@ -379,6 +462,10 @@ void remove_event(lv_event_t *event)
     const uint8_t row = static_cast<uint8_t>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
     const uint16_t index = static_cast<uint16_t>(s->page * ROWS_PER_PAGE + row);
     if (index >= s->count) return;
+    if (!s->info.demo) { // the caller removes it and then reports with teacher_nfc_set_linked()
+        open_confirm(s, static_cast<uint8_t>(index));
+        return;
+    }
     s->linked[index] = false;
     s->uid[index] = nullptr;
     refresh(s);
@@ -412,39 +499,47 @@ void free_state_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_DELETE) return;
     auto *s = static_cast<NfcState *>(lv_event_get_user_data(event));
     if (s == nullptr) return;
+    if (s_open == s) s_open = nullptr;
     if (s->timer != nullptr) lv_timer_del(s->timer);
     s->~NfcState();
     lv_mem_free(s);
 }
 
-void add_reader_chip(lv_obj_t *screen, TeacherNfcReaderState state)
+void paint_reader_chip(NfcState *s)
 {
     uint32_t color = COLOR_MUTED;
     uint32_t pale = COLOR_SURFACE;
     const char *text = "Lector sin comprobar";
-    if (state == TeacherNfcReaderState::CONNECTED) {
+    if (s->info.reader_state == TeacherNfcReaderState::CONNECTED) {
         color = COLOR_GREEN; pale = COLOR_GREEN_PALE; text = "Lector conectado";
-    } else if (state == TeacherNfcReaderState::DISCONNECTED) {
+    } else if (s->info.reader_state == TeacherNfcReaderState::DISCONNECTED) {
         color = COLOR_RED; pale = COLOR_RED_PALE; text = "Lector desconectado";
     }
-    lv_obj_t *chip = create_panel(screen, 232, 34);
-    lv_obj_set_pos(chip, 544, 50);
-    lv_obj_set_style_pad_all(chip, 0, 0);
-    lv_obj_set_style_radius(chip, 17, 0);
-    lv_obj_set_style_bg_color(chip, lv_color_hex(pale), 0);
-    lv_obj_set_style_border_color(chip, lv_color_hex(color), 0);
-    lv_obj_set_style_border_width(chip, 2, 0);
-    lv_obj_t *dot = lv_obj_create(chip);
-    lv_obj_remove_style_all(dot);
-    lv_obj_set_size(dot, 12, 12);
-    lv_obj_align(dot, LV_ALIGN_LEFT_MID, 14, 0);
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(dot, lv_color_hex(color), 0);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
-    lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *label = create_label(chip, text, color);
-    set_single_line_label(label, 180);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 36, 0);
+    lv_obj_set_style_bg_color(s->reader_chip, lv_color_hex(pale), 0);
+    lv_obj_set_style_border_color(s->reader_chip, lv_color_hex(color), 0);
+    lv_obj_set_style_bg_color(s->reader_dot, lv_color_hex(color), 0);
+    lv_obj_set_style_text_color(s->reader_label, lv_color_hex(color), 0);
+    lv_label_set_text(s->reader_label, text);
+}
+
+void add_reader_chip(lv_obj_t *screen, NfcState *s)
+{
+    s->reader_chip = create_panel(screen, 232, 34);
+    lv_obj_set_pos(s->reader_chip, 544, 50);
+    lv_obj_set_style_pad_all(s->reader_chip, 0, 0);
+    lv_obj_set_style_radius(s->reader_chip, 17, 0);
+    lv_obj_set_style_border_width(s->reader_chip, 2, 0);
+    s->reader_dot = lv_obj_create(s->reader_chip);
+    lv_obj_remove_style_all(s->reader_dot);
+    lv_obj_set_size(s->reader_dot, 12, 12);
+    lv_obj_align(s->reader_dot, LV_ALIGN_LEFT_MID, 14, 0);
+    lv_obj_set_style_radius(s->reader_dot, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_bg_opa(s->reader_dot, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(s->reader_dot, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    s->reader_label = create_label(s->reader_chip, "", COLOR_MUTED);
+    set_single_line_label(s->reader_label, 180);
+    lv_obj_align(s->reader_label, LV_ALIGN_LEFT_MID, 36, 0);
+    paint_reader_chip(s);
 }
 
 lv_obj_t *add_row_button(lv_obj_t *panel, NfcState *s, const char *text, lv_coord_t x, lv_coord_t w,
@@ -525,11 +620,12 @@ lv_obj_t *create_teacher_nfc_screen(lv_obj_t *screen, const TeacherNfcInfo &info
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);
 
     create_page_heading(screen, "Tarjetas NFC");
-    add_reader_chip(screen, info.reader_state);
+    add_reader_chip(screen, s);
 
     for (uint8_t i = 0; i < ROWS_PER_PAGE; ++i) build_row(screen, s, i);
 
-    s->empty = create_label(screen, "Sin alumnos para mostrar", COLOR_MUTED);
+    s->empty = create_label(screen, info.empty_text != nullptr ? info.empty_text
+                                                              : "Sin alumnos para mostrar", COLOR_MUTED);
     set_single_line_label(s->empty, 752);
     lv_obj_set_style_text_align(s->empty, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(s->empty, 24, 200);
@@ -555,7 +651,56 @@ lv_obj_t *create_teacher_nfc_screen(lv_obj_t *screen, const TeacherNfcInfo &info
 
     refresh(s);
     s->warning = start_student_idle_guard(screen, 196, 404, 350, idle_timeout, s);
+    s_open = s;
     return screen;
+}
+
+bool teacher_nfc_waiting()
+{
+    return s_open != nullptr && s_open->overlay != nullptr &&
+           (s_open->mode == Mode::WAITING || s_open->mode == Mode::VERIFYING);
+}
+
+void teacher_nfc_show_verifying()
+{
+    if (!teacher_nfc_waiting() || s_open->mode != Mode::WAITING) return;
+    s_open->mode = Mode::VERIFYING; // the countdown stays where it was
+    lv_label_set_text(s_open->detail, "Verificando tarjeta...");
+    lv_disp_trig_activity(nullptr);
+}
+
+void teacher_nfc_show_linked()
+{
+    if (!teacher_nfc_waiting() || s_open->target >= s_open->count) return;
+    s_open->linked[s_open->target] = true;
+    s_open->uid[s_open->target] = nullptr;
+    refresh(s_open);
+    set_mode(s_open, Mode::SUCCESS);
+    lv_disp_trig_activity(nullptr); // presenting a card counts as activity
+}
+
+void teacher_nfc_show_rejected(const char *message)
+{
+    if (!teacher_nfc_waiting()) return;
+    set_mode(s_open, Mode::USED);
+    if (message != nullptr) lv_label_set_text(s_open->result, message);
+    lv_disp_trig_activity(nullptr);
+}
+
+void teacher_nfc_set_linked(uint8_t index, bool linked)
+{
+    if (s_open == nullptr || index >= s_open->count) return;
+    s_open->linked[index] = linked;
+    s_open->uid[index] = nullptr;
+    refresh(s_open);
+}
+
+void teacher_nfc_set_reader_state(TeacherNfcReaderState state)
+{
+    if (s_open == nullptr || s_open->info.reader_state == state) return;
+    s_open->info.reader_state = state;
+    paint_reader_chip(s_open);
+    if (s_open->overlay != nullptr) lv_label_set_text(s_open->title, window_title(s_open));
 }
 
 } // namespace banco_ui

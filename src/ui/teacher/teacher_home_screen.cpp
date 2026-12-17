@@ -216,19 +216,15 @@ void add_logout(lv_obj_t *screen, TeacherHomeActions actions)
 
 
 // ---- Notifications popup (demo data only; no notification source is connected) ----
-struct DemoNotice {
-    const char *title;
-    const char *detail;
-    const char *when;
-};
-const DemoNotice DEMO_NOTICES[] = {
+const TeacherNotice DEMO_NOTICES[] = {
     {"Alumno de ejemplo · 3 intentos fallidos", "Bloqueado 30 s (aviso de ejemplo)", "hace 2 min"},
     {"Tarjeta no registrada", "Sin vincular (aviso de ejemplo)", "hace 9 min"},
     {"Wi-Fi reconectado", "Aviso de ejemplo", "hace 1 h"},
 };
 constexpr uint8_t DEMO_NOTICE_COUNT = sizeof(DEMO_NOTICES) / sizeof(DEMO_NOTICES[0]);
 
-uint8_t g_unread = 2;            // demo counter, resets when the popup is closed
+uint8_t g_unread = 2;            // new notices; cleared when the popup is closed
+const TeacherHomeNotices *g_real = nullptr; // nullptr in the preview
 lv_obj_t *g_overlay = nullptr;   // popup layer (child of the screen)
 lv_obj_t *g_counter = nullptr;   // red badge on the bell
 
@@ -254,6 +250,7 @@ void close_notifications_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     g_unread = 0; // closing marks everything as read
+    if (g_real != nullptr && g_real->read != nullptr) g_real->read(g_real->context);
     refresh_counter();
     if (g_overlay != nullptr) lv_obj_del(g_overlay);
 }
@@ -299,7 +296,13 @@ void open_notifications(lv_obj_t *screen)
     lv_obj_set_size(list, 608, 206);
     lv_obj_align(list, LV_ALIGN_TOP_MID, 0, 62);
     lv_obj_set_scroll_dir(list, LV_DIR_VER);
-    for (uint8_t i = 0; i < DEMO_NOTICE_COUNT; ++i) {
+    const TeacherNotice *items = g_real != nullptr ? g_real->items : DEMO_NOTICES;
+    const uint8_t item_count = g_real != nullptr ? g_real->count : DEMO_NOTICE_COUNT;
+    if (item_count == 0) {
+        lv_obj_t *none = create_label(list, "No hay avisos", COLOR_MUTED);
+        lv_obj_align(none, LV_ALIGN_CENTER, 0, 0);
+    }
+    for (uint8_t i = 0; i < item_count; ++i) {
         const bool fresh = i < g_unread;
         lv_obj_t *row = create_panel(list, 600, 62);
         lv_obj_set_pos(row, 0, static_cast<lv_coord_t>(i) * 68);
@@ -315,13 +318,13 @@ void open_notifications(lv_obj_t *screen)
         lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
         lv_obj_set_style_bg_color(dot, lv_color_hex(fresh ? COLOR_GOLD : COLOR_BORDER), 0);
         lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *name = create_label(row, DEMO_NOTICES[i].title, COLOR_TEXT);
+        lv_obj_t *name = create_label(row, items[i].title, COLOR_TEXT);
         set_single_line_label(name, 400);
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, 40, 8);
-        lv_obj_t *detail = create_label(row, DEMO_NOTICES[i].detail, COLOR_MUTED);
+        lv_obj_t *detail = create_label(row, items[i].detail, COLOR_MUTED);
         set_single_line_label(detail, 400);
         lv_obj_align(detail, LV_ALIGN_BOTTOM_LEFT, 40, -8);
-        lv_obj_t *when = create_label(row, DEMO_NOTICES[i].when, COLOR_MUTED);
+        lv_obj_t *when = create_label(row, items[i].when, COLOR_MUTED);
         set_single_line_label(when, 130);
         lv_obj_set_style_text_align(when, LV_TEXT_ALIGN_RIGHT, 0);
         lv_obj_align(when, LV_ALIGN_RIGHT_MID, -14, 0);
@@ -354,7 +357,6 @@ void add_bell(lv_obj_t *screen)
     lv_obj_t *icon = add_art_image(bell, &art::icono_campana);
     lv_obj_center(icon);
     lv_obj_add_event_cb(bell, bell_event, LV_EVENT_CLICKED, screen);
-    // Demo counter: no notification source is connected yet.
     g_counter = lv_obj_create(screen);
     lv_obj_remove_style_all(g_counter);
     lv_obj_set_size(g_counter, 24, 24);
@@ -375,6 +377,8 @@ lv_obj_t *create_teacher_home_screen(lv_obj_t *screen, TeacherHomeActions action
     if (screen == nullptr) return nullptr;
     style_screen(screen);
     create_page_heading(screen, "Menú Maestro", "Elige una herramienta");
+    g_real = actions.notices;
+    if (g_real != nullptr) g_unread = g_real->unread;
     add_bell(screen);
 
     void *memory = lv_mem_alloc(sizeof(MenuState));

@@ -1,4 +1,4 @@
-"""Convierte los PNG de arte/lote_01/png a imagenes LVGL (RGB565 + alfa) para la terminal.
+"""Convierte los PNG de arte/lote_*/png a imagenes LVGL (RGB565 + alfa) para la terminal.
 
 Uso:  python -I tools/art/png_a_lvgl.py
 Genera src/ui/art/art_images.cpp y art_images.h. Cada imagen se llama art_<nombre del archivo>.
@@ -10,7 +10,7 @@ import sys
 from PIL import Image
 
 RAIZ = pathlib.Path(__file__).resolve().parents[2]
-ORIGENES = [RAIZ / "arte" / "lote_01" / "png", RAIZ / "arte" / "lote_02" / "png", RAIZ / "arte" / "lote_03" / "png"]
+ORIGENES = [RAIZ / "arte" / "lote_01" / "png", RAIZ / "arte" / "lote_02" / "png", RAIZ / "arte" / "lote_03" / "png", RAIZ / "arte" / "lote_04" / "png", RAIZ / "arte" / "lote_05" / "png"]
 DESTINO = RAIZ / "src" / "ui" / "art"
 
 

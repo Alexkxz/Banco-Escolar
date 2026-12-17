@@ -19,13 +19,14 @@ struct WelcomeScreenActions {
 
 // Live values for the status row. Texts are copied.
 struct WelcomeStatus {
-    const char *system;
     const char *nfc;
     bool nfc_ok;
     const char *wifi;
     bool wifi_ok;
-    const char *clock;
+    const char *sd;
+    bool sd_ok;
 };
+
 
 // Start screen: choose how to sign in. Visual only; it never reads a card or grants access.
 // With `live` false the status row shows example values.

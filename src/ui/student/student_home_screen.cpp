@@ -10,7 +10,9 @@
 namespace banco_ui {
 namespace {
 
-constexpr uint8_t BUTTON_COUNT = 4;
+constexpr uint8_t BUTTON_COUNT = 5;
+constexpr uint8_t BUTTONS_PER_PAGE = 4;
+constexpr uint8_t MENU_PAGES = 2;
 constexpr lv_coord_t BUTTON_WIDTH = 368;
 constexpr lv_coord_t BUTTON_HEIGHT = 104;
 
@@ -21,6 +23,11 @@ struct ActionContext {
 
 struct MenuState {
     StudentHomeActions actions{nullptr, nullptr};
+    lv_obj_t *pages[MENU_PAGES] = {nullptr, nullptr};
+    lv_obj_t *dots[MENU_PAGES] = {nullptr, nullptr};
+    lv_obj_t *previous = nullptr;
+    lv_obj_t *next = nullptr;
+    uint8_t page = 0;
 };
 
 struct MenuItem {
@@ -35,6 +42,7 @@ const MenuItem MENU[BUTTON_COUNT] = {
     {"CTA", "Mi cuenta", "Saldo e historial", StudentHomeAction::ACCOUNT, COLOR_BLUE_PALE},
     {"PRG", "Mi progreso", "Cómo voy", StudentHomeAction::PROGRESS, COLOR_GOLD_PALE},
     {"MET", "Mis metas", "Lo que quiero lograr", StudentHomeAction::GOALS, COLOR_GREEN_PALE},
+    {"TRF", "Transferir", "Enviar Áureos", StudentHomeAction::TRANSFER, COLOR_GOLD_PALE},
     {"LOG", "Logros", "Mis premios", StudentHomeAction::ACHIEVEMENTS, COLOR_RED_PALE},
 };
 
@@ -139,6 +147,47 @@ void add_menu_button(lv_obj_t *parent, const MenuItem &item, StudentHomeActions 
     attach_action(button, item.action, actions);
 }
 
+void show_page(MenuState *state, uint8_t page)
+{
+    if (state == nullptr || page >= MENU_PAGES) return;
+    state->page = page;
+    for (uint8_t i = 0; i < MENU_PAGES; ++i) {
+        if (state->pages[i] == nullptr) continue;
+        if (i == page) lv_obj_clear_flag(state->pages[i], LV_OBJ_FLAG_HIDDEN);
+        else lv_obj_add_flag(state->pages[i], LV_OBJ_FLAG_HIDDEN);
+        if (state->dots[i] != nullptr)
+            lv_obj_set_style_bg_color(state->dots[i], lv_color_hex(i == page ? COLOR_GOLD : COLOR_BORDER), 0);
+    }
+    if (page == 0) lv_obj_add_state(state->previous, LV_STATE_DISABLED);
+    else lv_obj_clear_state(state->previous, LV_STATE_DISABLED);
+    if (page + 1 >= MENU_PAGES) lv_obj_add_state(state->next, LV_STATE_DISABLED);
+    else lv_obj_clear_state(state->next, LV_STATE_DISABLED);
+}
+
+void pager_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *state = static_cast<MenuState *>(lv_obj_get_user_data(static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    const intptr_t target = (state != nullptr ? static_cast<intptr_t>(state->page) : 0) +
+                            reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    if (state != nullptr && target >= 0 && target < MENU_PAGES) show_page(state, static_cast<uint8_t>(target));
+}
+
+lv_obj_t *add_pager_button(lv_obj_t *parent, const char *symbol, lv_coord_t x, intptr_t delta, MenuState *state)
+{
+    lv_obj_t *button = create_button(parent, "");
+    lv_obj_set_size(button, 64, 52);
+    lv_obj_set_pos(button, x, 0);
+    fill_button(button);
+    lv_obj_t *label = create_label(button, symbol, COLOR_TEXT);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_26, 0);
+    lv_obj_center(label);
+    lv_obj_set_user_data(button, state);
+    lv_obj_add_event_cb(button, pager_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(delta));
+    style_pager_button(button);
+    return button;
+}
+
 void free_state_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_DELETE) return;
@@ -212,7 +261,7 @@ void add_balance_card(lv_obj_t *screen, const StudentHomeInfo &info, StudentHome
 
     lv_obj_t *name = create_label(card, info.name != nullptr ? info.name : "", COLOR_TEXT);
     lv_obj_set_style_text_font(name, ui_title_font(), 0);
-    set_name_label(name, info.name, 392, 44);
+    set_name_label(name, info.name, 376, 44);
     lv_obj_align(name, LV_ALIGN_TOP_LEFT, 108, 12);
     // Grade as a small pill under the name.
     char grade_text[24];
@@ -236,7 +285,7 @@ void add_balance_card(lv_obj_t *screen, const StudentHomeInfo &info, StudentHome
     lv_obj_t *coin = lv_obj_create(card);
     lv_obj_remove_style_all(coin);
     lv_obj_set_size(coin, 56, 56);
-    lv_obj_align(coin, LV_ALIGN_RIGHT_MID, -190, 0);
+    lv_obj_align(coin, LV_ALIGN_RIGHT_MID, -204, 0);
     lv_obj_set_style_radius(coin, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(coin, LV_OPA_TRANSP, 0);
     lv_obj_set_style_border_width(coin, 0, 0);
@@ -252,7 +301,7 @@ void add_balance_card(lv_obj_t *screen, const StudentHomeInfo &info, StudentHome
                 info.balance_text != nullptr ? info.balance_text : "0");
     lv_obj_t *balance = create_label(card, amount, COLOR_GOLD);
     lv_obj_set_style_text_font(balance, ui_title_font(), 0);
-    set_single_line_label(balance, 160);
+    set_single_line_label(balance, 176);
     lv_obj_set_style_text_align(balance, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(balance, LV_ALIGN_BOTTOM_RIGHT, -24, -18);
 
@@ -274,13 +323,34 @@ lv_obj_t *create_student_home_screen(lv_obj_t *screen, const StudentHomeInfo &in
     state->actions = actions;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, state);
 
-    for (uint8_t i = 0; i < BUTTON_COUNT; ++i) {
-        const lv_coord_t x = (i % 2 == 0) ? 24 : 408;
-        const lv_coord_t y = static_cast<lv_coord_t>(164 + (i / 2) * (BUTTON_HEIGHT + 12));
-        add_menu_button(screen, MENU[i], actions, x, y);
+    for (uint8_t p = 0; p < MENU_PAGES; ++p) {
+        lv_obj_t *page = transparent_container(screen, 800, 232);
+        lv_obj_set_pos(page, 0, 164);
+        state->pages[p] = page;
+        for (uint8_t i = 0; i < BUTTONS_PER_PAGE && p * BUTTONS_PER_PAGE + i < BUTTON_COUNT; ++i) {
+            const lv_coord_t x = (i % 2 == 0) ? 24 : 408;
+            const lv_coord_t y = static_cast<lv_coord_t>((i / 2) * (BUTTON_HEIGHT + 12));
+            add_menu_button(page, MENU[p * BUTTONS_PER_PAGE + i], actions, x, y);
+        }
     }
 
     add_logout(screen, actions);
+
+    lv_obj_t *pager = transparent_container(screen, 220, 52);
+    lv_obj_set_pos(pager, 556, 392);
+    state->previous = add_pager_button(pager, LV_SYMBOL_LEFT, 0, -1, state);
+    state->next = add_pager_button(pager, LV_SYMBOL_RIGHT, 156, 1, state);
+    for (uint8_t i = 0; i < MENU_PAGES; ++i) {
+        lv_obj_t *dot = lv_obj_create(pager);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_size(dot, 12, 12);
+        lv_obj_set_pos(dot, static_cast<lv_coord_t>(88 + i * 28), 20);
+        lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(dot, LV_OBJ_FLAG_CLICKABLE);
+        state->dots[i] = dot;
+    }
+    show_page(state, 0);
 
     start_student_idle_guard(screen, 214, 400, 330, idle_timeout, state);
     return screen;

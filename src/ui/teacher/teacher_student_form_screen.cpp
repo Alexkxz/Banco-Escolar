@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "../art/art_images.h"
+#include "../shared/text_keyboard.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
 
@@ -12,7 +13,7 @@ namespace {
 
 constexpr uint8_t PIN_LENGTH = 8;
 constexpr size_t NAME_MAX_CHARS = 40;   // real names reach about 36
-constexpr size_t NAME_MAX_BYTES = 96;   // room for accented letters (2 bytes each)
+constexpr size_t NAME_MAX_BYTES = 63;   // what the roster keeps (roster::NAME_BYTES - 1)
 constexpr uint8_t GRADE_MAX = 6;
 constexpr char GROUP_LAST = 'F';
 
@@ -24,26 +25,6 @@ constexpr uint32_t RED_SOLID = 0xD32F2F;
 constexpr uint32_t RED_PRESSED = 0x9F1D1D;
 constexpr uint32_t SLATE_SOLID = 0x475569;
 constexpr uint32_t SLATE_PRESSED = 0x334155;
-
-// ---- on-screen text keyboard (letters, n with tilde, accented vowels) ----
-constexpr size_t KEY_COUNT = 33;
-struct KeyDef { const char *lower; const char *upper; };
-const KeyDef KEYS[KEY_COUNT] = {
-    {"q", "Q"}, {"w", "W"}, {"e", "E"}, {"r", "R"}, {"t", "T"},
-    {"y", "Y"}, {"u", "U"}, {"i", "I"}, {"o", "O"}, {"p", "P"},
-    {"a", "A"}, {"s", "S"}, {"d", "D"}, {"f", "F"}, {"g", "G"},
-    {"h", "H"}, {"j", "J"}, {"k", "K"}, {"l", "L"}, {"ñ", "Ñ"},
-    {"z", "Z"}, {"x", "X"}, {"c", "C"}, {"v", "V"}, {"b", "B"},
-    {"n", "N"}, {"m", "M"},
-    {"á", "Á"}, {"é", "É"}, {"í", "Í"}, {"ó", "Ó"}, {"ú", "Ú"}, {"ü", "Ü"},
-};
-constexpr intptr_t CODE_SHIFT = 100;
-constexpr intptr_t CODE_BACKSPACE = 101;
-constexpr intptr_t CODE_CLEAR = 102;
-constexpr intptr_t CODE_SPACE = 103;
-constexpr intptr_t CODE_ACCEPT = 104;
-constexpr intptr_t CODE_CANCEL = 105;
-constexpr lv_coord_t KB_ROW_Y[5] = {64, 118, 172, 226, 280};
 
 // ---- field steppers on the form ----
 constexpr intptr_t STEP_GRADE_DOWN = 1;
@@ -57,7 +38,7 @@ enum class PinMode : uint8_t { STUDENT, TEACHER };
 
 struct FormState {
     TeacherStudentFormInfo info{};
-    TeacherStudentFormActions actions{nullptr, nullptr};
+    TeacherStudentFormActions actions{nullptr, nullptr, nullptr, nullptr};
 
     // draft values of the form (example data only)
     char name[NAME_MAX_BYTES + 1] = {};
@@ -82,14 +63,6 @@ struct FormState {
     // overlay (name keyboard or key pad)
     lv_obj_t *overlay = nullptr;
     lv_obj_t *window = nullptr;
-
-    // name keyboard
-    char draft[NAME_MAX_BYTES + 1] = {};
-    bool upper = true;
-    lv_obj_t *draft_label = nullptr;
-    lv_obj_t *key_labels[KEY_COUNT] = {};
-    lv_obj_t *shift = nullptr;
-    lv_obj_t *kb_accept = nullptr;
 
     // numeric key pad (student password or teacher password)
     PinMode mode = PinMode::STUDENT;
@@ -169,8 +142,9 @@ void refresh_form(FormState *s)
     char initials[12];
     make_initials(s->name, initials, sizeof(initials));
     const bool named = initials[0] != '\0';
-    lv_label_set_text(s->avatar_label, named ? "" : "?");
-    if (s->avatar_image != nullptr) {
+    const bool picture = s->avatar_image != nullptr;
+    lv_label_set_text(s->avatar_label, !named ? "?" : picture ? "" : initials);
+    if (picture) {
         if (named) lv_obj_clear_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
     }
@@ -186,6 +160,10 @@ void refresh_form(FormState *s)
     if (s->group_label != nullptr) lv_label_set_text(s->group_label, group);
     lv_label_set_text_fmt(s->list_label, "%u", static_cast<unsigned>(s->list_number));
 
+    if (s->info.real) {  // students have no password
+        set_enabled(s->save, has_name);
+        return;
+    }
     if (s->pin_set) {
         lv_label_set_text(s->pin_label, "********");
         lv_obj_align(s->pin_label, LV_ALIGN_CENTER, -40, 0);
@@ -208,10 +186,6 @@ void close_overlay(FormState *s)
     if (s->overlay != nullptr) lv_obj_del(s->overlay); // safe from a child callback in LVGL 8
     s->overlay = nullptr;
     s->window = nullptr;
-    s->draft_label = nullptr;
-    s->shift = nullptr;
-    s->kb_accept = nullptr;
-    memset(s->key_labels, 0, sizeof(s->key_labels));
     memset(s->dots, 0, sizeof(s->dots));
     s->pin_message = nullptr;
     s->pin_accept = nullptr;
@@ -242,136 +216,23 @@ lv_obj_t *open_window(FormState *s, lv_coord_t w, lv_coord_t h, lv_coord_t y, ui
 
 // ---- name keyboard ----
 
-void refresh_draft(FormState *s)
+void name_accepted(const char *text, void *context)
 {
-    if (s->draft_label == nullptr) return;
-    char text[NAME_MAX_BYTES + 3];
-    lv_snprintf(text, sizeof(text), "%s_", s->draft);
-    lv_label_set_text(s->draft_label, text);
-    set_enabled(s->kb_accept, s->draft[0] != '\0');
+    auto *s = static_cast<FormState *>(context);
+    lv_snprintf(s->name, sizeof(s->name), "%s", text);
+    s->overlay = nullptr;  // the keyboard deletes itself
+    refresh_form(s);
 }
 
-void refresh_keys(FormState *s)
-{
-    for (size_t i = 0; i < KEY_COUNT; ++i) {
-        if (s->key_labels[i] == nullptr) continue;
-        lv_label_set_text_static(s->key_labels[i], s->upper ? KEYS[i].upper : KEYS[i].lower);
-    }
-    if (s->shift != nullptr)
-        lv_obj_set_style_bg_color(s->shift, lv_color_hex(s->upper ? BLUE_SOLID : SLATE_SOLID),
-                                  LV_PART_MAIN);
-}
-
-// After deleting, capitals come back at the start of a word.
-void auto_capitalize(FormState *s)
-{
-    const size_t length = strlen(s->draft);
-    s->upper = length == 0 || s->draft[length - 1] == ' ';
-    refresh_keys(s);
-}
-
-void name_key_event(lv_event_t *event)
-{
-    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    auto *s = static_cast<FormState *>(lv_obj_get_user_data(
-        static_cast<lv_obj_t *>(lv_event_get_target(event))));
-    if (s == nullptr || s->overlay == nullptr) return;
-    const intptr_t code = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
-    const size_t length = strlen(s->draft);
-
-    if (code >= 0 && code < static_cast<intptr_t>(KEY_COUNT)) {
-        const char *glyph = s->upper ? KEYS[code].upper : KEYS[code].lower;
-        const size_t add = strlen(glyph);
-        size_t chars = 0;
-        for (size_t i = 0; i < length; ++i)
-            if ((static_cast<uint8_t>(s->draft[i]) & 0xC0) != 0x80) ++chars;
-        if (chars < NAME_MAX_CHARS && length + add <= NAME_MAX_BYTES) {
-            memcpy(s->draft + length, glyph, add + 1);
-        }
-        if (s->upper) { s->upper = false; refresh_keys(s); }
-    } else if (code == CODE_SHIFT) {
-        s->upper = !s->upper;
-        refresh_keys(s);
-    } else if (code == CODE_BACKSPACE) {
-        erase_last_char(s->draft);
-        auto_capitalize(s);
-    } else if (code == CODE_CLEAR) {
-        s->draft[0] = '\0';
-        auto_capitalize(s);
-    } else if (code == CODE_SPACE) {
-        if (length > 0 && s->draft[length - 1] != ' ' && length + 1 <= NAME_MAX_BYTES) {
-            s->draft[length] = ' ';
-            s->draft[length + 1] = '\0';
-            s->upper = true;
-            refresh_keys(s);
-        }
-    } else if (code == CODE_ACCEPT) {
-        // Trim trailing spaces and keep the typed text as the (example) display name.
-        size_t end = length;
-        while (end > 0 && s->draft[end - 1] == ' ') s->draft[--end] = '\0';
-        if (end == 0) return;
-        memcpy(s->name, s->draft, end + 1);
-        close_overlay(s);
-        refresh_form(s);
-        return;
-    } else if (code == CODE_CANCEL) {
-        close_overlay(s);
-        return;
-    }
-    refresh_draft(s);
-}
-
-lv_obj_t *add_kb_key(FormState *s, lv_obj_t *window, const char *text, intptr_t code, lv_coord_t x,
-                     lv_coord_t y, lv_coord_t w, uint32_t color, uint32_t pressed)
-{
-    lv_obj_t *key = add_button(window, text, x, y, w, 48, color, pressed);
-    lv_obj_set_user_data(key, s);
-    lv_obj_add_event_cb(key, name_key_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(code));
-    return key;
-}
+void name_cancelled(void *context) { static_cast<FormState *>(context)->overlay = nullptr; }
 
 void open_name_keyboard(FormState *s)
 {
     if (s->overlay != nullptr) return;
-    lv_obj_t *window = open_window(s, 760, 338, 56, COLOR_BLUE);
-    memcpy(s->draft, s->name, sizeof(s->draft));
-    s->upper = s->draft[0] == '\0';
-
-    lv_obj_t *display = create_panel(window, 728, 48);
-    lv_obj_set_pos(display, 16, 8);
-    lv_obj_set_style_pad_all(display, 0, 0);
-    lv_obj_set_style_radius(display, 12, 0);
-    lv_obj_set_style_border_color(display, lv_color_hex(COLOR_BLUE), 0);
-    lv_obj_clear_flag(display, LV_OBJ_FLAG_SCROLLABLE);
-    s->draft_label = create_label(display, "", COLOR_TEXT);
-    lv_obj_set_style_text_font(s->draft_label, ui_title_font(), 0);
-    set_single_line_label(s->draft_label, 700);
-    lv_obj_set_style_text_align(s->draft_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(s->draft_label);
-
-    for (size_t i = 0; i < KEY_COUNT; ++i) {
-        lv_coord_t x;
-        lv_coord_t y;
-        if (i < 10) { x = static_cast<lv_coord_t>(16 + i * 73); y = KB_ROW_Y[0]; }
-        else if (i < 20) { x = static_cast<lv_coord_t>(16 + (i - 10) * 73); y = KB_ROW_Y[1]; }
-        else if (i < 27) { x = static_cast<lv_coord_t>(121 + (i - 20) * 73); y = KB_ROW_Y[2]; }
-        else { x = static_cast<lv_coord_t>(16 + (i - 27) * 73); y = KB_ROW_Y[3]; }
-        lv_obj_t *key = add_kb_key(s, window, KEYS[i].lower, static_cast<intptr_t>(i), x, y, 68,
-                                   COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-        s->key_labels[i] = lv_obj_get_child(key, 0);
-        lv_obj_set_style_text_font(s->key_labels[i], ui_title_font(), 0);
-    }
-    s->shift = add_kb_key(s, window, "Mayús", CODE_SHIFT, 16, KB_ROW_Y[2], 100, SLATE_SOLID,
-                          SLATE_PRESSED);
-    add_kb_key(s, window, "Borrar", CODE_BACKSPACE, 632, KB_ROW_Y[2], 112, RED_SOLID, RED_PRESSED);
-    add_kb_key(s, window, "Limpiar", CODE_CLEAR, 454, KB_ROW_Y[3], 290, SLATE_SOLID, SLATE_PRESSED);
-    add_kb_key(s, window, "Cancelar", CODE_CANCEL, 16, KB_ROW_Y[4], 170, SLATE_SOLID, SLATE_PRESSED);
-    add_kb_key(s, window, "Espacio", CODE_SPACE, 191, KB_ROW_Y[4], 363, COLOR_BUTTON_SECONDARY,
-               COLOR_BUTTON_PRESSED);
-    s->kb_accept = add_kb_key(s, window, "Aceptar", CODE_ACCEPT, 559, KB_ROW_Y[4], 185, GREEN_SOLID,
-                              GREEN_PRESSED);
-    refresh_keys(s);
-    refresh_draft(s);
+    const TextKeyboardConfig config = {s->name, NAME_MAX_CHARS, NAME_MAX_BYTES, true,
+                                       name_accepted, name_cancelled, s};
+    s->overlay = open_text_keyboard(lv_obj_get_parent(s->save), config);
+    if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
 }
 
 // ---- numeric key pad (8 digits, masked) ----
@@ -384,8 +245,9 @@ void refresh_pin(FormState *s)
             lv_color_hex(i < s->length ? COLOR_GOLD : COLOR_BORDER), 0);
     set_enabled(s->pin_accept, s->length == PIN_LENGTH);
     if (s->mode == PinMode::TEACHER)
-        lv_label_set_text(s->pin_message, s->length == PIN_LENGTH ? "Ejemplo: la clave no se verifica"
-                                                                   : "Escribe la clave del maestro");
+        lv_label_set_text(s->pin_message, s->length == PIN_LENGTH && s->actions.verify_code == nullptr
+                                              ? "Ejemplo: la clave no se verifica"
+                                              : "Escribe la clave del maestro");
     else
         lv_label_set_text(s->pin_message, "Escribe 8 números");
 }
@@ -419,6 +281,13 @@ void pin_accept_event(lv_event_t *event)
         s->pin_changed = true;
         close_overlay(s);
         refresh_form(s);
+        return;
+    }
+    if (s->actions.verify_code != nullptr && !s->actions.verify_code(s->digits, s->actions.context)) {
+        memset(s->digits, 0, sizeof(s->digits));
+        s->length = 0;
+        refresh_pin(s);
+        lv_label_set_text(s->pin_message, "Clave incorrecta");
         return;
     }
     close_overlay(s);
@@ -534,7 +403,10 @@ void save_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<FormState *>(lv_event_get_user_data(event));
-    if (s != nullptr && s->actions.action != nullptr)
+    if (s == nullptr) return;
+    if (s->actions.save != nullptr)
+        s->actions.save(s->name, s->grade, s->list_number, s->actions.context);
+    else if (s->actions.action != nullptr)
         s->actions.action(TeacherStudentFormAction::SAVED, s->actions.context);
 }
 
@@ -658,12 +530,23 @@ lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStud
     s->avatar_label = create_label(avatar, "", COLOR_BLUE);
     lv_obj_set_style_text_font(s->avatar_label, ui_title_font(), 0);
     lv_obj_center(s->avatar_label);
-    s->avatar_image = lv_img_create(avatar); // art avatar until the SD photo / gender field exists
-    lv_img_set_src(s->avatar_image, &art::avatar_alumno_128);
-    lv_img_set_zoom(s->avatar_image, static_cast<uint16_t>(256 * 90 / 128));
-    lv_obj_center(s->avatar_image);
-    lv_obj_clear_flag(s->avatar_image, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
+    if (info.photo != nullptr && info.photo->header.w > 0) {
+        // Square photo slightly larger than the circle: the mask trims it and the ring goes on top.
+        lv_obj_set_style_clip_corner(avatar, true, 0);
+        lv_obj_set_style_border_post(avatar, true, 0);
+        s->avatar_image = lv_img_create(avatar);
+        lv_img_set_src(s->avatar_image, info.photo);
+        lv_img_set_zoom(s->avatar_image, static_cast<uint16_t>(256 * 98 / info.photo->header.w));
+    } else if (!info.real) {
+        s->avatar_image = lv_img_create(avatar);
+        lv_img_set_src(s->avatar_image, &art::avatar_alumno_128);
+        lv_img_set_zoom(s->avatar_image, static_cast<uint16_t>(256 * 90 / 128));
+    }
+    if (s->avatar_image != nullptr) {
+        lv_obj_center(s->avatar_image);
+        lv_obj_clear_flag(s->avatar_image, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
+    }
     lv_obj_t *caption = create_label(screen, "Vista previa", COLOR_MUTED);
     lv_obj_set_width(caption, 136);
     lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
@@ -687,35 +570,46 @@ lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStud
 
     // Row 2: list number.
     add_row_label(screen, "Número de lista", 2);
-    add_stepper(s, screen, "-", FIELD_X, 2, STEP_LIST_DOWN);
+    const bool fixed_number = info.real && info.editing; // money, cards and photo follow the number
+    if (!fixed_number) add_stepper(s, screen, "-", FIELD_X, 2, STEP_LIST_DOWN);
     s->list_label = add_value_label(screen, FIELD_X + 56, 2);
-    add_stepper(s, screen, "+", FIELD_X + 120, 2, STEP_LIST_UP);
-    char limit[16];
-    lv_snprintf(limit, sizeof(limit), "de %u", static_cast<unsigned>(max_list));
-    lv_obj_t *limit_label = create_label(screen, limit, COLOR_MUTED);
-    lv_obj_set_pos(limit_label, FIELD_X + 196, row_y(2) + 14);
+    if (!fixed_number) add_stepper(s, screen, "+", FIELD_X + 120, 2, STEP_LIST_UP);
+    if (!info.real) {
+        char limit[16];
+        lv_snprintf(limit, sizeof(limit), "de %u", static_cast<unsigned>(max_list));
+        lv_obj_t *limit_label = create_label(screen, limit, COLOR_MUTED);
+        lv_obj_set_pos(limit_label, FIELD_X + 196, row_y(2) + 14);
+    } else {
+        lv_obj_t *hint = create_label(screen, info.editing ? "El n\xC3\xBAmero de lista no se puede cambiar"
+                                                          : "Despu\xC3\xA9s no se podr\xC3\xA1 cambiar el n\xC3\xBAmero",
+                                      COLOR_MUTED);
+        set_single_line_label(hint, 392);
+        lv_obj_set_pos(hint, FIELD_X, row_y(3) + 6);
+    }
 
-    // Row 3: avatar file (example text only, not editable here).
-    add_row_label(screen, "Archivo de avatar", 3);
-    lv_obj_t *file_box = create_panel(screen, 392, 48);
-    lv_obj_set_pos(file_box, FIELD_X, row_y(3));
-    lv_obj_set_style_pad_all(file_box, 0, 0);
-    lv_obj_set_style_radius(file_box, 14, 0);
-    lv_obj_clear_flag(file_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_t *file_label = create_label(file_box, info.avatar_file != nullptr ? info.avatar_file : "",
-                                        COLOR_MUTED);
-    set_single_line_label(file_label, 364);
-    lv_obj_set_style_text_align(file_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(file_label);
+    if (!info.real) {
+        // Row 3: avatar file (example text only, not editable here).
+        add_row_label(screen, "Archivo de avatar", 3);
+        lv_obj_t *file_box = create_panel(screen, 392, 48);
+        lv_obj_set_pos(file_box, FIELD_X, row_y(3));
+        lv_obj_set_style_pad_all(file_box, 0, 0);
+        lv_obj_set_style_radius(file_box, 14, 0);
+        lv_obj_clear_flag(file_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *file_label = create_label(file_box, info.avatar_file != nullptr ? info.avatar_file : "",
+                                            COLOR_MUTED);
+        set_single_line_label(file_label, 364);
+        lv_obj_set_style_text_align(file_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(file_label);
 
-    // Row 4: 8-digit password (masked, own key pad).
-    add_row_label(screen, "Clave de 8 dígitos", 4);
-    lv_obj_t *pin_field = add_field(screen, 4, 392, &s->pin_label);
-    lv_obj_add_event_cb(pin_field, pin_field_event, LV_EVENT_CLICKED, s);
-    s->pin_hint = create_label(pin_field, "", COLOR_MUTED);
-    set_single_line_label(s->pin_hint, 170);
-    lv_obj_set_style_text_align(s->pin_hint, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_align(s->pin_hint, LV_ALIGN_RIGHT_MID, -14, 0);
+        // Row 4: 8-digit password (masked, own key pad).
+        add_row_label(screen, "Clave de 8 dígitos", 4);
+        lv_obj_t *pin_field = add_field(screen, 4, 392, &s->pin_label);
+        lv_obj_add_event_cb(pin_field, pin_field_event, LV_EVENT_CLICKED, s);
+        s->pin_hint = create_label(pin_field, "", COLOR_MUTED);
+        set_single_line_label(s->pin_hint, 170);
+        lv_obj_set_style_text_align(s->pin_hint, LV_TEXT_ALIGN_RIGHT, 0);
+        lv_obj_align(s->pin_hint, LV_ALIGN_RIGHT_MID, -14, 0);
+    }
 
     // Delete (edit mode only), top right.
     if (info.editing) {

@@ -38,11 +38,22 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "data/roster_sd.h"
 #include <Preferences.h>
 #include "app/student_view.h"
+#include "app/teacher_activities.h"
+#include "app/teacher_cards.h"
+#include "app/teacher_data.h"
+#include "app/teacher_finance.h"
+#include "app/teacher_host.h"
+#include "app/teacher_notices.h"
+#include "app/student_transfer.h"
+#include "app/teacher_students.h"
+#include "services/card_registry.h"
+#include "ui/teacher/teacher_home_screen.h"
 #include "services/access_control.h"
 #include "services/student_directory.h"
 #include "ui/auth/card_wait_screen.h"
 #include "ui/auth/user_login_screen.h"
 #include "ui/auth/welcome_screen.h"
+#include "ui/art/art_images.h"
 #include "ui/shared/ui_theme.h"
 #include "ui/student/student_home_screen.h"
 #include <freertos/semphr.h>
@@ -380,9 +391,10 @@ enum Pantalla : uint8_t {
     PANTALLA_ALUMNO_FLUIDEZ,
     PANTALLA_ALUMNO_DICTADO,
     PANTALLA_ALUMNO_COMPRENSION,
-    PANTALLA_ALUMNO_METAS
+    PANTALLA_ALUMNO_METAS,
+    PANTALLA_ALUMNO_TRANSFERIR
 };
-static_assert(PANTALLA_ALUMNO_METAS < 48, "Performance screen stats capacity exceeded");
+static_assert(PANTALLA_ALUMNO_TRANSFERIR < 48, "Performance screen stats capacity exceeded");
 
 constexpr uint16_t MAX_ACTIVITY_MINUTES = 999;
 constexpr uint8_t MAX_ACTIVITY_SECONDS = 59;
@@ -489,11 +501,20 @@ uint32_t card_wait_serial = 0;
 uint32_t welcome_status_ms = 0;
 // Visualizacion elegida (1..5) de fluidez, dictado y comprension del alumno en sesion.
 uint8_t student_look[3] = {1, 1, 1};
+teacher_host::View teacher_view = teacher_host::View::HOME;
+uint8_t card_wait_student = 0;  // alumno de la tarjeta leida en "Con tarjeta"
+// Una tarjeta leida se muestra como "Verificando" antes de comprobarla (la cuenta se detiene).
+uint32_t card_check_ms = 0;     // 0: ninguna en comprobacion
+constexpr uint32_t CARD_CHECK_MS = 500;
+lv_obj_t *top_clock_label = nullptr;  // fecha y hora en la franja superior
+lv_obj_t *photo_area = nullptr;       // zona de la hora: dejarla presionada toma una foto
+uint32_t photo_requested_ms = 0;
+bool cards_waiting = false;     // la ventana "Acerca la tarjeta" del maestro esta abierta
 bool student_data_open = false;  // los datos abiertos son los del alumno en sesion
 
 bool is_student_session_screen(Pantalla pantalla)
 {
-    return pantalla >= PANTALLA_INICIO_ALUMNO && pantalla <= PANTALLA_ALUMNO_METAS;
+    return pantalla >= PANTALLA_INICIO_ALUMNO && pantalla <= PANTALLA_ALUMNO_TRANSFERIR;
 }
 Pantalla performance_transition_from = PANTALLA_ESPERA;
 Pantalla performance_transition_to = PANTALLA_ESPERA;
@@ -1279,11 +1300,7 @@ void nfc_task(void *parameter)
                 nfc_card_latched = true;
                 nfc_latched_ms = millis();
                 nfc_copy_uid(uid, uid_length);
-                Serial.print("[PN532] UID: ");
-                for (uint8_t i = 0; i < uid_length; ++i) {
-                    Serial.printf(i == 0 ? "%02X" : ":%02X", uid[i]);
-                }
-                Serial.println();
+                Serial.println("[PN532] Tarjeta leida.");
             }
         } else if (nfc_card_latched) {
             if (no_card_since == 0) no_card_since = millis();
@@ -1584,13 +1601,25 @@ void update_welcome_access()
     const NfcState nfc = nfc_get_state();
     const bool nfc_ok = nfc == NFC_READY || nfc == NFC_CARD_DETECTED;
     const bool wifi_ok = wifi_manager.state() == WiFiState::CONNECTED;
-    char date_text[48];
-    char time_text[16];
-    obtener_texto_fecha_hora(date_text, sizeof(date_text), time_text, sizeof(time_text));
+    const SdState sd = sd_manager.state();
+    const char *sd_text = sd == SdState::SD_READY ? "microSD conectada"
+                        : sd == SdState::SD_UNMOUNTED ? "microSD desmontada"
+                        : sd == SdState::SD_NOT_PRESENT ? "Sin microSD"
+                        : sd == SdState::SD_MOUNTING ? "microSD preparando" : "microSD con error";
     banco_ui::update_welcome_status({
-        ota_maintenance_active.load() ? "Actualizando" : "Sistema listo",
         nfc_ok ? "NFC listo" : nfc == NFC_NO_DEVICE ? "Sin lector NFC" : "NFC pendiente", nfc_ok,
-        wifi_ok ? "Wi-Fi conectado" : "Wi-Fi sin conexi\xC3\xB3n", wifi_ok, time_text});
+        wifi_ok ? "Wi-Fi conectado" : "Wi-Fi sin conexi\xC3\xB3n", wifi_ok,
+        sd_text, sd == SdState::SD_READY});
+}
+
+void start_teacher_session()
+{
+    teacher_session = true;
+    teacher_view = teacher_host::View::HOME;
+    teacher_finance::reset();
+    teacher_activities::reset();
+    teacher_data::reset();
+    banco_ui::reset_teacher_home_page();
 }
 
 void card_wait_action_event(banco_ui::CardWaitAction action, void *)
@@ -1601,8 +1630,14 @@ void card_wait_action_event(banco_ui::CardWaitAction action, void *)
         return;
     }
     if (action == banco_ui::CardWaitAction::CARD_READ && card_wait_teacher) {
-        teacher_session = true;
+        start_teacher_session();
         mostrar_pantalla(PANTALLA_MASTER_MENU);
+        return;
+    }
+    if (action == banco_ui::CardWaitAction::CARD_READ && card_wait_student != 0) {
+        register_student_activity();
+        session_student_id = card_wait_student;
+        mostrar_pantalla(PANTALLA_INICIO_ALUMNO);
         return;
     }
     mostrar_pantalla(PANTALLA_ESPERA);
@@ -1612,6 +1647,8 @@ void create_card_access_screen(lv_obj_t *screen)
 {
     card_wait_serial = nfc_get_detection_serial();
     card_wait_teacher = false;
+    card_wait_student = 0;
+    card_check_ms = 0;
     // Una tarjeta acercada justo antes de abrir esta pantalla tambien cuenta.
     if (nfc_card_latched && millis() - nfc_latched_ms < 5000) nfc_card_latched = false;
     banco_ui::CardWaitActions actions;
@@ -1626,14 +1663,23 @@ void create_card_access_screen(lv_obj_t *screen)
 void update_card_access()
 {
     banco_ui::card_wait_set_reader_ready(nfc_get_state() != NFC_NO_DEVICE);
-    const uint32_t serial = nfc_get_detection_serial();
-    if (serial == card_wait_serial) return;
-    card_wait_serial = serial;
+    if (card_check_ms == 0) {
+        const uint32_t serial = nfc_get_detection_serial();
+        if (serial == card_wait_serial) return;
+        card_wait_serial = serial;
+        banco_ui::card_wait_show_verifying();
+        card_check_ms = millis() | 1;
+        return;  // se comprueba cuando el aviso ya esta en pantalla
+    }
+    if (millis() - card_check_ms < CARD_CHECK_MS) return;
+    card_check_ms = 0;
     uint8_t uid[10] = {};
     uint8_t length = 0;
     nfc_get_uid(uid, &length);
     if (link_card_mode) {
-        if (access_control::set_teacher_card(uid, length))
+        if (card_registry::find_student(uid, length) != 0)
+            banco_ui::card_wait_show_rejected("Esa tarjeta es de un alumno");
+        else if (access_control::set_teacher_card(uid, length))
             banco_ui::card_wait_show_accepted("Tarjeta vinculada", "Ya abre el men\xC3\xBA del maestro");
         else
             banco_ui::card_wait_show_rejected("No se pudo guardar");
@@ -1641,7 +1687,15 @@ void update_card_access()
         card_wait_teacher = true;
         banco_ui::card_wait_show_accepted("\xC2\xA1Tarjeta le\xC3\xAD" "da!", "Entrando como maestro");
     } else {
-        banco_ui::card_wait_show_rejected("Tarjeta no registrada");
+        const uint8_t id = card_registry::find_student(uid, length);
+        if (id != 0 && student_directory::find(id) != nullptr) {
+            card_wait_student = id;
+            banco_ui::card_wait_show_accepted("\xC2\xA1Tarjeta le\xC3\xAD" "da!", "Entrando a tu cuenta");
+        } else {
+            card_wait_student = 0;
+            banco_ui::card_wait_show_rejected("Tarjeta no registrada");
+            teacher_notices::add(notice_log::Type::UNKNOWN_CARD);
+        }
     }
 }
 
@@ -1664,7 +1718,7 @@ void login_accepted(uint32_t user_id, void *)
     register_student_activity();
     if (user_id == 0) {
         change_code_mode = false;
-        teacher_session = true;
+        start_teacher_session();
         mostrar_pantalla(PANTALLA_MASTER_MENU);
         return;
     }
@@ -1672,7 +1726,11 @@ void login_accepted(uint32_t user_id, void *)
     mostrar_pantalla(PANTALLA_INICIO_ALUMNO);
 }
 
-void login_locked(uint32_t, void *) { Serial.println("[Acceso] Tres claves incorrectas del maestro"); }
+void login_locked(uint32_t, void *)
+{
+    Serial.println("[Acceso] Tres claves incorrectas del maestro");
+    teacher_notices::add(notice_log::Type::TEACHER_LOCKOUT);
+}
 
 void login_back(void *)
 {
@@ -1773,6 +1831,7 @@ void student_access_action(banco_ui::StudentHomeAction action, void *)
     case banco_ui::StudentHomeAction::ACCOUNT: mostrar_pantalla(PANTALLA_ALUMNO_CUENTA); break;
     case banco_ui::StudentHomeAction::PROGRESS: mostrar_pantalla(PANTALLA_ALUMNO_PROGRESO); break;
     case banco_ui::StudentHomeAction::GOALS: mostrar_pantalla(PANTALLA_ALUMNO_METAS); break;
+    case banco_ui::StudentHomeAction::TRANSFER: mostrar_pantalla(PANTALLA_ALUMNO_TRANSFERIR); break;
     case banco_ui::StudentHomeAction::ACHIEVEMENTS:
         show_student_note("Pronto habr\xC3\xA1 logros");
         break;
@@ -1843,6 +1902,32 @@ void student_goals_action(banco_ui::StudentGoalsAction action, void *)
     mostrar_pantalla(action == banco_ui::StudentGoalsAction::BACK ? PANTALLA_INICIO_ALUMNO : PANTALLA_ESPERA);
 }
 
+// Transferir: salidas de la pantalla hacia el resto del firmware.
+void transfer_home() { mostrar_pantalla(PANTALLA_INICIO_ALUMNO); }
+void transfer_redraw() { mostrar_pantalla(PANTALLA_ALUMNO_TRANSFERIR); }
+void transfer_logout() { mostrar_pantalla(PANTALLA_ESPERA); }
+
+void transfer_back_event(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_CLICKED) mostrar_pantalla(PANTALLA_INICIO_ALUMNO);
+}
+
+// Si no se puede leer la cuenta, una pantalla sencilla en lugar de dejarla en blanco.
+void create_transfer_unavailable(lv_obj_t *screen)
+{
+    banco_ui::style_screen(screen);
+    banco_ui::create_page_heading(screen, "Transferir", "No se pudo abrir ahora");
+    lv_obj_t *text = banco_ui::create_label(screen, "No se pudieron leer tus datos. Avisa al maestro.",
+                                            banco_ui::COLOR_GOLD);
+    lv_obj_set_width(text, 600);
+    lv_obj_set_pos(text, 28, 130);
+    lv_obj_t *back = banco_ui::create_button(screen, "Regresar", true);
+    lv_obj_set_size(back, 160, 44);
+    lv_obj_set_pos(back, 24, 400);
+    banco_ui::make_button_solid(back);
+    lv_obj_add_event_cb(back, transfer_back_event, LV_EVENT_CLICKED, nullptr);
+}
+
 // Solo se llega a estas pantallas desde el inicio del alumno, que ya abrio sus datos.
 void create_student_session_screen(lv_obj_t *screen, Pantalla pantalla)
 {
@@ -1871,14 +1956,14 @@ void create_student_session_screen(lv_obj_t *screen, Pantalla pantalla)
     case PANTALLA_ALUMNO_METAS:
         banco_ui::create_student_goals_screen(screen, student_view::goals(), {student_goals_action, nullptr});
         break;
+    case PANTALLA_ALUMNO_TRANSFERIR:
+        if (!student_transfer::create(screen, session_student_id,
+                                      {transfer_home, transfer_redraw, transfer_logout}))
+            create_transfer_unavailable(screen);
+        break;
     default:
         break;
     }
-}
-
-void teacher_config_event(lv_event_t *event)
-{
-    if (lv_event_get_code(event) == LV_EVENT_CLICKED) mostrar_pantalla(PANTALLA_CONFIGURACION);
 }
 
 void teacher_link_card_event(lv_event_t *event)
@@ -1895,11 +1980,177 @@ void teacher_change_code_event(lv_event_t *event)
     mostrar_pantalla(PANTALLA_ACCESO);
 }
 
+// Vinculacion de tarjetas de alumnos: pasa al modulo cada lectura mientras espera una.
+void update_teacher_cards()
+{
+    teacher_cards::set_reader_ready(nfc_get_state() != NFC_NO_DEVICE);
+    const bool waiting = teacher_cards::waiting_for_card();
+    if (waiting && !cards_waiting) {
+        card_wait_serial = nfc_get_detection_serial();
+        if (nfc_card_latched && millis() - nfc_latched_ms < 5000) nfc_card_latched = false;
+    }
+    cards_waiting = waiting;
+    if (!waiting) {
+        card_check_ms = 0;
+        return;
+    }
+    if (card_check_ms == 0) {
+        const uint32_t serial = nfc_get_detection_serial();
+        if (serial == card_wait_serial) return;
+        card_wait_serial = serial;
+        teacher_cards::show_verifying();
+        card_check_ms = millis() | 1;
+        return;
+    }
+    if (millis() - card_check_ms < CARD_CHECK_MS) return;
+    card_check_ms = 0;
+    uint8_t uid[10] = {};
+    uint8_t length = 0;
+    nfc_get_uid(uid, &length);
+    teacher_cards::on_card(uid, length);
+}
+
+// Avisos de la campana que salen del estado del equipo (una vez por arranque o por corte).
+void watch_notices()
+{
+    static uint32_t checked_ms = 0;
+    static uint32_t wifi_down_ms = 0;
+    static bool wifi_was_up = false, students_noted = false, clock_noted = false;
+    const uint32_t now = millis();
+    if (now - checked_ms < 1000) return;
+    checked_ms = now;
+    if (!students_noted && now > 30000 && !student_directory::ready()) {
+        students_noted = true;
+        teacher_notices::add(notice_log::Type::STUDENTS_UNAVAILABLE);
+    }
+    if (!clock_noted && now > 90000 && !time_manager.isSynchronized()) {
+        clock_noted = true;
+        teacher_notices::add(notice_log::Type::CLOCK_UNSYNCED);
+    }
+    if (teacher_activities::take_time_notice())
+        teacher_notices::add(notice_log::Type::ACTIVITY_TIME_OVER);
+    if (wifi_manager.state() == WiFiState::CONNECTED) {
+        wifi_was_up = true;
+        wifi_down_ms = 0;
+    } else if (wifi_was_up) {
+        if (wifi_down_ms == 0) wifi_down_ms = now;
+        else if (now - wifi_down_ms > 60000) {
+            wifi_was_up = false;
+            teacher_notices::add(notice_log::Type::WIFI_LOST);
+        }
+    }
+}
+
+void update_top_clock()
+{
+    if (top_clock_label == nullptr) return;
+    char date_text[48];
+    char time_text[16];
+    obtener_texto_fecha_hora(date_text, sizeof(date_text), time_text, sizeof(time_text));
+    char text[72] = "";  // sin hora confiable no se muestra nada
+    if (time_text[0] != '-')
+        snprintf(text, sizeof(text), "%s  \xC2\xB7  %.5s", date_text, time_text);
+    // El aviso espera a que la imagen ya este copiada, para que no salga en la foto.
+    if (photo_requested_ms != 0 && millis() - photo_requested_ms >= 600) {
+        if (terminal_capture_busy()) snprintf(text, sizeof(text), "Enviando foto...");
+        else photo_requested_ms = 0;
+    }
+    if (strcmp(lv_label_get_text(top_clock_label), text) != 0)
+        lv_label_set_text(top_clock_label, text);
+}
+
+void photo_event(lv_event_t *event)
+{
+    (void)event;
+    if (!terminal_capture_busy() && terminal_capture_request(false)) photo_requested_ms = millis() | 1;
+}
+
+// Zona invisible sobre la hora, por encima de las ventanas, para fotografiarlas tambien.
+void show_photo_area(bool shown)
+{
+    if (photo_area == nullptr) {
+        photo_area = lv_obj_create(lv_layer_top());
+        lv_obj_remove_style_all(photo_area);
+        lv_obj_set_size(photo_area, 260, 42);
+        lv_obj_set_pos(photo_area, SCREEN_WIDTH - 260, 0);
+        lv_obj_add_flag(photo_area, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(photo_area, photo_event, LV_EVENT_LONG_PRESSED, nullptr);
+    }
+    if (shown) lv_obj_clear_flag(photo_area, LV_OBJ_FLAG_HIDDEN);
+    else lv_obj_add_flag(photo_area, LV_OBJ_FLAG_HIDDEN);
+}
+
+// Las pantallas nuevas dejan libre la franja superior (44 px). La etiqueta es de la pantalla,
+// asi que las ventanas que se abren despues la cubren.
+void add_top_clock(lv_obj_t *screen)
+{
+    // Franja azul marino con linea dorada: la marca, el nombre y la fecha con la hora.
+    lv_obj_t *band = lv_obj_create(screen);
+    lv_obj_remove_style_all(band);
+    lv_obj_set_size(band, SCREEN_WIDTH, 44);
+    lv_obj_set_pos(band, 0, 0);
+    lv_obj_clear_flag(band, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(band, lv_color_hex(0x0F2A5C), 0);
+    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_BOTTOM, 0);
+    lv_obj_set_style_border_width(band, 3, 0);
+    lv_obj_set_style_border_color(band, lv_color_hex(0xF5B82E), 0);
+    const uint32_t text_color = 0xFFFFFF;
+    lv_obj_t *coin = lv_img_create(band);
+    lv_img_set_src(coin, &banco_ui::art::marca_banco_28);
+    lv_obj_align(coin, LV_ALIGN_LEFT_MID, 20, 0);
+    lv_obj_t *name = banco_ui::create_label(band, "Banco Escolar", text_color);
+    lv_obj_set_style_text_font(name, banco_ui::ui_title_font(), 0);
+    lv_obj_align(name, LV_ALIGN_LEFT_MID, 58, 0);
+    top_clock_label = banco_ui::create_label(band, "", text_color);
+    lv_obj_align(top_clock_label, LV_ALIGN_RIGHT_MID, -24, 0);
+    update_top_clock();
+}
+
+// «Con tarjeta» de Transferir: igual que en Vincular, primero «Verificando» y luego se comprueba.
+void update_transfer_card()
+{
+    const bool waiting = student_transfer::waiting_for_card();
+    if (waiting && !cards_waiting) {
+        card_wait_serial = nfc_get_detection_serial();
+        if (nfc_card_latched && millis() - nfc_latched_ms < 5000) nfc_card_latched = false;
+    }
+    cards_waiting = waiting;
+    if (!waiting) {
+        card_check_ms = 0;
+        return;
+    }
+    if (card_check_ms == 0) {
+        const uint32_t serial = nfc_get_detection_serial();
+        if (serial == card_wait_serial) return;
+        card_wait_serial = serial;
+        student_transfer::show_verifying();
+        card_check_ms = millis() | 1;
+        return;
+    }
+    if (millis() - card_check_ms < CARD_CHECK_MS) return;
+    card_check_ms = 0;
+    uint8_t uid[10] = {};
+    uint8_t length = 0;
+    nfc_get_uid(uid, &length);
+    student_transfer::on_card(uid, length);
+}
+
 void update_nfc_ui_timer(lv_timer_t *timer)
 {
     (void)timer;
+    update_top_clock();
+    watch_notices();
+    static bool transfers_checked = false;
+    if (!transfers_checked && storage_manager.isReady()) {  // una transferencia que un corte dejo a medias
+        transfers_checked = true;
+        student_transfer::recover();
+    }
     if (pantalla_actual == PANTALLA_ESPERA) update_welcome_access();
     else if (pantalla_actual == PANTALLA_TARJETA) update_card_access();
+    else if (pantalla_actual == PANTALLA_MASTER_MENU && teacher_view == teacher_host::View::CARDS)
+        update_teacher_cards();
+    else if (pantalla_actual == PANTALLA_ALUMNO_TRANSFERIR) update_transfer_card();
 }
 
 void refresh_clock_labels()
@@ -2025,7 +2276,8 @@ uint8_t particle_intensity_for_screen(Pantalla pantalla)
         case PANTALLA_ALUMNO_FLUIDEZ:
         case PANTALLA_ALUMNO_DICTADO:
         case PANTALLA_ALUMNO_COMPRENSION:
-        case PANTALLA_ALUMNO_METAS: return 0;
+        case PANTALLA_ALUMNO_METAS:
+        case PANTALLA_ALUMNO_TRANSFERIR: return 0;
     }
     return 0;
 }
@@ -2211,6 +2463,7 @@ const char *performance_screen_name(Pantalla screen)
         case PANTALLA_ALUMNO_DICTADO: return "StudentDictation";
         case PANTALLA_ALUMNO_COMPRENSION: return "StudentComprehension";
         case PANTALLA_ALUMNO_METAS: return "StudentGoals";
+        case PANTALLA_ALUMNO_TRANSFERIR: return "StudentTransfer";
     }
     return "Unknown";
 }
@@ -3523,83 +3776,52 @@ void create_admin_section_card(lv_obj_t *screen, lv_coord_t x, lv_coord_t y,
     lv_obj_align(heading, LV_ALIGN_TOP_LEFT, 14, 10);
 }
 
+void teacher_home_action(banco_ui::TeacherHomeAction action, void *)
+{
+    switch (action) {
+    case banco_ui::TeacherHomeAction::ACCOUNTS: teacher_host::go(teacher_host::View::STUDENTS); break;
+    case banco_ui::TeacherHomeAction::FINANCES: teacher_host::go(teacher_host::View::FINANCE); break;
+    case banco_ui::TeacherHomeAction::NFC: teacher_host::go(teacher_host::View::CARDS); break;
+    case banco_ui::TeacherHomeAction::ACTIVITIES: teacher_host::go(teacher_host::View::ACTIVITIES); break;
+    case banco_ui::TeacherHomeAction::SETTINGS: mostrar_pantalla(PANTALLA_CONFIGURACION); break;
+    case banco_ui::TeacherHomeAction::STORAGE: mostrar_pantalla(PANTALLA_STORAGE_LOCAL); break;
+    case banco_ui::TeacherHomeAction::LOGOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
+    case banco_ui::TeacherHomeAction::DEV_TOOLS: {
+        // La captura se encola; la pantalla actual se copia antes de cambiar nada.
+        lv_obj_t *const current_screen = lv_scr_act();
+        if (terminal_capture_request(true)) terminal_capture_previous_screen = current_screen;
+        break;
+    }
+    case banco_ui::TeacherHomeAction::EDIT_DATA: teacher_host::go(teacher_host::View::EDIT_DATA); break;
+    case banco_ui::TeacherHomeAction::OTA:
+    case banco_ui::TeacherHomeAction::NOTIFICATIONS:
+        teacher_host::note("Disponible en el siguiente paso");
+        break;
+    }
+}
+
+// PANTALLA_MASTER_MENU es toda el area del maestro; teacher_view elige que se dibuja.
 void create_master_menu_screen(lv_obj_t *screen)
 {
-    lv_obj_clear_flag(screen, LV_OBJ_FLAG_SCROLLABLE);
-    create_student_topbar(screen, "Menú Maestro", false, false);
-
-    lv_obj_t *status = make_content_panel(screen, 24, 108, 752, 72, theme_palette().surface);
-    lv_obj_set_style_border_width(status, 1, 0);
-    lv_obj_set_style_border_color(status, lv_color_hex(CYAN), 0);
-    lv_obj_t *label = lv_label_create(status);
-    lv_label_set_text(label, "MODO MAESTRO");
-    lv_obj_set_style_text_font(label, &banco_escolar_font_16, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(theme_palette().primary_text), 0);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 18, -10);
-    label = lv_label_create(status);
-    lv_label_set_text(label, "Acceso administrativo de la terminal");
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(theme_palette().secondary_text), 0);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 18, 15);
-    lv_obj_t *dev = lv_label_create(status);
-    lv_label_set_text(dev, "DESARROLLO");
-    lv_obj_set_style_text_font(dev, &banco_escolar_font_16, 0);
-    lv_obj_set_style_text_color(dev, lv_color_hex(ORANGE), 0);
-    lv_obj_align(dev, LV_ALIGN_RIGHT_MID, -20, 0);
-    create_activity_control_button(status, 400, 14, 170, 44, "Capturar por USB",
-                                   terminal_capture_button_event, 0,
-                                   ButtonVariant::SECONDARY, true);
-
-    lv_obj_t *action = lv_obj_create(screen);
-    lv_obj_remove_style_all(action);
-    lv_obj_set_size(action, 752, 100);
-    lv_obj_set_pos(action, 24, 192);
-    apply_student_surface_style(action, 20);
-    lv_obj_set_style_border_width(action, 2, 0);
-    lv_obj_set_style_border_color(action, lv_color_hex(CYAN), 0);
-    lv_obj_add_flag(action, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(action, admin_navigation_event, LV_EVENT_ALL,
-                        reinterpret_cast<void *>(static_cast<uintptr_t>(PANTALLA_ACTIVITY_SETUP)));
-    lv_obj_t *accent = make_shape(action, 54, 54, theme_palette().surface, 16);
-    lv_obj_set_style_border_width(accent, 1, 0);
-    lv_obj_set_style_border_color(accent, lv_color_hex(ORANGE), 0);
-    lv_obj_align(accent, LV_ALIGN_LEFT_MID, 24, 0);
-    lv_obj_t *mark = lv_label_create(accent);
-    lv_label_set_text(mark, "+");
-    lv_obj_set_style_text_font(mark, &lv_font_montserrat_26, 0);
-    lv_obj_set_style_text_color(mark, lv_color_hex(ORANGE), 0);
-    lv_obj_center(mark);
-    label = lv_label_create(action);
-    lv_label_set_text(label, "Iniciar actividad");
-    lv_obj_set_style_text_font(label, &banco_escolar_font_16, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(theme_palette().primary_text), 0);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 96, -18);
-    label = lv_label_create(action);
-    lv_label_set_text(label, "Configura una actividad y recompensa a los alumnos que la completen.");
-    lv_obj_set_width(label, 590);
-    lv_label_set_long_mode(label, LV_LABEL_LONG_WRAP);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(label, lv_color_hex(theme_palette().secondary_text), 0);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 96, 18);
-
-    std::vector<ActivitySession> sessions;
-    const ActivityStorageResult sessions_result = activity_storage_manager.readSessions(sessions);
-    char sessions_button_text[80];
-    if (sessions_result == ActivityStorageResult::OK) {
-        snprintf(sessions_button_text, sizeof(sessions_button_text),
-                 "Actividades guardadas (%u)", static_cast<unsigned>(sessions.size()));
-    } else {
-        snprintf(sessions_button_text, sizeof(sessions_button_text), "Ver actividades guardadas");
+    switch (teacher_view) {
+    case teacher_host::View::HOME: {
+        banco_ui::TeacherHomeActions actions = {teacher_home_action, nullptr};
+        actions.notices = teacher_notices::list();
+        banco_ui::create_teacher_home_screen(screen, actions);
+        break;
     }
-    create_activity_control_button(screen, 24, 368, 752, 40, sessions_button_text,
-                                   open_activity_sessions_event, 0, ButtonVariant::SECONDARY, true);
-    create_activity_control_button(screen, 24, 308, 242, 48, "Configuración",
-                                   teacher_config_event, 0, ButtonVariant::SECONDARY, true);
-    create_activity_control_button(screen, 279, 308, 242, 48, "Vincular mi tarjeta",
-                                   teacher_link_card_event, 0, ButtonVariant::SECONDARY, true);
-    create_activity_control_button(screen, 534, 308, 242, 48, "Cambiar clave",
-                                   teacher_change_code_event, 0, ButtonVariant::SECONDARY, true);
-    create_action_back_button(screen, master_back_event, "Salir");
+    case teacher_host::View::STUDENTS: teacher_students::create(screen); break;
+    case teacher_host::View::ACTIVITIES: teacher_activities::create(screen); break;
+    case teacher_host::View::STUDENT_FORM: teacher_data::create_form(screen); break;
+    case teacher_host::View::EDIT_DATA: teacher_data::create_edit_data(screen); break;
+    case teacher_host::View::CARDS:
+        cards_waiting = false;
+        teacher_cards::create(screen);
+        break;
+    case teacher_host::View::FINANCE:
+    case teacher_host::View::MOVEMENT:
+    case teacher_host::View::MOVEMENT_LOG: teacher_finance::create(screen, teacher_view); break;
+    }
 }
 
 bool activity_student_id_selected(const std::vector<uint16_t> &ids, uint16_t student_id)
@@ -5252,8 +5474,12 @@ void create_config_screen(lv_obj_t *screen)
     create_wifi_action_button(network, 14, 222, 320, 44, "ALMACENAMIENTO LOCAL", config_storage_event);
 
     create_back_button(screen);
-    create_wifi_action_button(screen, 552, 416, 224, 48, "MENÚ MAESTRO DEV", open_master_menu_event,
-                              0xFFF6E1, ORANGE, ButtonVariant::SECONDARY);
+    if (teacher_session) {
+        create_wifi_action_button(screen, 312, 416, 228, 48, "VINCULAR MI TARJETA", teacher_link_card_event,
+                                  0xDDF3FF, BLUE, ButtonVariant::SECONDARY);
+        create_wifi_action_button(screen, 552, 416, 224, 48, "CAMBIAR CLAVE", teacher_change_code_event,
+                                  0xFFF6E1, ORANGE, ButtonVariant::SECONDARY);
+    }
     update_wifi_ui();
 }
 
@@ -7164,7 +7390,8 @@ void mostrar_pantalla(Pantalla pantalla)
         session_student_id = 0;
     }
     const bool access_screen = pantalla == PANTALLA_ESPERA || pantalla == PANTALLA_TARJETA ||
-        pantalla == PANTALLA_ACCESO || is_student_session_screen(pantalla);
+        pantalla == PANTALLA_ACCESO || is_student_session_screen(pantalla) ||
+        (pantalla == PANTALLA_MASTER_MENU && teacher_session);
     banco_ui::set_light_theme(current_theme == AppTheme::LIGHT);
     if (activity_ui_timer != nullptr) {
         lv_timer_del(activity_ui_timer);
@@ -7187,6 +7414,7 @@ void mostrar_pantalla(Pantalla pantalla)
     wifi_ui_needs_refresh = true;
     nfc_message_label = nullptr; nfc_hint_label = nullptr; nfc_status_label = nullptr; wifi_status_label = nullptr; wifi_config_state_label = nullptr; wifi_config_ssid_label = nullptr; wifi_config_ip_label = nullptr; wifi_config_rssi_label = nullptr; wifi_scan_status_label = nullptr; wifi_scan_list = nullptr; wifi_password_textarea = nullptr; wifi_manual_ssid_textarea = nullptr; wifi_keyboard = nullptr; wifi_connect_status_label = nullptr; motivation_label = nullptr; waiting_indicator = nullptr; nfc_panel = nullptr; clock_label = nullptr; date_label = nullptr; balance_amount_label = nullptr; balance_demo_label = nullptr; balance_unit_label = nullptr; transfer_feedback_label = nullptr; transfer_keypad_input_label = nullptr; account_entry_confirm_button = nullptr;
     performance_overlay = nullptr; performance_label = nullptr;
+    top_clock_label = nullptr;
     activity_keypad_value_label = nullptr; activity_keypad_feedback_label = nullptr;
     if (pantalla == PANTALLA_ALUMNO) register_student_activity();
     if (!access_screen) create_particle_background(next_screen, particle_intensity_for_screen(pantalla));
@@ -7200,7 +7428,8 @@ void mostrar_pantalla(Pantalla pantalla)
         case PANTALLA_ALUMNO_FLUIDEZ:
         case PANTALLA_ALUMNO_DICTADO:
         case PANTALLA_ALUMNO_COMPRENSION:
-        case PANTALLA_ALUMNO_METAS: create_student_session_screen(next_screen, pantalla); break;
+        case PANTALLA_ALUMNO_METAS:
+        case PANTALLA_ALUMNO_TRANSFERIR: create_student_session_screen(next_screen, pantalla); break;
         case PANTALLA_DETECCION: create_detection_screen(next_screen); break;
         case PANTALLA_ALUMNO: create_student_home(next_screen); break;
         case PANTALLA_CUENTA: create_account_screen(next_screen); break;
@@ -7239,6 +7468,8 @@ void mostrar_pantalla(Pantalla pantalla)
         case PANTALLA_ACTIVITY_CLAIMS: create_activity_claims_screen(next_screen); break;
     }
     if (access_screen) banco_ui::refresh_button_contrast(next_screen);
+    if (access_screen) add_top_clock(next_screen);
+    show_photo_area(access_screen);
     if (pantalla == PANTALLA_ACTIVITY_SESSIONS || pantalla == PANTALLA_ACTIVITY_DETAIL)
         activity_ui_timer = lv_timer_create(activity_ui_timer_cb, 1000, nullptr);
     create_performance_overlay(next_screen);
@@ -7417,6 +7648,36 @@ void startup_progress_timer_cb(lv_timer_t *timer)
 }
 } // namespace
 
+// Navegacion que usan las funciones del maestro (src/app/teacher_host.h).
+namespace teacher_host {
+
+void go(View view)
+{
+    teacher_view = view;
+    mostrar_pantalla(PANTALLA_MASTER_MENU);
+}
+
+void exit_session() { mostrar_pantalla(PANTALLA_ESPERA); }
+
+void note(const char *text)
+{
+    lv_obj_t *box = lv_label_create(lv_scr_act());
+    lv_label_set_text(box, text);
+    lv_label_set_long_mode(box, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(box, 520);
+    lv_obj_set_style_text_font(box, &banco_escolar_font_16, 0);
+    lv_obj_set_style_text_align(box, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_color(box, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_bg_color(box, lv_color_hex(0x1F2A44), 0);
+    lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(box, 12, 0);
+    lv_obj_set_style_pad_all(box, 12, 0);
+    lv_obj_align(box, LV_ALIGN_BOTTOM_MID, 0, -72);
+    lv_obj_del_delayed(box, 3000);
+}
+
+}  // namespace teacher_host
+
 void updateBalanceUI()
 {
     if (balance_amount_label == nullptr) return;
@@ -7503,7 +7764,7 @@ void setup()
     auto io_expander_base = io_expander != nullptr ? io_expander->getBase() : nullptr;
     if (io_expander_base == nullptr || !io_expander_base->digitalWrite(5, LOW)) halt_on_error();
     set_boot_progress(28, "Placa y periféricos inicializados");
-    const esp_lv_adapter_config_t lvgl_config = ESP_LV_ADAPTER_DEFAULT_CONFIG(); if (esp_lv_adapter_init(&lvgl_config) != ESP_OK) halt_on_error();
+    esp_lv_adapter_config_t lvgl_config = ESP_LV_ADAPTER_DEFAULT_CONFIG(); lvgl_config.task_stack_size = 12 * 1024; /* guardar datos en la microSD */ if (esp_lv_adapter_init(&lvgl_config) != ESP_OK) halt_on_error();
     set_boot_progress(36, "Motor gráfico iniciado");
     const esp_lv_adapter_display_config_t display_config = ESP_LV_ADAPTER_DISPLAY_RGB_DEFAULT_CONFIG(board->getLCD(), SCREEN_WIDTH, SCREEN_HEIGHT, ESP_LV_ADAPTER_ROTATE_0);
     lv_display_t *display = esp_lv_adapter_register_display(&display_config); if (display == nullptr) halt_on_error();
@@ -7578,6 +7839,18 @@ void loop()
             panel_http_server.update();
         }
         xSemaphoreGive(ota_background_io_mutex);
+    }
+    // La microSD a veces no responde al encender y solo un reinicio la recuperaba: mientras
+    // no haya alumnos se vuelve a montar (hasta un minuto aproximadamente).
+    static uint32_t next_sd_try_ms = 12000;
+    static uint8_t sd_tries = 0;
+    if (!student_directory::ready() && !teacher_session && sd_tries < 12 && millis() >= next_sd_try_ms &&
+        !terminal_capture_busy() && !ota_maintenance_active.load()) {
+        next_sd_try_ms = millis() + 5000;
+        ++sd_tries;
+        const bool mounted = sd_manager.remount();
+        Serial.printf("[MicroSD] Reintento %u: %s\n", static_cast<unsigned>(sd_tries),
+                      mounted ? "montada" : sd_manager.errorName());
     }
     static uint32_t next_directory_try_ms = 0;
     if (!student_directory::ready() && sd_manager.isReady() && !terminal_capture_busy() &&

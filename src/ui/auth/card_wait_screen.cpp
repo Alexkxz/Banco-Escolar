@@ -13,7 +13,7 @@ constexpr uint32_t WAIT_WINDOW_MS = 5000;
 constexpr uint32_t RESULT_MS = 2500;
 constexpr lv_coord_t RING_SIZE = 212;
 
-enum class Mode : uint8_t { WAITING, NOT_REGISTERED, CARD_READ };
+enum class Mode : uint8_t { WAITING, VERIFYING, NOT_REGISTERED, CARD_READ };
 
 struct CardWaitState {
     lv_obj_t *ring = nullptr;
@@ -32,9 +32,32 @@ struct CardWaitState {
     uint32_t mode_started = 0;
     uint32_t last_seconds = 0;
     bool finished = false;
+    lv_coord_t text_x = 352;   // right-hand column where the messages are centred
+    lv_coord_t text_w = 376;
 };
 
 CardWaitState *s_open = nullptr;  // the screen on display
+
+// Message sizes. The 32 px font with accents is pending; until then the title keeps the 26 px one.
+const lv_font_t *title_font() { return ui_title_font(); }
+const lv_font_t *detail_font() { return ui_body_font(); }
+
+// The title, the detail and (while waiting) the button are centred as one group in the right column.
+void relayout(CardWaitState *state)
+{
+    constexpr lv_coord_t PANEL_H = 262, GAP = 14, BUTTON_GAP = 24, BUTTON_H = 56;
+    const lv_coord_t title_h = lv_font_get_line_height(title_font());
+    const lv_coord_t detail_h = lv_font_get_line_height(detail_font());
+    const bool button = !lv_obj_has_flag(state->cancel, LV_OBJ_FLAG_HIDDEN);
+    lv_coord_t group = static_cast<lv_coord_t>(title_h + GAP + detail_h);
+    if (button) group = static_cast<lv_coord_t>(group + BUTTON_GAP + BUTTON_H);
+    const lv_coord_t top = static_cast<lv_coord_t>((PANEL_H - group) / 2);
+    lv_obj_set_pos(state->title, state->text_x, top);
+    lv_obj_set_pos(state->detail, state->text_x, static_cast<lv_coord_t>(top + title_h + GAP));
+    if (button)
+        lv_obj_set_pos(state->cancel, static_cast<lv_coord_t>(state->text_x + (state->text_w - 260) / 2),
+                       static_cast<lv_coord_t>(top + title_h + GAP + detail_h + BUTTON_GAP));
+}
 
 void set_ring_color(CardWaitState *state, uint32_t color)
 {
@@ -73,6 +96,8 @@ void set_mode(CardWaitState *state, Mode mode)
         lv_obj_clear_flag(state->card_icon, LV_OBJ_FLAG_HIDDEN);
         lv_obj_clear_flag(state->seconds, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(state->badge, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(state->cancel, LV_OBJ_FLAG_HIDDEN);
+        relayout(state);
         return;
     }
     lv_obj_add_flag(state->card_icon, LV_OBJ_FLAG_HIDDEN);
@@ -101,6 +126,7 @@ void set_mode(CardWaitState *state, Mode mode)
         lv_label_set_text(state->title, "\xC2\xA1" "Tarjeta le\xC3\xAD" "da!");
         lv_label_set_text(state->detail, "Alumno de ejemplo \xC2\xB7 entrando (demo)"); // caller may replace it
     }
+    relayout(state);
 }
 
 void finish(CardWaitState *state, CardWaitAction action)
@@ -116,6 +142,7 @@ void timer_cb(lv_timer_t *timer)
     auto *state = static_cast<CardWaitState *>(timer->user_data);
     if (state == nullptr || state->finished) return;
     const uint32_t elapsed = lv_tick_elaps(state->mode_started);
+    if (state->mode == Mode::VERIFYING) return;  // the countdown stays where it was
     if (state->mode == Mode::WAITING) {
         if (elapsed >= WAIT_WINDOW_MS) { finish(state, CardWaitAction::BACK_TO_START); return; }
         const uint32_t remaining = WAIT_WINDOW_MS - elapsed;
@@ -200,6 +227,10 @@ lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions)
     lv_obj_set_style_radius(panel, 24, 0);
     lv_obj_set_style_border_color(panel, lv_color_hex(COLOR_BLUE), 0);
     lv_obj_set_style_border_width(panel, 2, 0);
+    lv_obj_set_style_clip_corner(panel, true, 0);
+    const uint32_t title_color = COLOR_NAVY;
+    const uint32_t detail_color = COLOR_MUTED;
+    const uint32_t ring_back = COLOR_BORDER;
 
     // Ring: 360 degrees starting at the top; the value is the share of time left.
     state->ring = lv_arc_create(panel);
@@ -212,7 +243,7 @@ lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions)
     lv_arc_set_range(state->ring, 0, 100);
     lv_arc_set_value(state->ring, 100);
     lv_obj_set_style_arc_width(state->ring, 22, LV_PART_MAIN);
-    lv_obj_set_style_arc_color(state->ring, lv_color_hex(COLOR_BORDER), LV_PART_MAIN);
+    lv_obj_set_style_arc_color(state->ring, lv_color_hex(ring_back), LV_PART_MAIN);
     lv_obj_set_style_arc_width(state->ring, 22, LV_PART_INDICATOR);
     lv_obj_set_style_arc_rounded(state->ring, true, LV_PART_INDICATOR);
     set_ring_color(state, COLOR_BLUE);
@@ -242,15 +273,14 @@ lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions)
     state->badge_label = create_label(state->badge, "", COLOR_TEXT);
     lv_obj_center(state->badge_label);
 
-    state->title = create_label(panel, "Acerca tu tarjeta", COLOR_NAVY);
-    lv_obj_set_style_text_font(state->title, ui_title_font(), 0);
-    set_single_line_label(state->title, 376);
+    state->title = create_label(panel, "Acerca tu tarjeta", title_color);
+    lv_obj_set_style_text_font(state->title, title_font(), 0);
+    set_single_line_label(state->title, state->text_w);
     lv_obj_set_style_text_align(state->title, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(state->title, 352, 30);
-    state->detail = create_label(panel, "", COLOR_MUTED);
-    set_single_line_label(state->detail, 376);
+    state->detail = create_label(panel, "", detail_color);
+    lv_obj_set_style_text_font(state->detail, detail_font(), 0);
+    set_single_line_label(state->detail, state->text_w);
     lv_obj_set_style_text_align(state->detail, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(state->detail, 352, 74);
 
     state->cancel = add_button(panel, state, "Cancelar", true, 410, 118, 260, 56);
     state->demo_missing = add_button(panel, state, "Demo: no registrada", false, 352, 192, 184, 48);
@@ -267,9 +297,28 @@ lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions)
     return screen;
 }
 
-void card_wait_show_accepted(const char *title, const char *detail)
+namespace {
+// A result can arrive while the window is waiting or while the card is being checked.
+bool expects_result()
+{
+    return s_open != nullptr && !s_open->finished &&
+           (s_open->mode == Mode::WAITING || s_open->mode == Mode::VERIFYING);
+}
+} // namespace
+
+void card_wait_show_verifying()
 {
     if (s_open == nullptr || s_open->finished || s_open->mode != Mode::WAITING) return;
+    s_open->mode = Mode::VERIFYING;
+    lv_label_set_text(s_open->title, "Verificando tarjeta...");
+    lv_label_set_text(s_open->detail, "Un momento");
+    lv_obj_add_flag(s_open->cancel, LV_OBJ_FLAG_HIDDEN);
+    relayout(s_open);
+}
+
+void card_wait_show_accepted(const char *title, const char *detail)
+{
+    if (!expects_result()) return;
     set_mode(s_open, Mode::CARD_READ);
     if (title != nullptr) lv_label_set_text(s_open->title, title);
     if (detail != nullptr) lv_label_set_text(s_open->detail, detail);
@@ -277,7 +326,7 @@ void card_wait_show_accepted(const char *title, const char *detail)
 
 void card_wait_show_rejected(const char *title)
 {
-    if (s_open == nullptr || s_open->finished || s_open->mode != Mode::WAITING) return;
+    if (!expects_result()) return;
     set_mode(s_open, Mode::NOT_REGISTERED);
     if (title != nullptr) lv_label_set_text(s_open->title, title);
 }

@@ -24,6 +24,7 @@ struct CardWaitActions {
 // it never reads the NFC reader. The caller reports the outcome with the functions below,
 // which act on the card wait screen currently open.
 lv_obj_t *create_card_wait_screen(lv_obj_t *screen, CardWaitActions actions = {});
+void card_wait_show_verifying();  // freezes the countdown until a result arrives
 void card_wait_show_accepted(const char *title, const char *detail);
 void card_wait_show_rejected(const char *title);
 void card_wait_set_reader_ready(bool ready);

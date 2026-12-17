@@ -27,11 +27,14 @@ struct TeacherActivityItem {
     const char *time_text;   // p. ej. "Hoy 10:30 - 20 min" o "Sin tiempo"
     uint16_t student_count;  // alumnos participantes
     TeacherActivityStatus status;
+    bool reward = false;       // true: el alumno gana Aureos (Pagar); false: paga (Cobrar)
+    uint16_t done_count = 0;   // alumnos ya pagados o cobrados
 };
 
 struct TeacherActivityListInfo {
     const TeacherActivityItem *items;
     uint16_t count;
+    TeacherActivityStatus initial_tab = TeacherActivityStatus::ACTIVE;
 };
 
 lv_obj_t *create_teacher_activity_list_screen(lv_obj_t *screen,

@@ -4,10 +4,8 @@
 
 namespace banco_ui {
 
-// Pantalla "Nueva actividad": asistente de 3 pasos en una sola pantalla. SOLO DISENO: todos los
-// datos son de EJEMPLO que pasa el coordinador (nombres genericos, sin datos reales). Los
-// punteros de Info deben sobrevivir a la pantalla. No hay teclado de texto real: el nombre se
-// muestra y el boton "Cambiar" no hace nada.
+// Pantalla "Nueva actividad": asistente de 3 pasos en una sola pantalla. Los punteros de Info
+// deben sobrevivir a la pantalla. No hay teclado de texto: "Cambiar" ofrece una lista de nombres.
 
 enum class TeacherActivityWizardAction : uint8_t {
     BACK,    // "Regresar" del paso 1 (nada guardado)
@@ -15,11 +13,23 @@ enum class TeacherActivityWizardAction : uint8_t {
     TIMEOUT  // inactividad (15 s)
 };
 
+// Lo que el maestro eligio al tocar "Guardar".
+struct TeacherActivityWizardDraft {
+    const char *name;   // texto estatico o Info.default_name
+    bool reward;        // true: el alumno gana Aureos; false: el alumno paga
+    uint16_t minutes;   // 0: sin tiempo
+    uint32_t amount;    // por alumno
+    uint64_t selected;  // bit i: Info.students[i] participa
+};
+
 struct TeacherActivityWizardActions {
     // `selected_count` y `amount_each` solo son significativos en SAVED (0 en las demas).
     void (*action)(TeacherActivityWizardAction action, uint16_t selected_count,
                    uint32_t amount_each, void *context);
     void *context;
+    // Opcional: guarda la actividad. Si devuelve false no se muestra "Actividad guardada"
+    // (el coordinador explica el motivo). No debe cambiar de pantalla.
+    bool (*save)(const TeacherActivityWizardDraft &draft, void *context) = nullptr;
 };
 
 struct TeacherActivityWizardStudent {

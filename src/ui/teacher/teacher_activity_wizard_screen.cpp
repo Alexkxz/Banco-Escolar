@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "../shared/text_keyboard.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
 
@@ -13,15 +14,21 @@ namespace {
 constexpr uint8_t MAX_STUDENTS = 64;
 constexpr uint8_t CELLS_PER_PAGE = 8;
 constexpr uint8_t MAX_DIGITS = 4;
-constexpr uint16_t MIN_MINUTES = 5;
+constexpr uint16_t MIN_MINUTES = 1;
 constexpr uint16_t MAX_MINUTES = 120;
-constexpr uint16_t MINUTE_STEP = 5;
+constexpr int MINUTE_JUMP = 5;  // the -5 / +5 buttons
 constexpr uint32_t BLUE_SOLID = 0x1D4ED8;
 constexpr uint32_t BLUE_PRESSED = 0x1E3A8A;
 constexpr uint32_t GREEN_SOLID = 0x15803D;
 constexpr uint32_t GREEN_PRESSED = 0x166534;
 constexpr uint32_t SLATE_SOLID = 0x475569;
 constexpr uint32_t SLATE_PRESSED = 0x334155;
+
+// El nombre cabe en el registro de la actividad (40 bytes con el fin de cadena).
+constexpr size_t NAME_MAX_CHARS = 30;
+constexpr size_t NAME_MAX_BYTES = 39;
+
+enum class Kind : uint8_t { NONE, REWARD, CHARGE };
 
 struct WizState {
     TeacherActivityWizardInfo info{};
@@ -41,15 +48,21 @@ struct WizState {
     lv_obj_t *overlay = nullptr;
     lv_obj_t *warning = nullptr;
     bool saved = false;
+    char name[NAME_MAX_BYTES + 1] = {0};  // typed with "Cambiar"; empty: default name
+    Kind kind = Kind::NONE;      // the teacher must choose it
 
     // step 1
+    lv_obj_t *name_label = nullptr;
+    lv_obj_t *chip_reward = nullptr;
+    lv_obj_t *chip_charge = nullptr;
     lv_obj_t *chip_untimed = nullptr;
     lv_obj_t *chip_timed = nullptr;
     lv_obj_t *minus = nullptr;
     lv_obj_t *plus = nullptr;
+    lv_obj_t *minus_jump = nullptr;
+    lv_obj_t *plus_jump = nullptr;
     lv_obj_t *minutes_panel = nullptr;
     lv_obj_t *minutes_number = nullptr;
-    lv_obj_t *minutes_unit = nullptr;
     // step 2
     lv_obj_t *grid = nullptr;
     lv_obj_t *counter = nullptr;
@@ -66,6 +79,7 @@ struct WizState {
 
 const char *activity_name(const WizState *s)
 {
+    if (s->name[0] != '\0') return s->name;
     return s->info.default_name != nullptr ? s->info.default_name : "Actividad de ejemplo";
 }
 
@@ -146,7 +160,8 @@ void update_nav(WizState *s)
     lv_obj_set_style_bg_color(s->next_button,
         lv_color_hex(s->step == 3 ? GREEN_PRESSED : BLUE_PRESSED), LV_PART_MAIN | LV_STATE_PRESSED);
     bool ok = true;
-    if (s->step == 2) ok = selected_count(s) > 0;
+    if (s->step == 1) ok = s->kind != Kind::NONE;
+    else if (s->step == 2) ok = selected_count(s) > 0;
     else if (s->step == 3) ok = amount_of(s) > 0;
     set_enabled(s->next_button, ok);
 }
@@ -194,13 +209,14 @@ void refresh_time(WizState *s)
                               LV_PART_MAIN);
     lv_obj_set_style_border_color(s->chip_timed, lv_color_hex(timed ? COLOR_BLUE : COLOR_BORDER),
                                   LV_PART_MAIN);
-    char text[8];
-    lv_snprintf(text, sizeof(text), "%u", static_cast<unsigned>(s->minutes));
+    char text[12];
+    lv_snprintf(text, sizeof(text), "%u min", static_cast<unsigned>(s->minutes));
     lv_label_set_text(s->minutes_number, text);
     lv_obj_set_style_text_color(s->minutes_number, lv_color_hex(timed ? COLOR_GOLD : COLOR_MUTED), 0);
-    lv_obj_set_style_text_color(s->minutes_unit, lv_color_hex(timed ? COLOR_TEXT : COLOR_MUTED), 0);
     set_enabled(s->minus, timed && s->minutes > MIN_MINUTES);
+    set_enabled(s->minus_jump, timed && s->minutes > MIN_MINUTES);
     set_enabled(s->plus, timed && s->minutes < MAX_MINUTES);
+    set_enabled(s->plus_jump, timed && s->minutes < MAX_MINUTES);
 }
 
 void timed_event(lv_event_t *event)
@@ -220,9 +236,63 @@ void minutes_event(lv_event_t *event)
         static_cast<lv_obj_t *>(lv_event_get_target(event))));
     if (s == nullptr || !s->timed) return;
     const intptr_t delta = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
-    if (delta < 0 && s->minutes >= MIN_MINUTES + MINUTE_STEP) s->minutes = static_cast<uint16_t>(s->minutes - MINUTE_STEP);
-    else if (delta > 0 && s->minutes + MINUTE_STEP <= MAX_MINUTES) s->minutes = static_cast<uint16_t>(s->minutes + MINUTE_STEP);
+    int minutes = static_cast<int>(s->minutes) + static_cast<int>(delta);
+    if (minutes < MIN_MINUTES) minutes = MIN_MINUTES;
+    if (minutes > MAX_MINUTES) minutes = MAX_MINUTES;
+    s->minutes = static_cast<uint16_t>(minutes);
     refresh_time(s);
+}
+
+// ---- Name and kind ----
+void close_overlay(WizState *s)
+{
+    if (s->overlay != nullptr) lv_obj_del(s->overlay);
+    s->overlay = nullptr;
+}
+
+void name_accepted(const char *text, void *context)
+{
+    auto *s = static_cast<WizState *>(context);
+    lv_snprintf(s->name, sizeof(s->name), "%s", text);
+    s->overlay = nullptr;  // the keyboard deletes itself
+    if (s->name_label != nullptr) lv_label_set_text(s->name_label, s->name);
+}
+
+void name_cancelled(void *context) { static_cast<WizState *>(context)->overlay = nullptr; }
+
+void change_name_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->overlay != nullptr) return;
+    // Empieza vacio si todavia tiene el nombre sugerido, para escribir directo.
+    const TextKeyboardConfig config = {s->name, NAME_MAX_CHARS, NAME_MAX_BYTES, false,
+                                       name_accepted, name_cancelled, s};
+    s->overlay = open_text_keyboard(lv_obj_get_screen(s->body), config);
+    if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
+}
+
+void refresh_kind(WizState *s)
+{
+    lv_obj_t *const chips[] = {s->chip_reward, s->chip_charge};
+    for (uint8_t i = 0; i < 2; ++i) {
+        const bool active = static_cast<uint8_t>(s->kind) == i + 1;
+        lv_obj_set_style_bg_color(chips[i], lv_color_hex(active ? BLUE_SOLID : COLOR_BUTTON_SECONDARY),
+                                  LV_PART_MAIN);
+        lv_obj_set_style_border_color(chips[i], lv_color_hex(active ? COLOR_BLUE : COLOR_BORDER),
+                                      LV_PART_MAIN);
+    }
+    update_nav(s);
+}
+
+void kind_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_obj_get_user_data(
+        static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    if (s == nullptr) return;
+    s->kind = static_cast<Kind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
+    refresh_kind(s);
 }
 
 void build_step1(WizState *s)
@@ -230,25 +300,39 @@ void build_step1(WizState *s)
     lv_obj_t *caption = create_label(s->body, "Nombre de la actividad", COLOR_MUTED);
     lv_obj_set_pos(caption, 0, 0);
 
-    lv_obj_t *field = create_panel(s->body, 752, 56);
-    lv_obj_set_pos(field, 0, 24);
+    lv_obj_t *field = create_panel(s->body, 752, 48);
+    lv_obj_set_pos(field, 0, 22);
     lv_obj_set_style_pad_all(field, 0, 0);
     lv_obj_set_style_radius(field, 14, 0);
     lv_obj_set_style_border_color(field, lv_color_hex(COLOR_BLUE), 0);
     lv_obj_set_style_border_width(field, 2, 0);
-    lv_obj_t *name = create_label(field, activity_name(s), COLOR_TEXT);
-    lv_obj_set_style_text_font(name, ui_title_font(), 0);
-    set_single_line_label(name, 560);
-    lv_obj_align(name, LV_ALIGN_LEFT_MID, 18, 0);
-    // "Cambiar": solo diseno, sin teclado real ni accion.
-    lv_obj_t *change = add_button(field, "Cambiar", 596, 8, 140, 40, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
-    (void)change;
+    s->name_label = create_label(field, activity_name(s), COLOR_TEXT);
+    lv_obj_set_style_text_font(s->name_label, ui_title_font(), 0);
+    set_single_line_label(s->name_label, 560);
+    lv_obj_align(s->name_label, LV_ALIGN_LEFT_MID, 18, 0);
+    lv_obj_t *change = add_button(field, "Cambiar", 596, 4, 140, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_add_event_cb(change, change_name_event, LV_EVENT_CLICKED, s);
+
+    lv_obj_t *kind_caption = create_label(s->body, "Tipo de actividad (elige uno)", COLOR_MUTED);
+    lv_obj_set_pos(kind_caption, 0, 78);
+    s->chip_reward = add_button(s->body, "Premio: el alumno gana", 0, 100, 370, 52,
+                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    s->chip_charge = add_button(s->body, "Cobro: el alumno paga", 382, 100, 370, 52,
+                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    lv_obj_t *const kind_chips[] = {s->chip_reward, s->chip_charge};
+    for (uint8_t i = 0; i < 2; ++i) {
+        lv_obj_set_style_border_width(kind_chips[i], 2, LV_PART_MAIN);
+        set_button_font(kind_chips[i], ui_title_font());
+        lv_obj_set_user_data(kind_chips[i], s);
+        lv_obj_add_event_cb(kind_chips[i], kind_event, LV_EVENT_CLICKED,
+                            reinterpret_cast<void *>(static_cast<intptr_t>(i + 1)));
+    }
 
     lv_obj_t *time_caption = create_label(s->body, "Tiempo de la actividad", COLOR_MUTED);
-    lv_obj_set_pos(time_caption, 0, 98);
-    s->chip_untimed = add_button(s->body, "Sin tiempo", 0, 122, 200, 52,
+    lv_obj_set_pos(time_caption, 0, 162);
+    s->chip_untimed = add_button(s->body, "Sin tiempo", 0, 184, 160, 52,
                                  COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    s->chip_timed = add_button(s->body, "Con tiempo", 212, 122, 200, 52,
+    s->chip_timed = add_button(s->body, "Con tiempo", 168, 184, 160, 52,
                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
     lv_obj_set_style_border_width(s->chip_untimed, 2, LV_PART_MAIN);
     lv_obj_set_style_border_width(s->chip_timed, 2, LV_PART_MAIN);
@@ -259,31 +343,34 @@ void build_step1(WizState *s)
     lv_obj_add_event_cb(s->chip_untimed, timed_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(0));
     lv_obj_add_event_cb(s->chip_timed, timed_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
 
-    s->minus = add_button(s->body, "-", 0, 192, 84, 68, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    s->plus = add_button(s->body, "+", 268, 192, 84, 68, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    set_button_font(s->minus, ui_title_font());
-    set_button_font(s->plus, ui_title_font());
-    lv_obj_set_style_border_width(s->minus, 1, LV_PART_MAIN);
-    lv_obj_set_style_border_width(s->plus, 1, LV_PART_MAIN);
-    lv_obj_set_user_data(s->minus, s);
-    lv_obj_set_user_data(s->plus, s);
-    lv_obj_add_event_cb(s->minus, minutes_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(-1));
-    lv_obj_add_event_cb(s->plus, minutes_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
+    // -5  -1  [ N min ]  +1  +5
+    struct Step { lv_obj_t **button; const char *text; lv_coord_t x; int delta; };
+    const Step steps[] = {{&s->minus_jump, "-5", 344, -MINUTE_JUMP}, {&s->minus, "-1", 414, -1},
+                          {&s->plus, "+1", 614, 1}, {&s->plus_jump, "+5", 684, MINUTE_JUMP}};
+    for (const Step &step : steps) {
+        lv_obj_t *button = add_button(s->body, step.text, step.x, 184, 64, 52,
+                                      COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+        set_button_font(button, ui_title_font());
+        lv_obj_set_style_border_width(button, 1, LV_PART_MAIN);
+        lv_obj_set_user_data(button, s);
+        lv_obj_add_event_cb(button, minutes_event, LV_EVENT_CLICKED,
+                            reinterpret_cast<void *>(static_cast<intptr_t>(step.delta)));
+        *step.button = button;
+    }
 
-    s->minutes_panel = create_panel(s->body, 168, 68);
-    lv_obj_set_pos(s->minutes_panel, 92, 192);
+    s->minutes_panel = create_panel(s->body, 124, 52);
+    lv_obj_set_pos(s->minutes_panel, 484, 184);
     lv_obj_set_style_pad_all(s->minutes_panel, 0, 0);
     lv_obj_set_style_radius(s->minutes_panel, 14, 0);
-    s->minutes_number = create_label(s->minutes_panel, "20", COLOR_GOLD);
-    lv_obj_set_style_text_font(s->minutes_number, &lv_font_montserrat_48, 0);
+    s->minutes_number = create_label(s->minutes_panel, "20 min", COLOR_GOLD);
+    lv_obj_set_style_text_font(s->minutes_number, ui_title_font(), 0);
     lv_obj_center(s->minutes_number);
-    s->minutes_unit = create_label(s->body, "minutos", COLOR_TEXT);
-    lv_obj_set_style_text_font(s->minutes_unit, ui_title_font(), 0);
-    lv_obj_set_pos(s->minutes_unit, 372, 212);
-    lv_obj_t *hint = create_label(s->body, "Se ajusta de 5 en 5 minutos.", COLOR_MUTED);
-    lv_obj_set_pos(hint, 372, 244);
+    lv_obj_t *hint = create_label(s->body,
+        "Al terminar el tiempo recibes un aviso; t\xC3\xBA decides cu\xC3\xA1ndo finalizarla.", COLOR_MUTED);
+    lv_obj_set_pos(hint, 0, 248);
 
     refresh_time(s);
+    refresh_kind(s);
 }
 
 // ---- Step 2 ----
@@ -507,7 +594,8 @@ void build_step3(WizState *s)
         lv_obj_add_event_cb(key, pad_key_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(KEY_CODE[i]));
     }
 
-    lv_obj_t *caption = create_label(s->body, "Monto por alumno", COLOR_MUTED);
+    lv_obj_t *caption = create_label(s->body, s->kind == Kind::REWARD ? "Cada alumno gana"
+                                                                      : "Cada alumno paga", COLOR_MUTED);
     lv_obj_set_pos(caption, 400, 0);
     lv_obj_t *display = create_panel(s->body, 352, 70);
     lv_obj_set_pos(display, 400, 22);
@@ -542,7 +630,9 @@ void show_step(WizState *s)
 {
     lv_obj_clean(s->body);
     s->chip_untimed = s->chip_timed = s->minus = s->plus = nullptr;
-    s->minutes_panel = s->minutes_number = s->minutes_unit = nullptr;
+    s->minus_jump = s->plus_jump = nullptr;
+    s->name_label = s->chip_reward = s->chip_charge = nullptr;
+    s->minutes_panel = s->minutes_number = nullptr;
     s->grid = s->counter = s->page_label = s->page_prev = s->page_next = nullptr;
     s->pad_display = s->sum_amount = s->sum_total = nullptr;
     for (uint8_t i = 0; i < CELLS_PER_PAGE; ++i) { s->cell[i] = nullptr; s->mark[i] = nullptr; }
@@ -591,7 +681,9 @@ void open_saved_window(WizState *s, lv_obj_t *screen)
     lv_obj_t *title = create_label(window, "Actividad guardada", COLOR_TEXT);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 108);
-    lv_obj_t *note = create_label(window, "Activa. No inicia cobros ni modifica saldos.", COLOR_GOLD);
+    lv_obj_t *note = create_label(window, s->kind == Kind::REWARD
+        ? "Activa. Ning\xC3\xBAn saldo cambia hasta que pagues a cada alumno."
+        : "Activa. Ning\xC3\xBAn saldo cambia hasta que cobres a cada alumno.", COLOR_GOLD);
     lv_obj_set_width(note, 520);
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 152);
@@ -610,7 +702,15 @@ void next_event(lv_event_t *event)
     if (s->step < 3) {
         ++s->step;
         show_step(s);
-    } else if (amount_of(s) > 0 && selected_count(s) > 0) {
+    } else if (amount_of(s) > 0 && selected_count(s) > 0 && s->kind != Kind::NONE) {
+        if (s->actions.save != nullptr) {
+            TeacherActivityWizardDraft draft = {activity_name(s), s->kind == Kind::REWARD,
+                                                static_cast<uint16_t>(s->timed ? s->minutes : 0),
+                                                amount_of(s), 0};
+            for (uint8_t i = 0; i < s->student_total; ++i)
+                if (s->selected[i] != 0) draft.selected |= 1ULL << i;
+            if (!s->actions.save(draft, s->actions.context)) return;
+        }
         open_saved_window(s, lv_obj_get_screen(s->next_button));
     }
 }

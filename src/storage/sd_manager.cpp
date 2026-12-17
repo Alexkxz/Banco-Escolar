@@ -347,6 +347,12 @@ bool SDManager::initializeBus()
     return true;
 }
 
+bool SDManager::remount()
+{
+    std::shared_ptr<esp_panel::drivers::IO_Expander> expander = expander_owner_;
+    return expander != nullptr && begin(std::move(expander));
+}
+
 bool SDManager::mount()
 {
     OperationGuard operation(*this);

@@ -1,0 +1,11 @@
+[
+  {
+    "fecha": "2026-12-17",
+    "archivo": "png/prioridad_1/estado_microsd_activa.png",
+    "original_corregido": "originales/estado_microsd_activa_v2.png",
+    "cambio": "Eliminar agujero/circulo/sombra central; superficie azul limpia",
+    "herramienta": "image_gen integrado",
+    "referencia": "originales/estado_microsd_activa.png",
+    "prompt": "Edit the attached Banco Escolar microSD UI icon. Remove ONLY the dark circular depression/hole/blurred ring in the middle of the blue card body. Fill the ENTIRE blue body with a smooth clean flat electric-blue surface, with NO hole, indentation, circle, ring, swirl, dark blotch or internal shadow. Preserve precisely the card silhouette, thick navy outline, three gold contact rectangles, clipped upper right corner, small teal lower-right accent, framing, scale and transparent background. Keep the palette and rounded style. The central blue area must be solid, clean and unmarked. No added symbols, letters, textures, badges or objects. Actual alpha transparency outside the card."
+  }
+]

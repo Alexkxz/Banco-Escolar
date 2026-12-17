@@ -45,6 +45,23 @@ extern const lv_img_dsc_t icono_salir; // 40x40
 extern const lv_img_dsc_t avatar_alumna_128; // 128x128
 extern const lv_img_dsc_t avatar_alumno_128; // 128x128
 extern const lv_img_dsc_t avatar_maestro_128; // 128x128
+extern const lv_img_dsc_t icono_comprension; // 72x72
+extern const lv_img_dsc_t icono_dictado; // 72x72
+extern const lv_img_dsc_t icono_fluidez; // 72x72
+extern const lv_img_dsc_t icono_modificar_datos; // 64x64
+extern const lv_img_dsc_t icono_transferir; // 64x64
+extern const lv_img_dsc_t icono_transfiriendo; // 96x96
+extern const lv_img_dsc_t bienvenida_alumno_160; // 160x160
+extern const lv_img_dsc_t estado_microsd_activa; // 24x24
+extern const lv_img_dsc_t estado_microsd_sin_conexion; // 24x24
+extern const lv_img_dsc_t estado_nfc_activo; // 24x24
+extern const lv_img_dsc_t estado_nfc_sin_conexion; // 24x24
+extern const lv_img_dsc_t estado_wifi_activo; // 24x24
+extern const lv_img_dsc_t estado_wifi_sin_conexion; // 24x24
+extern const lv_img_dsc_t icono_eliminar_24; // 24x24
+extern const lv_img_dsc_t marca_banco_28; // 28x28
+extern const lv_img_dsc_t transferencia_error_96; // 96x96
+extern const lv_img_dsc_t transferencia_listo_96; // 96x96
 
 } // namespace art
 } // namespace banco_ui

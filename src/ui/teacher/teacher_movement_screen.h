@@ -11,10 +11,20 @@ enum class TeacherMovementAction : uint8_t {
     TIMEOUT     // inactivity: the session closes, nothing is recorded
 };
 
+// What happened when the caller recorded a confirmed movement.
+struct TeacherMovementOutcome {
+    bool ok;           // false: the result window reports the failure and waits for the teacher
+    char message[384]; // UTF-8; replaces the default detail line (required when not ok)
+};
+
 struct TeacherMovementActions {
     // `reason` is only set for CONFIRMED (static text), nullptr otherwise.
     void (*action)(TeacherMovementAction action, uint32_t amount, const char *reason, void *context);
     void *context;
+    // Optional: records the movement before the result window, instead of CONFIRMED. `outcome`
+    // starts as a failure. It must not replace the screen.
+    void (*record)(uint32_t amount, const char *reason, TeacherMovementOutcome &outcome,
+                   void *context) = nullptr;
 };
 
 struct TeacherMovementInfo {

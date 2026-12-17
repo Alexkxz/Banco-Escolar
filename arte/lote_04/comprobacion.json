@@ -1,0 +1,44 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/icono_modificar_datos.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1949,
+        "bytes":  5533
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_fluidez.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2868,
+        "bytes":  6731
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_dictado.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2332,
+        "bytes":  5380
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_comprension.png",
+        "ancho":  72,
+        "alto":  72,
+        "pixeles_transparentes":  2514,
+        "bytes":  6675
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_transferir.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2481,
+        "bytes":  5072
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_transfiriendo.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  6604,
+        "bytes":  7558
+    }
+]

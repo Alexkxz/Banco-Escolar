@@ -187,6 +187,7 @@ lv_obj_t *add_badge_mark(lv_obj_t *badge, const char *code, uint32_t color)
         {"WIF", &art::icono_wifi}, {"HOR", &art::icono_hora},
         {"TEM", &art::icono_tema}, {"ALM", &art::icono_almacenamiento},
         {"CFG", &art::icono_configuracion}, {"OTA", &art::icono_actualizaciones}, {"DEV", &art::icono_desarrollo},
+        {"TRF", &art::icono_transferir}, {"MOD", &art::icono_modificar_datos},
     };
     for (const auto &icon : ICONS)
         if (strcmp(icon.code, code) == 0) return add_art_image(badge, icon.image);

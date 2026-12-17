@@ -1,0 +1,682 @@
+#include "teacher_activities.h"
+
+#include <Arduino.h>
+#include <Preferences.h>
+#include <esp_heap_caps.h>
+#include <new>
+#include <string.h>
+#include <time.h>
+
+#include "../services/student_directory.h"
+#include "../storage/storage_manager.h"
+#include "../storage/teacher_activity_store.h"
+#include "../time/time_manager.h"
+#include "../ui/teacher/teacher_activity_charge_screen.h"
+#include "../ui/teacher/teacher_activity_list_screen.h"
+#include "../ui/teacher/teacher_activity_wizard_screen.h"
+#include "teacher_host.h"
+
+// Money rule: a student is paid or charged at most once per activity.
+//  1. The participant is saved as PENDING, with the id the movement is going to take.
+//  2. The movement is applied (storage_manager journals it and finishes it after a power cut).
+//  3. The participant is saved as DONE.
+// A participant left in PENDING is settled by looking for that movement (same id, student,
+// amount and reason), only while storage is healthy. Until then there is no button for it.
+namespace teacher_activities {
+namespace {
+
+using activity_store::Activity;
+using activity_store::Kind;
+using activity_store::Mark;
+using activity_store::Participant;
+using activity_store::Status;
+using banco_ui::TeacherActivityChargeAction;
+using banco_ui::TeacherActivityListAction;
+using banco_ui::TeacherActivityStatus;
+using banco_ui::TeacherActivityWizardAction;
+
+constexpr uint8_t MAX_ITEMS = activity_store::MAX_ACTIVITIES;
+constexpr uint8_t MAX_PEOPLE = activity_store::MAX_PARTICIPANTS;
+constexpr uint16_t DEFAULT_MINUTES = 20;
+constexpr size_t REASON_BYTES = MOVEMENT_REASON_MAX_LENGTH + 1;
+
+const char *const SHORT_MONTHS[] = {"ene", "feb", "mar", "abr", "may", "jun",
+                                    "jul", "ago", "sep", "oct", "nov", "dic"};
+
+enum class Step : uint8_t { LIST, WIZARD, DETAIL };
+
+// Lives in PSRAM; the screens keep pointers into it.
+struct Data {
+    // list
+    banco_ui::TeacherActivityItem items[MAX_ITEMS];
+    uint32_t item_ids[MAX_ITEMS];
+    char time_text[MAX_ITEMS][40];
+    uint8_t item_count;
+    // new activity
+    banco_ui::TeacherActivityWizardStudent wizard[MAX_PEOPLE];
+    uint8_t wizard_ids[MAX_PEOPLE];
+    char wizard_names[MAX_PEOPLE][64];
+    char wizard_initials[MAX_PEOPLE][12];
+    uint8_t wizard_count;
+    // students of one activity
+    banco_ui::TeacherActivityChargeStudent rows[MAX_PEOPLE];
+    char row_names[MAX_PEOPLE][64];
+    char title[activity_store::NAME_BYTES];
+    char detail_text[48];
+    uint8_t row_count;
+    // balances by student id, valid while no new movement exists
+    uint32_t balance[256];
+    bool balance_known[256];
+    uint64_t balance_stamp;
+    Activity work;  // copy being changed before it is saved
+};
+
+Data *s_data = nullptr;
+Step s_step = Step::LIST;
+TeacherActivityStatus s_tab = TeacherActivityStatus::ACTIVE;
+uint32_t s_activity = 0;  // id shown in DETAIL
+uint16_t s_page = 0;
+char s_message[192] = "";  // shown once on the students screen
+
+bool ensure_data()
+{
+    if (s_data != nullptr) return true;
+    void *memory = heap_caps_calloc(1, sizeof(Data), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (memory == nullptr) return false;
+    s_data = new (memory) Data();
+    return true;
+}
+
+void show_note(void *text) { teacher_host::note(static_cast<const char *>(text)); }
+
+// For problems found while a screen is being built: it is not the active one yet.
+void note_later(const char *text) { lv_async_call(show_note, const_cast<char *>(text)); }
+
+void set_message(const char *text) { snprintf(s_message, sizeof(s_message), "%s", text); }
+
+bool clock_now(int64_t &now)
+{
+    struct tm local = {};
+    if (!time_manager.isSynchronized() || !time_manager.getLocalTime(local)) return false;
+    now = static_cast<int64_t>(time(nullptr));
+    return true;
+}
+
+int64_t deadline_of(const Activity &activity)
+{
+    return activity.created_at + static_cast<int64_t>(activity.duration_minutes) * 60;
+}
+
+bool expired(const Activity &activity, int64_t now)
+{
+    return activity.duration_minutes > 0 && now >= deadline_of(activity);
+}
+
+uint32_t shown_balance(int64_t balance)
+{
+    if (balance <= 0) return 0;
+    return balance > static_cast<int64_t>(UINT32_MAX) ? UINT32_MAX : static_cast<uint32_t>(balance);
+}
+
+// First letter of the first two words.
+void make_initials(const char *name, char *out, size_t size)
+{
+    size_t used = 0;
+    uint8_t letters = 0;
+    bool start = true;
+    for (const char *p = name; *p != '\0' && letters < 2; ++p) {
+        if (*p == ' ') { start = true; continue; }
+        if (!start) continue;
+        start = false;
+        size_t length = 1;
+        while ((static_cast<uint8_t>(p[length]) & 0xC0) == 0x80) ++length;
+        if (used + length + 1 > size) break;
+        memcpy(out + used, p, length);
+        used += length;
+        ++letters;
+    }
+    out[used] = '\0';
+}
+
+void format_date(int64_t timestamp, char *out, size_t size)
+{
+    const time_t seconds = static_cast<time_t>(timestamp);
+    struct tm local = {};
+    if (seconds <= 0 || localtime_r(&seconds, &local) == nullptr) {
+        snprintf(out, size, "Sin fecha");
+        return;
+    }
+    struct tm now = {};
+    const bool today = time_manager.isSynchronized() && time_manager.getLocalTime(now) &&
+                       local.tm_year == now.tm_year && local.tm_yday == now.tm_yday;
+    if (today)
+        snprintf(out, size, "Hoy %02d:%02d", local.tm_hour, local.tm_min);
+    else
+        snprintf(out, size, "%02d %s %02d:%02d", local.tm_mday, SHORT_MONTHS[local.tm_mon % 12],
+                 local.tm_hour, local.tm_min);
+}
+
+// ---- Store changes ----
+bool set_mark(uint8_t slot, uint8_t person, Mark mark, uint64_t movement_id)
+{
+    const Activity *stored = activity_store::slot(slot);
+    if (stored == nullptr || s_data == nullptr || person >= stored->count) return false;
+    memcpy(&s_data->work, stored, sizeof(Activity));
+    s_data->work.participants[person].mark = mark;
+    s_data->work.participants[person].movement_id = movement_id;
+    return activity_store::save(slot, s_data->work);
+}
+
+bool set_status(uint8_t slot, Status status, int64_t closed_at)
+{
+    const Activity *stored = activity_store::slot(slot);
+    if (stored == nullptr || s_data == nullptr) return false;
+    memcpy(&s_data->work, stored, sizeof(Activity));
+    s_data->work.status = status;
+    s_data->work.closed_at = closed_at;
+    return activity_store::save(slot, s_data->work);
+}
+
+// The movement text, also shown in Movimientos; the activity number makes it unique.
+void reason_for(const Activity &activity, char (&out)[REASON_BYTES])
+{
+    snprintf(out, sizeof(out), "%s (act. %lu)", activity.name, static_cast<unsigned long>(activity.id));
+}
+
+// Settles a PENDING participant and returns its mark afterwards.
+Mark resolve(uint8_t slot, uint8_t person)
+{
+    const Activity *activity = activity_store::slot(slot);
+    if (activity == nullptr || person >= activity->count) return Mark::PENDING;
+    const Participant &participant = activity->participants[person];
+    if (participant.mark != Mark::PENDING) return participant.mark;
+    // Not ready: the journal of a failed write may still be waiting for a restart.
+    if (!storage_manager.isReady()) return Mark::PENDING;
+
+    const bool reward = activity->kind == Kind::REWARD;
+    const int32_t amount = reward ? static_cast<int32_t>(activity->amount)
+                                  : -static_cast<int32_t>(activity->amount);
+    const StoredMovementType type = reward ? StoredMovementType::ENTRY : StoredMovementType::EXIT;
+    char reason[REASON_BYTES];
+    reason_for(*activity, reason);
+    const uint64_t first = participant.movement_id;
+    const uint64_t next = storage_manager.nextMovementId();
+    // Ids are saved before anything is written, so ids from `next` on were never used.
+    for (uint64_t id = first; id != 0 && id < next && id < first + 4; ++id) {
+        MovementRecord record = {};
+        const StorageResult result = storage_manager.getMovementById(id, record);
+        if (result == StorageResult::STORAGE_NOT_FOUND) continue;
+        if (result != StorageResult::STORAGE_OK) return Mark::PENDING;
+        if (record.student_id != participant.student_id || record.amount != amount || record.type != type ||
+            strcmp(record.reason, reason) != 0)
+            continue;
+        return set_mark(slot, person, Mark::DONE, id) ? Mark::DONE : Mark::PENDING;
+    }
+    return set_mark(slot, person, Mark::NONE, 0) ? Mark::NONE : Mark::PENDING;
+}
+
+// Settles what a power cut left pending. The time limit only warns: the teacher closes.
+void maintain()
+{
+    for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+        const Activity *activity = activity_store::slot(slot);
+        if (activity == nullptr) continue;
+        for (uint8_t person = 0; person < activity->count; ++person)
+            if (activity->participants[person].mark == Mark::PENDING) resolve(slot, person);
+    }
+}
+
+// ---- Paying and charging ----
+// Leaves the problem, if there is one, in s_message. Success is silent: the row shows it.
+void move_money(uint8_t person)
+{
+    const int found = activity_store::find(s_activity);
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint8_t>(found));
+    if (activity == nullptr || person >= activity->count) {
+        set_message("No se encontr\xC3\xB3 la actividad. No se movi\xC3\xB3 nada.");
+        return;
+    }
+    const uint8_t slot = static_cast<uint8_t>(found);
+    const Participant &participant = activity->participants[person];
+    if (participant.mark == Mark::DONE) {
+        set_message("Ya estaba registrado. No se repiti\xC3\xB3.");
+        return;
+    }
+    if (!storage_manager.isReady()) {
+        set_message("No se movi\xC3\xB3 nada: el almacenamiento no est\xC3\xA1 disponible. Reinicia el equipo.");
+        return;
+    }
+    if (participant.mark == Mark::PENDING) {
+        const Mark mark = resolve(slot, person);
+        if (mark != Mark::NONE) {
+            set_message(mark == Mark::DONE ? "Ya estaba registrado. No se repiti\xC3\xB3."
+                                           : "Hay un movimiento sin confirmar. Reinicia el equipo.");
+            return;
+        }
+    }
+    if (activity->status != Status::ACTIVE) {
+        set_message("La actividad ya est\xC3\xA1 cerrada. No se movi\xC3\xB3 nada.");
+        return;
+    }
+    int64_t now = 0;
+    if (!clock_now(now)) {
+        set_message("No se movi\xC3\xB3 nada: la hora no est\xC3\xA1 sincronizada.");
+        return;
+    }
+    const uint8_t id = participant.student_id;
+    if (student_directory::find(id) == nullptr) {
+        set_message("El alumno ya no est\xC3\xA1 en la lista. No se movi\xC3\xB3 nada.");
+        return;
+    }
+
+    const bool reward = activity->kind == Kind::REWARD;
+    const int64_t amount = activity->amount;
+    StudentAccount account = {};
+    StorageResult read = storage_manager.getStudentAccount(id, account);
+    if (read == StorageResult::STORAGE_NOT_FOUND && reward)
+        read = storage_manager.createAccountIfMissing(id, 0, account);
+    if (read == StorageResult::STORAGE_NOT_FOUND || (read == StorageResult::STORAGE_OK && !reward &&
+                                                     account.balance < amount)) {
+        set_message("Saldo insuficiente. No se movi\xC3\xB3 nada.");
+        return;
+    }
+    if (read != StorageResult::STORAGE_OK) {
+        set_message("No se movi\xC3\xB3 nada: no se pudo leer la cuenta.");
+        return;
+    }
+
+    char reason[REASON_BYTES];
+    reason_for(*activity, reason);
+    const uint64_t before = storage_manager.nextMovementId();
+    if (!set_mark(slot, person, Mark::PENDING, before)) {
+        set_message("No se movi\xC3\xB3 nada: no se pudo guardar en la actividad.");
+        return;
+    }
+
+    const bool cache_current = s_data->balance_stamp == before;
+    StudentAccount updated = {};
+    uint64_t movement = 0;
+    const AccountMovementResult result = storage_manager.applyAccountMovement(
+        id, reward ? amount : -amount, reward ? StoredMovementType::ENTRY : StoredMovementType::EXIT, reason,
+        StoredRecordOrigin::TERMINAL, updated, &movement);
+    if (result == AccountMovementResult::OK) {
+        if (cache_current) {
+            s_data->balance[id] = shown_balance(updated.balance);
+            s_data->balance_known[id] = true;
+            s_data->balance_stamp = storage_manager.nextMovementId();
+        }
+        if (!set_mark(slot, person, Mark::DONE, movement))
+            set_message("El movimiento S\xC3\x8D se hizo, pero no se pudo marcar aqu\xC3\xAD. No lo repitas.");
+        return;
+    }
+
+    Serial.printf("[Actividades] Movimiento rechazado: %u\n", static_cast<unsigned>(result));
+    s_data->balance_known[id] = false;
+    switch (resolve(slot, person)) {
+    case Mark::DONE: set_message("El movimiento S\xC3\x8D se registr\xC3\xB3. No lo repitas."); break;
+    case Mark::NONE: set_message("No se guard\xC3\xB3 el movimiento. Revisa el saldo e intenta de nuevo."); break;
+    case Mark::PENDING:
+        set_message("No se pudo confirmar. Reinicia el equipo y revisa el saldo antes de repetirlo.");
+        break;
+    }
+}
+
+void close_activity(Status status)
+{
+    const int found = activity_store::find(s_activity);
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint8_t>(found));
+    if (activity == nullptr || activity->status != Status::ACTIVE) return;
+    int64_t now = 0;
+    clock_now(now);  // without a clock the closing date stays empty
+    if (!set_status(static_cast<uint8_t>(found), status, now)) {
+        set_message("No se pudo guardar. La actividad sigue activa.");
+        return;
+    }
+    s_tab = status == Status::FINISHED ? TeacherActivityStatus::FINISHED : TeacherActivityStatus::CANCELLED;
+    s_step = Step::LIST;
+}
+
+void delete_activity()
+{
+    const int found = activity_store::find(s_activity);
+    if (found < 0) {
+        s_step = Step::LIST;
+        return;
+    }
+    const uint8_t slot = static_cast<uint8_t>(found);
+    const uint8_t count = activity_store::slot(slot)->count;
+    bool pending = false;
+    for (uint8_t person = 0; person < count; ++person)
+        if (resolve(slot, person) == Mark::PENDING) pending = true;
+    if (pending) {
+        set_message("No se elimin\xC3\xB3: hay un movimiento sin confirmar. Reinicia el equipo.");
+        return;
+    }
+    if (!activity_store::erase(slot)) {
+        set_message("No se pudo eliminar. La actividad sigue guardada.");
+        return;
+    }
+    s_step = Step::LIST;
+}
+
+// ---- Screen actions ----
+void redraw() { teacher_host::go(teacher_host::View::ACTIVITIES); }
+
+void list_action(TeacherActivityListAction action, uint16_t index, void *)
+{
+    switch (action) {
+    case TeacherActivityListAction::BACK:
+        reset();
+        teacher_host::go(teacher_host::View::HOME);
+        break;
+    case TeacherActivityListAction::NEW_ACTIVITY: {
+        int64_t now = 0;
+        if (s_data == nullptr || !activity_store::load()) {
+            teacher_host::note("Almacenamiento no disponible. Reinicia el equipo");
+        } else if (!clock_now(now)) {
+            teacher_host::note("La hora no est\xC3\xA1 sincronizada: no se puede crear");
+        } else if (!student_directory::ready() || student_directory::count() == 0) {
+            teacher_host::note("La lista de alumnos a\xC3\xBAn no est\xC3\xA1 lista");
+        } else {
+            s_step = Step::WIZARD;
+            redraw();
+        }
+        break;
+    }
+    case TeacherActivityListAction::OPEN_ACTIVITY:
+        if (s_data == nullptr || index >= s_data->item_count) break;
+        s_activity = s_data->item_ids[index];
+        s_tab = s_data->items[index].status;
+        s_page = 0;
+        s_step = Step::DETAIL;
+        redraw();
+        break;
+    case TeacherActivityListAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+bool save_activity(const banco_ui::TeacherActivityWizardDraft &draft, void *)
+{
+    int64_t now = 0;
+    if (s_data == nullptr || !activity_store::load() || !storage_manager.isReady()) {
+        teacher_host::note("No se guard\xC3\xB3: almacenamiento no disponible");
+        return false;
+    }
+    if (!clock_now(now)) {
+        teacher_host::note("No se guard\xC3\xB3: la hora no est\xC3\xA1 sincronizada");
+        return false;
+    }
+    const int slot = activity_store::free_slot();
+    if (slot < 0) {
+        teacher_host::note("No se guard\xC3\xB3: hay demasiadas actividades activas");
+        return false;
+    }
+    Activity &activity = s_data->work;
+    memset(&activity, 0, sizeof(activity));
+    activity.id = activity_store::next_id();
+    activity.amount = draft.amount;
+    activity.created_at = now;
+    activity.duration_minutes = draft.minutes;
+    activity.kind = draft.reward ? Kind::REWARD : Kind::CHARGE;
+    activity.status = Status::ACTIVE;
+    snprintf(activity.name, sizeof(activity.name), "%s", draft.name != nullptr ? draft.name : "Actividad");
+    for (uint8_t i = 0; i < s_data->wizard_count; ++i)
+        if ((draft.selected >> i) & 1) activity.participants[activity.count++].student_id = s_data->wizard_ids[i];
+    if (activity.count == 0 || !activity_store::save(static_cast<uint8_t>(slot), activity)) {
+        teacher_host::note("No se pudo guardar la actividad");
+        return false;
+    }
+    s_tab = TeacherActivityStatus::ACTIVE;
+    return true;
+}
+
+void wizard_action(TeacherActivityWizardAction action, uint16_t, uint32_t, void *)
+{
+    switch (action) {
+    case TeacherActivityWizardAction::BACK:
+    case TeacherActivityWizardAction::SAVED:
+        s_step = Step::LIST;
+        redraw();
+        break;
+    case TeacherActivityWizardAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
+void detail_action(TeacherActivityChargeAction action, uint16_t index, void *)
+{
+    switch (action) {
+    case TeacherActivityChargeAction::BACK:
+        s_step = Step::LIST;
+        redraw();
+        break;
+    case TeacherActivityChargeAction::TIMEOUT: teacher_host::exit_session(); break;
+    case TeacherActivityChargeAction::CHARGED:
+        if (s_data == nullptr || index >= s_data->row_count) break;
+        s_page = index / banco_ui::TEACHER_ACTIVITY_ROWS_PER_PAGE;
+        move_money(static_cast<uint8_t>(index));
+        lv_disp_trig_activity(nullptr);  // the writes take a while: restart the inactivity count
+        redraw();
+        break;
+    case TeacherActivityChargeAction::FINISH:
+        close_activity(Status::FINISHED);
+        redraw();
+        break;
+    case TeacherActivityChargeAction::CANCEL:
+        close_activity(Status::CANCELLED);
+        redraw();
+        break;
+    case TeacherActivityChargeAction::REMOVE:
+        delete_activity();
+        redraw();
+        break;
+    }
+}
+
+// ---- Screens ----
+TeacherActivityStatus shown_status(Status status)
+{
+    switch (status) {
+    case Status::ACTIVE: return TeacherActivityStatus::ACTIVE;
+    case Status::FINISHED: return TeacherActivityStatus::FINISHED;
+    default: return TeacherActivityStatus::CANCELLED;
+    }
+}
+
+void create_list(lv_obj_t *screen)
+{
+    s_step = Step::LIST;
+    s_message[0] = '\0';
+    const char *problem = nullptr;
+    banco_ui::TeacherActivityListInfo info = {};
+    info.initial_tab = s_tab;
+    if (s_data == nullptr) {
+        problem = "No hay memoria para mostrar Actividades";
+    } else {
+        s_data->item_count = 0;
+        if (!activity_store::load())
+            problem = "Las actividades no est\xC3\xA1n disponibles. Revisa el almacenamiento";
+        else if (activity_store::damaged_count() > 0)
+            problem = "Hay actividades que no se pudieron leer";
+
+        // Newest first.
+        uint32_t last = UINT32_MAX;
+        for (;;) {
+            const Activity *next = nullptr;
+            for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+                const Activity *activity = activity_store::slot(slot);
+                if (activity != nullptr && activity->id < last && (next == nullptr || activity->id > next->id))
+                    next = activity;
+            }
+            if (next == nullptr || s_data->item_count >= MAX_ITEMS) break;
+            last = next->id;
+            const uint8_t n = s_data->item_count++;
+            char date[24];
+            format_date(next->created_at, date, sizeof(date));
+            int64_t list_now = 0;
+            if (next->status == Status::ACTIVE && clock_now(list_now) && expired(*next, list_now))
+                snprintf(s_data->time_text[n], sizeof(s_data->time_text[n]), "%s - tiempo terminado", date);
+            else if (next->duration_minutes > 0)
+                snprintf(s_data->time_text[n], sizeof(s_data->time_text[n]), "%s - %u min", date,
+                         static_cast<unsigned>(next->duration_minutes));
+            else
+                snprintf(s_data->time_text[n], sizeof(s_data->time_text[n]), "%s - sin tiempo", date);
+            uint16_t done = 0;
+            for (uint8_t p = 0; p < next->count; ++p)
+                if (next->participants[p].mark == Mark::DONE) ++done;
+            s_data->item_ids[n] = next->id;
+            s_data->items[n] = {next->name, s_data->time_text[n], next->count, shown_status(next->status),
+                                next->kind == Kind::REWARD, done};
+        }
+        info.items = s_data->items;
+        info.count = s_data->item_count;
+    }
+    banco_ui::create_teacher_activity_list_screen(screen, info, {list_action, nullptr});
+    if (problem != nullptr) note_later(problem);
+}
+
+bool create_wizard(lv_obj_t *screen)
+{
+    if (s_data == nullptr || !student_directory::ready()) return false;
+    s_data->wizard_count = 0;
+    for (size_t i = 0; i < student_directory::count() && s_data->wizard_count < MAX_PEOPLE; ++i) {
+        const student_directory::Student *student = student_directory::at(i);
+        if (student == nullptr || student->id == 0) continue;
+        const uint8_t n = s_data->wizard_count++;
+        s_data->wizard_ids[n] = student->id;
+        snprintf(s_data->wizard_names[n], sizeof(s_data->wizard_names[n]), "%s", student->name);
+        make_initials(student->name, s_data->wizard_initials[n], sizeof(s_data->wizard_initials[n]));
+        s_data->wizard[n] = {s_data->wizard_names[n], s_data->wizard_initials[n]};
+    }
+    if (s_data->wizard_count == 0) return false;
+    const banco_ui::TeacherActivityWizardInfo info = {"Actividad en clase", s_data->wizard,
+                                                      s_data->wizard_count, DEFAULT_MINUTES};
+    banco_ui::create_teacher_activity_wizard_screen(screen, info, {wizard_action, nullptr, save_activity});
+    return true;
+}
+
+bool create_detail(lv_obj_t *screen)
+{
+    if (s_data == nullptr || !activity_store::load()) return false;
+    const int found = activity_store::find(s_activity);
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint8_t>(found));
+    if (activity == nullptr) return false;
+
+    const uint64_t stamp = storage_manager.nextMovementId();
+    if (s_data->balance_stamp != stamp) {
+        memset(s_data->balance_known, 0, sizeof(s_data->balance_known));
+        s_data->balance_stamp = stamp;
+    }
+    for (uint8_t p = 0; p < activity->count; ++p) {
+        const Participant &participant = activity->participants[p];
+        const uint8_t id = participant.student_id;
+        const student_directory::Student *student = student_directory::find(id);
+        if (student != nullptr)
+            snprintf(s_data->row_names[p], sizeof(s_data->row_names[p]), "%s", student->name);
+        else
+            snprintf(s_data->row_names[p], sizeof(s_data->row_names[p]), "Alumno %u", static_cast<unsigned>(id));
+        if (!s_data->balance_known[id]) {
+            StudentAccount account = {};
+            const StorageResult result = storage_manager.getStudentAccount(id, account);
+            if (result == StorageResult::STORAGE_OK || result == StorageResult::STORAGE_NOT_FOUND) {
+                s_data->balance[id] = result == StorageResult::STORAGE_OK ? shown_balance(account.balance) : 0;
+                s_data->balance_known[id] = true;
+            }
+        }
+        const char *blocked = participant.mark == Mark::PENDING ? "Por confirmar"
+            : student == nullptr ? "No inscrito"
+            : !s_data->balance_known[id] ? "Sin lectura" : nullptr;
+        s_data->rows[p] = {s_data->row_names[p], s_data->balance_known[id] ? s_data->balance[id] : 0,
+                           participant.mark == Mark::DONE, blocked};
+    }
+    s_data->row_count = activity->count;
+
+    snprintf(s_data->title, sizeof(s_data->title), "%s", activity->name);
+    const bool closed = activity->status != Status::ACTIVE;
+    int64_t now = 0;
+    if (closed) {
+        char date[24];
+        format_date(activity->closed_at, date, sizeof(date));
+        snprintf(s_data->detail_text, sizeof(s_data->detail_text), "%s - %s",
+                 activity->status == Status::FINISHED ? "Finalizada" : "Cancelada", date);
+    } else if (activity->duration_minutes == 0) {
+        snprintf(s_data->detail_text, sizeof(s_data->detail_text), "Activa - sin tiempo");
+    } else if (clock_now(now) && deadline_of(*activity) > now) {
+        snprintf(s_data->detail_text, sizeof(s_data->detail_text), "Activa - quedan %lu min",
+                 static_cast<unsigned long>((deadline_of(*activity) - now + 59) / 60));
+    } else if (clock_now(now)) {
+        snprintf(s_data->detail_text, sizeof(s_data->detail_text), "Activa - tiempo terminado");
+    } else {
+        snprintf(s_data->detail_text, sizeof(s_data->detail_text), "Activa - %u min",
+                 static_cast<unsigned>(activity->duration_minutes));
+    }
+
+    banco_ui::TeacherActivityChargeInfo info = {};
+    info.activity_name = s_data->title;
+    info.detail_text = s_data->detail_text;
+    info.amount = activity->amount;
+    info.students = s_data->rows;
+    info.student_count = s_data->row_count;
+    info.reward = activity->kind == Kind::REWARD;
+    info.closed = closed;
+    info.page = s_page;
+    info.message = s_message;
+    banco_ui::create_teacher_activity_charge_screen(screen, info, {detail_action, nullptr});
+    s_message[0] = '\0';  // the screen already copied it
+    return true;
+}
+
+}  // namespace
+
+bool take_time_notice()
+{
+    // Ids already warned about, kept per slot so a restart does not warn twice.
+    static uint32_t warned[MAX_ITEMS];
+    static bool warned_loaded = false;
+    int64_t now = 0;
+    if (!clock_now(now) || !storage_manager.isReady() || !activity_store::load()) return false;
+    if (!warned_loaded) {
+        warned_loaded = true;
+        Preferences preferences;
+        if (preferences.begin("banco_actwarn", true)) {
+            if (preferences.getBytesLength("ids") == sizeof(warned)) preferences.getBytes("ids", warned, sizeof(warned));
+            preferences.end();
+        }
+    }
+    for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+        const Activity *activity = activity_store::slot(slot);
+        if (activity == nullptr || activity->status != Status::ACTIVE || !expired(*activity, now) ||
+            warned[slot] == activity->id) continue;
+        warned[slot] = activity->id;
+        Preferences preferences;
+        if (preferences.begin("banco_actwarn", false)) {
+            preferences.putBytes("ids", warned, sizeof(warned));
+            preferences.end();
+        }
+        return true;
+    }
+    return false;
+}
+
+void reset()
+{
+    s_step = Step::LIST;
+    s_tab = TeacherActivityStatus::ACTIVE;
+    s_activity = 0;
+    s_page = 0;
+    s_message[0] = '\0';
+    if (s_data != nullptr) {
+        memset(s_data->balance_known, 0, sizeof(s_data->balance_known));
+        s_data->balance_stamp = 0;
+    }
+}
+
+void create(lv_obj_t *screen)
+{
+    if (screen == nullptr) return;
+    if (ensure_data() && activity_store::load()) maintain();
+    if (s_step == Step::WIZARD && create_wizard(screen)) return;
+    if (s_step == Step::DETAIL && create_detail(screen)) return;
+    create_list(screen);
+}
+
+}  // namespace teacher_activities

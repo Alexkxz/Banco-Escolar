@@ -43,6 +43,7 @@ struct MoveState {
     lv_obj_t *pad_message = nullptr;
     lv_obj_t *pad_accept = nullptr;
     lv_timer_t *result_timer = nullptr;
+    lv_timer_t *save_timer = nullptr;
     bool confirmed = false;
 };
 
@@ -175,7 +176,32 @@ void start_coin_animation(lv_obj_t *coin, bool entry)
     lv_anim_start(&fade);
 }
 
-void show_result(MoveState *s)
+void understood_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<MoveState *>(lv_event_get_user_data(event));
+    if (s != nullptr && s->actions.action != nullptr)
+        s->actions.action(TeacherMovementAction::DONE, s->amount, nullptr, s->actions.context);
+}
+
+// The movement was not (or not fully) recorded: no animation and no automatic close.
+void show_failure(MoveState *s, const char *message)
+{
+    lv_obj_clean(s->window);
+    lv_obj_set_style_border_color(s->window, lv_color_hex(COLOR_RED), 0);
+    lv_obj_t *title = create_label(s->window, "Atenci\xC3\xB3n", COLOR_RED);
+    lv_obj_set_style_text_font(title, ui_title_font(), 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 16);
+    lv_obj_t *detail = create_label(s->window, message, COLOR_TEXT);
+    lv_label_set_long_mode(detail, LV_LABEL_LONG_WRAP);
+    lv_obj_set_width(detail, 552);
+    lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_t *close = add_button(s->window, "Entendido", 175, 272, 250, 60, BLUE_SOLID, 0x1E3A8A);
+    lv_obj_add_event_cb(close, understood_event, LV_EVENT_CLICKED, s);
+}
+
+void show_result(MoveState *s, const char *message)
 {
     lv_obj_clean(s->window);
     // Piggy bank with the coin: on an entry the coin drops in, on an exit it comes out.
@@ -200,7 +226,8 @@ void show_result(MoveState *s)
         lv_snprintf(text, sizeof(text), "Se agregaron a %u alumnos", static_cast<unsigned>(s->info.group_count));
     else
         lv_snprintf(text, sizeof(text), "Saldo nuevo: %u \xC3\x81ureos", static_cast<unsigned>(after));
-    lv_obj_t *detail = create_label(s->window, text, COLOR_GOLD);
+    lv_obj_t *detail = create_label(s->window, message != nullptr && message[0] != '\0' ? message : text,
+                                    COLOR_GOLD);
     lv_obj_set_style_text_font(detail, ui_title_font(), 0);
     lv_obj_set_pos(detail, 230, 134);
     lv_obj_t *hint = create_label(s->window, "Volviendo a Finanzas...", COLOR_MUTED);
@@ -209,13 +236,58 @@ void show_result(MoveState *s)
 }
 
 // ---- Confirmation window ----
+void spin_cb(void *obj, int32_t angle) { lv_img_set_angle(static_cast<lv_obj_t *>(obj), static_cast<int16_t>(angle)); }
+
+// Replaces the confirmation with "Guardando..." so the screen stays calm while the files are written.
+void show_saving(MoveState *s)
+{
+    lv_obj_clean(s->window);
+    lv_obj_t *arrows = lv_img_create(s->window);
+    lv_img_set_src(arrows, &art::icono_transfiriendo);
+    lv_obj_clear_flag(arrows, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    lv_obj_align(arrows, LV_ALIGN_TOP_MID, 0, 56);
+    lv_img_set_pivot(arrows, 48, 48);
+    lv_anim_t spin;
+    lv_anim_init(&spin);
+    lv_anim_set_var(&spin, arrows);
+    lv_anim_set_exec_cb(&spin, spin_cb);
+    lv_anim_set_values(&spin, 0, 3600);
+    lv_anim_set_time(&spin, 1100);
+    lv_anim_set_repeat_count(&spin, LV_ANIM_REPEAT_INFINITE);
+    lv_anim_set_path_cb(&spin, lv_anim_path_linear);
+    lv_anim_start(&spin);
+    lv_obj_t *title = create_label(s->window, "Guardando...", COLOR_TEXT);
+    lv_obj_set_style_text_font(title, ui_title_font(), 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 176);
+    lv_obj_t *detail = create_label(s->window, "Un momento, no salgas de esta pantalla", COLOR_MUTED);
+    lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 218);
+}
+
+// Runs once "Guardando..." has been drawn: writing the files holds the screen for a moment.
+void save_timer_cb(lv_timer_t *timer)
+{
+    auto *s = static_cast<MoveState *>(timer->user_data);
+    s->save_timer = nullptr;  // a repeat count of 1 deletes it after this call
+    TeacherMovementOutcome outcome = {};
+    s->actions.record(s->amount, s->reason, outcome, s->actions.context);
+    // Last use of `s` if the caller replaced the screen: show_* only touch this window.
+    if (outcome.ok) show_result(s, outcome.message);
+    else show_failure(s, outcome.message);
+}
+
 void confirm_yes_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<MoveState *>(lv_event_get_user_data(event));
     if (s == nullptr || s->confirmed || s->reason == nullptr) return;
     s->confirmed = true;
-    show_result(s);
+    if (s->actions.record != nullptr) {
+        show_saving(s);
+        s->save_timer = lv_timer_create(save_timer_cb, 150, s);
+        lv_timer_set_repeat_count(s->save_timer, 1);
+        return;
+    }
+    show_result(s, nullptr);
     // Last use of `s`: the caller may replace the screen while handling CONFIRMED.
     if (s->actions.action != nullptr)
         s->actions.action(TeacherMovementAction::CONFIRMED, s->amount, s->reason, s->actions.context);
@@ -443,6 +515,7 @@ void free_state_event(lv_event_t *event)
     auto *s = static_cast<MoveState *>(lv_event_get_user_data(event));
     if (s == nullptr) return;
     if (s->result_timer != nullptr) lv_timer_del(s->result_timer);
+    if (s->save_timer != nullptr) lv_timer_del(s->save_timer);
     s->~MoveState();
     lv_mem_free(s);
 }
@@ -505,6 +578,8 @@ lv_obj_t *create_teacher_movement_screen(lv_obj_t *screen, const TeacherMovement
     lv_obj_set_style_pad_column(amount_box, 14, 0);
     s->number = create_label(amount_box, "0", COLOR_MUTED);
     lv_obj_set_style_text_font(s->number, &lv_font_montserrat_48, 0);
+    lv_obj_set_width(s->number, 120);  // fixed, so the unit does not move with the digits
+    lv_obj_set_style_text_align(s->number, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_t *unit = create_label(amount_box, "\xC3\x81ureos", COLOR_MUTED);
     lv_obj_set_style_text_font(unit, ui_title_font(), 0);
 

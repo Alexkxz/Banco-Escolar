@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "../media/avatar_image.h"
+#include "roster_store.h"
 
 namespace student_directory {
 namespace {
@@ -22,11 +23,33 @@ struct Directory {
 Directory *s_directory = nullptr;
 std::atomic<bool> s_ready{false};
 
+// Copies the records and rebuilds the alphabetical list, without photos.
+size_t publish(const roster::Roster &data)
+{
+    memcpy(&s_directory->records, &data, sizeof(s_directory->records));
+    const size_t total = std::min(data.student_count, roster::MAX_STUDENTS);
+    for (size_t i = 0; i < total; ++i) {
+        const roster::StudentData &source = data.students[i];
+        Student &student = s_directory->students[i];
+        student = Student{};
+        student.id = source.id;
+        student.grade = source.grade;
+        strncpy(student.name, source.name, sizeof(student.name) - 1);
+        snprintf(student.grade_text, sizeof(student.grade_text), "%u.\xC2\xBA",
+                 static_cast<unsigned>(source.grade));
+    }
+    // Byte order is enough for the roster, which writes names the same way.
+    std::sort(s_directory->students, s_directory->students + total,
+              [](const Student &a, const Student &b) { return strcmp(a.name, b.name) < 0; });
+    return total;
+}
+
 }  // namespace
 
 bool load()
 {
     if (s_ready.load()) return true;
+    if (!roster_store::recover()) return false;  // a change cut by a power failure
     if (!roster::load()) return false;
     const roster::Roster *data = roster::data();
     if (data == nullptr || data->student_count == 0) return false;
@@ -35,21 +58,7 @@ bool load()
         if (memory == nullptr) return false;
         s_directory = new (memory) Directory();
     }
-    memcpy(&s_directory->records, data, sizeof(s_directory->records));
-    const size_t total = std::min(data->student_count, roster::MAX_STUDENTS);
-    for (size_t i = 0; i < total; ++i) {
-        const roster::StudentData &source = data->students[i];
-        Student &student = s_directory->students[i];
-        student.id = source.id;
-        student.grade = source.grade;
-        strncpy(student.name, source.name, sizeof(student.name) - 1);
-        snprintf(student.grade_text, sizeof(student.grade_text), "%u.\xC2\xBA",
-                 static_cast<unsigned>(source.grade));
-        student.photo = nullptr;
-    }
-    // Byte order is enough for the roster, which writes names the same way.
-    std::sort(s_directory->students, s_directory->students + total,
-              [](const Student &a, const Student &b) { return strcmp(a.name, b.name) < 0; });
+    const size_t total = publish(*data);
     unsigned photos = 0;
     for (size_t i = 0; i < total; ++i) {
         char path[48];
@@ -64,6 +73,26 @@ bool load()
     s_ready.store(true);
     Serial.printf("[Alumnos] %u cargados de la microSD, %u con foto\n",
                   static_cast<unsigned>(total), photos);
+    return true;
+}
+
+bool reload()
+{
+    if (!ready()) return false;
+    const roster::Roster *data = roster::data();
+    if (data == nullptr || data->student_count == 0) return false;
+    uint8_t ids[roster::MAX_STUDENTS];
+    const lv_img_dsc_t *photos[roster::MAX_STUDENTS];
+    const size_t before = s_directory->count;
+    for (size_t i = 0; i < before; ++i) {
+        ids[i] = s_directory->students[i].id;
+        photos[i] = s_directory->students[i].photo;
+    }
+    const size_t total = publish(*data);
+    for (size_t i = 0; i < total; ++i)
+        for (size_t k = 0; k < before; ++k)
+            if (s_directory->students[i].id == ids[k]) s_directory->students[i].photo = photos[k];
+    s_directory->count = total;
     return true;
 }
 

@@ -43,31 +43,78 @@ void make_children_passive(lv_obj_t *parent)
     }
 }
 
-void add_choice(lv_obj_t *screen, lv_coord_t x, bool card_icon, const char *title,
+struct ChoiceLook {
+    lv_coord_t x, y, w, h;
+    bool horizontal;      // icon on the left, text on the right
+    uint32_t fill;        // 0 = panel colour
+    uint32_t border;
+    uint32_t title_color;
+    uint32_t detail_color;
+    uint32_t accent;      // coloured strip at the top (vertical cards), 0 = none
+    bool white_disc;      // icon on a white disc
+};
+
+void add_choice(lv_obj_t *screen, const ChoiceLook &look, bool card_icon, const char *title,
                 const char *description, WelcomeAction action, WelcomeScreenActions actions)
 {
-    lv_obj_t *choice = create_panel(screen, CARD_WIDTH, CARD_HEIGHT);
-    lv_obj_set_pos(choice, x, 124);
+    lv_obj_t *choice = create_panel(screen, look.w, look.h);
+    lv_obj_set_pos(choice, look.x, look.y);
     lv_obj_set_style_pad_all(choice, 0, 0);
     lv_obj_set_style_radius(choice, 24, 0);
-    lv_obj_set_style_border_color(choice, lv_color_hex(COLOR_BLUE), 0);
+    lv_obj_set_style_clip_corner(choice, true, 0);
+    lv_obj_set_style_border_color(choice, lv_color_hex(look.border), 0);
     lv_obj_set_style_border_width(choice, 2, 0);
-    lv_obj_set_style_bg_color(choice, lv_color_hex(COLOR_BLUE_PALE),
+    if (look.fill != 0) lv_obj_set_style_bg_color(choice, lv_color_hex(look.fill), 0);
+    lv_obj_set_style_bg_color(choice, lv_color_hex(look.fill != 0 ? look.fill : COLOR_BLUE_PALE),
                               LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_translate_y(choice, 2, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_flag(choice, LV_OBJ_FLAG_CLICKABLE);
 
-    lv_obj_t *art_icon = add_art_image(choice, card_icon ? &art::icono_tarjeta_nfc : &art::icono_usuario_clave);
-    lv_obj_align(art_icon, LV_ALIGN_TOP_MID, 0, 10);
+    if (look.accent != 0 && !look.horizontal) {
+        lv_obj_t *bar = lv_obj_create(choice);
+        lv_obj_remove_style_all(bar);
+        lv_obj_set_size(bar, look.w, 10);
+        lv_obj_set_pos(bar, 0, 0);
+        lv_obj_set_style_bg_color(bar, lv_color_hex(look.accent), 0);
+        lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    }
+    const lv_img_dsc_t *icon = card_icon ? &art::icono_tarjeta_nfc : &art::icono_usuario_clave;
+    lv_obj_t *anchor = choice;
+    if (look.white_disc) {
+        lv_obj_t *disc = lv_obj_create(choice);
+        lv_obj_remove_style_all(disc);
+        lv_obj_set_size(disc, 112, 112);
+        lv_obj_set_style_radius(disc, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_color(disc, lv_color_hex(0xFFFFFF), 0);
+        lv_obj_set_style_bg_opa(disc, LV_OPA_COVER, 0);
+        if (look.horizontal) lv_obj_align(disc, LV_ALIGN_LEFT_MID, 16, 0);
+        else lv_obj_align(disc, LV_ALIGN_TOP_MID, 0, 22);
+        anchor = disc;
+    }
+    lv_obj_t *art_icon = add_art_image(anchor, icon);
+    if (!look.white_disc) {
+        if (look.horizontal) lv_obj_align(art_icon, LV_ALIGN_LEFT_MID, 24, 0);
+        else lv_obj_align(art_icon, LV_ALIGN_TOP_MID, 0, 22);
+    }
 
-    lv_obj_t *heading = create_label(choice, title, COLOR_NAVY);
+    lv_obj_t *heading = create_label(choice, title, look.title_color);
     lv_obj_set_style_text_font(heading, ui_title_font(), 0);
-    set_single_line_label(heading, 340);
-    lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, 112);
-    lv_obj_t *detail = create_label(choice, description, COLOR_MUTED);
-    lv_obj_set_width(detail, 320);
-    lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 156);
+    lv_obj_t *detail = create_label(choice, description, look.detail_color);
+    if (look.horizontal) {
+        const lv_coord_t text_w = static_cast<lv_coord_t>(look.w - 148);
+        set_single_line_label(heading, text_w);
+        lv_obj_set_pos(heading, 136, static_cast<lv_coord_t>(look.h / 2 - 46));
+        lv_obj_set_width(detail, text_w);
+        lv_obj_set_pos(detail, 136, static_cast<lv_coord_t>(look.h / 2 - 8));
+    } else {
+        const lv_coord_t top = look.white_disc ? 144 : 126;
+        set_single_line_label(heading, 340);
+        lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, top);
+        lv_obj_set_width(detail, 320);
+        lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, static_cast<lv_coord_t>(top + 42));
+    }
     make_children_passive(choice);
 
     void *memory = lv_mem_alloc(sizeof(ChoiceContext));
@@ -77,8 +124,8 @@ void add_choice(lv_obj_t *screen, lv_coord_t x, bool card_icon, const char *titl
     lv_obj_add_event_cb(choice, free_choice_context, LV_EVENT_DELETE, context);
 }
 
-struct Chip { lv_obj_t *dot; lv_obj_t *label; };
-struct LiveStatus { lv_obj_t *screen; Chip system; Chip nfc; Chip wifi; lv_obj_t *clock; };
+struct Chip { lv_obj_t *icon; lv_obj_t *label; };
+struct LiveStatus { lv_obj_t *screen; Chip nfc; Chip wifi; Chip sd; };
 LiveStatus s_live = {};
 
 void forget_live_status(lv_event_t *event)
@@ -93,24 +140,26 @@ void set_text_if_changed(lv_obj_t *label, const char *text)
         lv_label_set_text(label, text);
 }
 
-Chip add_status_chip(lv_obj_t *screen, lv_coord_t x, lv_coord_t width, const char *text,
-                     uint32_t dot_color)
+Chip add_status_chip(lv_obj_t *screen, lv_coord_t x, lv_coord_t y, lv_coord_t width, const char *text,
+                     const lv_img_dsc_t *icon_image, bool bare)
 {
-    lv_obj_t *chip = create_panel(screen, width, 36);
-    lv_obj_set_pos(chip, x, 392);
+    lv_obj_t *chip = bare ? lv_obj_create(screen) : create_panel(screen, width, 36);
+    if (bare) {
+        lv_obj_remove_style_all(chip);
+        lv_obj_set_size(chip, width, 36);
+    }
+    lv_obj_set_pos(chip, x, y);
+    lv_obj_clear_flag(chip, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
     lv_obj_set_style_pad_all(chip, 0, 0);
-    lv_obj_set_style_radius(chip, 18, 0);
-    lv_obj_t *dot = lv_obj_create(chip);
-    lv_obj_remove_style_all(dot);
-    lv_obj_set_size(dot, 10, 10);
-    lv_obj_align(dot, LV_ALIGN_LEFT_MID, 14, 0);
-    lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(dot, lv_color_hex(dot_color), 0);
-    lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+    if (!bare) lv_obj_set_style_radius(chip, 18, 0);
+    lv_obj_t *icon = lv_img_create(chip);
+    lv_img_set_src(icon, icon_image);
+    lv_obj_clear_flag(icon, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_align(icon, LV_ALIGN_LEFT_MID, 14, 0);
     lv_obj_t *label = create_label(chip, text, COLOR_TEXT);
-    set_single_line_label(label, width - 40);
-    lv_obj_align(label, LV_ALIGN_LEFT_MID, 32, 0);
-    return {dot, label};
+    set_single_line_label(label, width - 56);
+    lv_obj_align(label, LV_ALIGN_LEFT_MID, 46, 0);
+    return {icon, label};
 }
 
 } // namespace
@@ -119,25 +168,31 @@ lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions, 
 {
     if (screen == nullptr) return nullptr;
     style_screen(screen);
+    const char *card_title = "Con tarjeta";
+    const char *card_text = "Acerca tu tarjeta al lector. Tienes 5 segundos.";
+    const char *user_title = "Con usuario y clave";
+    const char *user_text = "Elige tu nombre y escribe tu clave de 8 n\xC3\xBAmeros.";
+    lv_coord_t chips_y = 392;
+    const bool bare = false;
+
     create_page_heading(screen, "\xC2\xA1" "Bienvenido!",
                         "Escuela Ignacio Allende \xC2\xB7 \xC2\xBF" "C\xC3\xB3mo quieres entrar?");
+    add_choice(screen, {24, 124, 368, 236, false, 0, COLOR_BLUE, COLOR_NAVY, COLOR_MUTED, COLOR_BLUE, false},
+               true, card_title, card_text, WelcomeAction::OPEN_CARD_LOGIN, actions);
+    add_choice(screen, {408, 124, 368, 236, false, 0, COLOR_BLUE, COLOR_NAVY, COLOR_MUTED, COLOR_GOLD, false},
+               false, user_title, user_text, WelcomeAction::OPEN_USER_LOGIN, actions);
+    chips_y = 384;
 
-    add_choice(screen, 24, true, "Con tarjeta",
-               "Acerca tu tarjeta al lector. Tienes 5 segundos.",
-               WelcomeAction::OPEN_CARD_LOGIN, actions);
-    add_choice(screen, 408, false, "Con usuario y clave",
-               "Elige tu nombre y escribe tu clave de 8 n\xC3\xBAmeros.",
-               WelcomeAction::OPEN_USER_LOGIN, actions);
-
-    const Chip system = add_status_chip(screen, 24, 170, "Sistema listo", COLOR_GREEN);
-    const Chip nfc = add_status_chip(screen, 206, 180, "NFC pendiente", COLOR_GOLD);
-    const Chip wifi = add_status_chip(screen, 398, 214, "Wi-Fi sin conexi\xC3\xB3n", COLOR_BLUE);
-    lv_obj_t *caption = create_label(screen, live ? "" : "Estado de ejemplo", COLOR_MUTED);
-    set_single_line_label(caption, 150);
-    lv_obj_set_pos(caption, 628, 400);
+    const lv_coord_t chip_w = 240;
+    const lv_coord_t step = bare ? 250 : 256;
+    const lv_coord_t first = bare ? 36 : 24;
+    const Chip nfc = add_status_chip(screen, first, chips_y, chip_w, "NFC pendiente", &art::estado_nfc_sin_conexion, bare);
+    const Chip wifi = add_status_chip(screen, static_cast<lv_coord_t>(first + step), chips_y, chip_w,
+                                      "Wi-Fi sin conexi\xC3\xB3n", &art::estado_wifi_sin_conexion, bare);
+    const Chip sd = add_status_chip(screen, static_cast<lv_coord_t>(first + 2 * step), chips_y, chip_w,
+                                    "microSD sin revisar", &art::estado_microsd_sin_conexion, bare);
     if (live) {
-        lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_RIGHT, 0);
-        s_live = {screen, system, nfc, wifi, caption};
+        s_live = {screen, nfc, wifi, sd};
         lv_obj_add_event_cb(screen, forget_live_status, LV_EVENT_DELETE, nullptr);
     }
     return screen;
@@ -146,14 +201,15 @@ lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions, 
 void update_welcome_status(const WelcomeStatus &status)
 {
     if (s_live.screen == nullptr) return;
-    set_text_if_changed(s_live.system.label, status.system);
     set_text_if_changed(s_live.nfc.label, status.nfc);
     set_text_if_changed(s_live.wifi.label, status.wifi);
-    set_text_if_changed(s_live.clock, status.clock);
-    lv_obj_set_style_bg_color(s_live.nfc.dot,
-        lv_color_hex(status.nfc_ok ? COLOR_GREEN : COLOR_GOLD), 0);
-    lv_obj_set_style_bg_color(s_live.wifi.dot,
-        lv_color_hex(status.wifi_ok ? COLOR_GREEN : COLOR_BLUE), 0);
+    set_text_if_changed(s_live.sd.label, status.sd);
+    const lv_img_dsc_t *nfc_icon = status.nfc_ok ? &art::estado_nfc_activo : &art::estado_nfc_sin_conexion;
+    const lv_img_dsc_t *wifi_icon = status.wifi_ok ? &art::estado_wifi_activo : &art::estado_wifi_sin_conexion;
+    const lv_img_dsc_t *sd_icon = status.sd_ok ? &art::estado_microsd_activa : &art::estado_microsd_sin_conexion;
+    if (lv_img_get_src(s_live.nfc.icon) != nfc_icon) lv_img_set_src(s_live.nfc.icon, nfc_icon);
+    if (lv_img_get_src(s_live.wifi.icon) != wifi_icon) lv_img_set_src(s_live.wifi.icon, wifi_icon);
+    if (lv_img_get_src(s_live.sd.icon) != sd_icon) lv_img_set_src(s_live.sd.icon, sd_icon);
 }
 
 } // namespace banco_ui

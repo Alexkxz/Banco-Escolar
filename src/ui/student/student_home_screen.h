@@ -5,7 +5,7 @@
 namespace banco_ui {
 
 enum class StudentHomeAction : uint8_t {
-    ACCOUNT, PROGRESS, GOALS, ACHIEVEMENTS, LOGOUT
+    ACCOUNT, PROGRESS, GOALS, TRANSFER, ACHIEVEMENTS, LOGOUT
 };
 
 struct StudentHomeActions {

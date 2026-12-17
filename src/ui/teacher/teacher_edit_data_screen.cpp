@@ -47,6 +47,8 @@ struct State {
     uint8_t page = 0;
     bool toast = false;
     lv_obj_t *content = nullptr;
+    lv_obj_t *busy = nullptr;       // "Guardando..."
+    lv_timer_t *saving = nullptr;
 };
 
 // ---- helpers ----
@@ -374,23 +376,16 @@ void render_kinds(State *s)
     add_student_strip(s, c, 96);
     static const char *const TITLE[3] = {"Fluidez", "Dictado", "Comprensi\xC3\xB3n"};
     static const char *const SUB[3] = {"Palabras por minuto", "Errores por dictado", "Literal, inferencial y cr\xC3\xADtica"};
-    static const char *const SYMBOL[3] = {LV_SYMBOL_CHARGE, LV_SYMBOL_EDIT, LV_SYMBOL_LIST};
+    static const lv_img_dsc_t *const ICON[3] = {&art::icono_fluidez, &art::icono_dictado, &art::icono_comprension};
     static const EditDataKind ORDER[3] = {EditDataKind::FLUENCY, EditDataKind::DICTATION, EditDataKind::COMPREHENSION};
     for (int i = 0; i < 3; ++i) {
         const uint32_t color = kind_color(ORDER[i]);
         lv_obj_t *card = add_card(s, c, static_cast<lv_coord_t>(24 + i * 256), 170, 240, 210, color,
                                   data_of(A_KIND, static_cast<uint8_t>(ORDER[i])));
-        lv_obj_t *circle = lv_obj_create(card);
-        lv_obj_remove_style_all(circle);
-        lv_obj_set_size(circle, 72, 72);
-        lv_obj_set_pos(circle, 84, 18);
-        lv_obj_set_style_radius(circle, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(circle, lv_color_hex(color), 0);
-        lv_obj_set_style_bg_opa(circle, LV_OPA_COVER, 0);
-        lv_obj_clear_flag(circle, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
-        lv_obj_t *symbol = create_label(circle, SYMBOL[i], 0xFFFFFF);
-        lv_obj_set_style_text_font(symbol, &lv_font_montserrat_30, 0);
-        lv_obj_center(symbol);
+        lv_obj_t *icon = lv_img_create(card);
+        lv_img_set_src(icon, ICON[i]);
+        lv_obj_clear_flag(icon, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+        lv_obj_set_pos(icon, 84, 18);
         add_label(card, TITLE[i], COLOR_TEXT, 8, 102, 224, ui_title_font(), LV_TEXT_ALIGN_CENTER);
         add_label(card, SUB[i], COLOR_MUTED, 8, 138, 224, nullptr, LV_TEXT_ALIGN_CENTER);
         char count[24];
@@ -666,6 +661,7 @@ void render_edit(State *s)
         add_label(right, pct_text, color, 0, 58, 176, &lv_font_montserrat_48, LV_TEXT_ALIGN_CENTER);
         add_label(right, sin ? "Sin dato" : WORDS[level], color, 0, 126, 176, nullptr, LV_TEXT_ALIGN_CENTER);
         add_sin_chip(s, right, 12, static_cast<lv_coord_t>(height - 64), 152, sin, 0, 50);
+        add_label(c, "Las palabras valen para todo el grupo", COLOR_MUTED, 192, 412, 356, nullptr, LV_TEXT_ALIGN_CENTER);
     } else {
         static const char *const NAMES[3] = {"Literal", "Inferencial", "Cr\xC3\xADtica"};
         static const char *const LEVEL[3] = {"Bajo", "Medio", "Logrado"};
@@ -738,6 +734,42 @@ void open_label(State *s, const char *label)
 
 int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
 
+// Runs once "Guardando..." is on screen: writing the card takes a few seconds.
+void save_now(lv_timer_t *timer)
+{
+    auto *s = static_cast<State *>(timer->user_data);
+    lv_timer_del(timer);
+    s->saving = nullptr;
+    const bool saved = s->src.save == nullptr ||
+        s->src.save(s->src.context, s->student, s->kind, &s->draft, s->rec_sel < 0);
+    if (s->busy != nullptr) lv_obj_del(s->busy);
+    s->busy = nullptr;
+    lv_disp_trig_activity(nullptr); // the wait does not count as inactivity
+    if (!saved) return;             // the captured values stay on screen
+    load_kind(s);
+    s->kind_counts[static_cast<uint8_t>(s->kind)] = s->rec_count;
+    s->step = S_RECORD;
+    s->page = 0;
+    s->toast = true;
+    render(s);
+}
+
+void start_saving(State *s)
+{
+    if (s->saving != nullptr) return;
+    s->busy = lv_obj_create(lv_obj_get_parent(s->content));
+    lv_obj_remove_style_all(s->busy);
+    lv_obj_set_size(s->busy, 800, 480);
+    lv_obj_set_pos(s->busy, 0, 0);
+    lv_obj_set_style_bg_color(s->busy, lv_color_hex(0x000000), 0);
+    lv_obj_set_style_bg_opa(s->busy, LV_OPA_60, 0);
+    lv_obj_add_flag(s->busy, LV_OBJ_FLAG_CLICKABLE); // swallows taps
+    lv_obj_t *label = create_label(s->busy, "Guardando...", 0xFFFFFF);
+    lv_obj_set_style_text_font(label, ui_title_font(), 0);
+    lv_obj_center(label);
+    s->saving = lv_timer_create(save_now, 80, s);
+}
+
 void on_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
@@ -790,15 +822,7 @@ void on_event(lv_event_t *event)
         open_label(s, label);
         break;
     }
-    case A_SAVE:
-        if (s->src.save != nullptr) s->src.save(s->src.context, s->student, s->kind, &s->draft, s->rec_sel < 0);
-        if (s->rec_sel >= 0) s->records[s->rec_sel] = s->draft;
-        else if (s->rec_count < EDIT_MAX_RECORDS) s->records[s->rec_count++] = s->draft;
-        s->kind_counts[static_cast<uint8_t>(s->kind)] = s->rec_count;
-        s->step = S_RECORD;
-        s->page = 0;
-        s->toast = true;
-        break;
+    case A_SAVE: start_saving(s); return;
     case A_FLU: s->draft.a = static_cast<int16_t>(clampi((s->draft.a < 0 ? 60 : s->draft.a) + delta, 0, 300)); break;
     case A_ERR: // never more errors than words in the dictation
         s->draft.a = static_cast<int16_t>(clampi((s->draft.a < 0 ? 0 : s->draft.a) + delta, 0, s->draft.b));
@@ -847,6 +871,7 @@ void free_state_event(lv_event_t *event)
     auto *s = static_cast<State *>(lv_event_get_user_data(event));
     if (s == nullptr) return;
     lv_async_call_cancel(render_async, s);
+    if (s->saving != nullptr) lv_timer_del(s->saving);
     s->~State();
     lv_mem_free(s);
 }
@@ -861,6 +886,8 @@ lv_obj_t *create_teacher_edit_data_screen(lv_obj_t *screen, const EditDataSource
     if (memory == nullptr) return screen;
     auto *s = new (memory) State();
     s->src = source;
+    if (source.start_month >= 1 && source.start_month <= 12) s->new_month = source.start_month;
+    if (source.start_term >= 1 && source.start_term <= 3) s->new_term = source.start_term;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);
 
     for (uint16_t i = 0; i < source.student_count; ++i) { // distinct grades for the filter chips

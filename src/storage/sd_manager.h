@@ -145,6 +145,8 @@ public:
     // Reuses the CH422G instance already initialized by Board::begin().
     bool begin(std::shared_ptr<esp_panel::drivers::IO_Expander> expander);
     bool mount();
+    // Releases the card and the bus and mounts again with the expander given to begin().
+    bool remount();
     bool unmount();
 
     // Board PRE/POST_BOARD_DEL hooks. The owner remains retained until Board
