@@ -403,7 +403,7 @@
 /*Optionally declare custom fonts here.
  *You can use these fonts as default font too and they will be available globally.
  *E.g. #define LV_FONT_CUSTOM_DECLARE   LV_FONT_DECLARE(my_font_1) LV_FONT_DECLARE(my_font_2)*/
-#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(banco_escolar_font_16) LV_FONT_DECLARE(banco_escolar_font_26)
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(banco_escolar_font_16) LV_FONT_DECLARE(banco_escolar_font_26) LV_FONT_DECLARE(banco_escolar_font_32)
 
 /*Always set a default font*/
 #define LV_FONT_DEFAULT &banco_escolar_font_16

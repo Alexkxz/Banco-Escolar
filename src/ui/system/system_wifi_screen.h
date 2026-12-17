@@ -10,7 +10,7 @@ namespace banco_ui {
 
 enum class SystemWifiAction : uint8_t {
     BACK,               // Regresar desde el paso 1 (lista de redes)
-    CONNECT_REQUESTED,  // index = red elegida (sin clave)
+    CONNECT_REQUESTED,  // index = red elegida (sin clave); -2 = red oculta (nombre en system_wifi_manual_name())
     FORGET_REQUESTED,   // index = red a olvidar (ya confirmada)
     DONE,               // boton Listo del paso 3
     CANCEL_REQUESTED,   // se salio de "Conectando..." antes de terminar
@@ -41,6 +41,8 @@ struct SystemWifiInfo {
 // Clave escrita, valida SOLO mientras se atiende CONNECT_REQUESTED (nullptr si la red es abierta o
 // guardada). No la copies ni la imprimas.
 const char *system_wifi_password();
+// Nombre escrito a mano para una red oculta (index -2 de CONNECT_REQUESTED).
+const char *system_wifi_manual_name();
 // Resultado de la conexion pedida: muestra "Conectado" o "No se pudo conectar" con `detail`.
 void system_wifi_show_result(bool success, const char *detail);
 // Muestra la clave guardada de la red unos segundos y se oculta sola. password == nullptr: no hay clave

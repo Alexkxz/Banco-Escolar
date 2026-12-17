@@ -40,6 +40,7 @@ constexpr ThemeColor COLOR_RED_PALE{ColorToken::RED_PALE};
 void style_screen(lv_obj_t *screen);
 const lv_font_t *ui_body_font();
 const lv_font_t *ui_title_font();
+const lv_font_t *ui_large_font(); // 32 px con acentos: mensajes grandes
 lv_obj_t *create_panel(lv_obj_t *parent, lv_coord_t width, lv_coord_t height);
 lv_obj_t *create_label(lv_obj_t *parent, const char *text,
                        uint32_t color = COLOR_TEXT);

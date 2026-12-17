@@ -25,12 +25,12 @@ class WifiProfileContract(unittest.TestCase):
     def test_credentials_commit_only_after_success_and_failed_auth_can_be_corrected(self):
         update = MANAGER[MANAGER.index("void WiFiManager::update()"):]
         self.assertLess(update.index("WiFi.status() == WL_CONNECTED"), update.index("saveCredentialsUnlocked(pending_ssid_, pending_password_)") )
-        self.assertIn('"CORREGIR CONTRASEÑA"', MAIN)
+        self.assertIn("Revisa el nombre o la clave", MAIN)  # pantalla nueva: el fallo permite reintentar
 
     def test_forget_is_profile_scoped_and_clear_all_is_separate(self):
         self.assertIn("bool WiFiManager::forgetNetwork(const String &ssid)", MANAGER)
-        self.assertIn("forgetNetwork(wifi_forget_ssid)", MAIN)
-        self.assertIn('"BORRAR TODAS"', MAIN)
+        self.assertIn("forgetNetwork(String(wifi_view_nets[index].name))", MAIN)
+        self.assertNotIn("forgetAll", MAIN)  # la pantalla nueva solo olvida una red a la vez
 
     def test_secret_values_are_not_logged(self):
         self.assertNotIn("pending_password_.c_str()", MANAGER.replace("WiFi.begin(pending_ssid_.c_str(), pending_password_.c_str())", ""))

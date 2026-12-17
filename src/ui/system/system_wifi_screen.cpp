@@ -58,6 +58,9 @@ struct WifiState {
     bool upper = false;
     bool symbols = false;
     char message[96] = {0};  // detalle del resultado
+    bool manual = false;     // red oculta: el nombre se escribe en el paso 2
+    bool naming = false;     // escribiendo el nombre (antes de la clave)
+    char manual_name[33] = {0};
 
     lv_obj_t *pills[3] = {nullptr, nullptr, nullptr};
     lv_obj_t *subtitle = nullptr;
@@ -68,6 +71,7 @@ struct WifiState {
     lv_obj_t *prev = nullptr;
     lv_obj_t *next = nullptr;
     lv_obj_t *scan_button = nullptr;
+    lv_obj_t *other_button = nullptr;
 
     lv_obj_t *field_label = nullptr;
     lv_obj_t *show_button = nullptr;
@@ -151,8 +155,21 @@ bool is_connected(const WifiState *state, int32_t index)
 
 const char *selected_name(const WifiState *state)
 {
+    if (state->manual) return state->manual_name;
     const SystemWifiNetwork *network = network_at(state, state->selected);
     return (network != nullptr && network->name != nullptr) ? network->name : "";
+}
+
+void key_subtitle(WifiState *state)
+{
+    char text[112];
+    if (state->naming) {
+        lv_snprintf(text, sizeof(text), "Red oculta  -  escribe el nombre exacto de la red");
+    } else {
+        lv_snprintf(text, sizeof(text), "Red: %s  -  clave de al menos %u caracteres",
+                    selected_name(state), static_cast<unsigned>(MIN_LEN));
+    }
+    lv_label_set_text(state->subtitle, text);
 }
 
 void clear_secret(WifiState *state)
@@ -348,11 +365,11 @@ void pager_event(lv_event_t *event)
 void refresh_field(WifiState *state)
 {
     if (state->len == 0) {
-        lv_label_set_text(state->field_label, "Escribe la clave");
+        lv_label_set_text(state->field_label, state->naming ? "Escribe el nombre de la red" : "Escribe la clave");
         lv_obj_set_style_text_color(state->field_label, lv_color_hex(COLOR_MUTED), 0);
     } else {
         char shown[MAX_LEN + 1];
-        if (state->show) {
+        if (state->show || state->naming) {
             memcpy(shown, state->text, sizeof(shown));
         } else {
             memset(shown, '*', state->len);
@@ -364,7 +381,9 @@ void refresh_field(WifiState *state)
     }
     lv_obj_t *show_text = lv_obj_get_child(state->show_button, 0);
     lv_label_set_text(show_text, state->show ? "Ocultar" : "Mostrar");
-    if (state->len >= MIN_LEN) lv_obj_clear_state(state->connect_key, LV_STATE_DISABLED);
+    set_hidden(state->show_button, state->naming);
+    lv_label_set_text(lv_obj_get_child(state->connect_key, 0), state->naming ? "Siguiente" : "Conectar");
+    if (state->len >= (state->naming ? 1 : MIN_LEN)) lv_obj_clear_state(state->connect_key, LV_STATE_DISABLED);
     else lv_obj_add_state(state->connect_key, LV_STATE_DISABLED);
 }
 
@@ -418,12 +437,22 @@ void key_event(lv_event_t *event)
         apply_keyboard(state);
         break;
     case KEY_CONNECT:
+        if (state->naming) {
+            if (state->len >= 1) {
+                memcpy(state->manual_name, state->text, sizeof(state->manual_name));
+                state->naming = false;
+                memset(state->text, 0, sizeof(state->text));
+                state->len = 0;
+                key_subtitle(state);
+            }
+            break;
+        }
         if (state->len >= MIN_LEN) {
             char password[MAX_LEN + 1];
             memcpy(password, state->text, sizeof(password));
             set_step(state, STEP_RESULT); // wipes the text typed here
             s_password = password;
-            send_action(state, SystemWifiAction::CONNECT_REQUESTED, state->selected);
+            send_action(state, SystemWifiAction::CONNECT_REQUESTED, state->manual ? -2 : state->selected);
             s_password = nullptr;
             memset(password, 0, sizeof(password));
             return;
@@ -562,7 +591,7 @@ void retry_event(lv_event_t *event)
     auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
     const SystemWifiNetwork *network = network_at(state, state->selected);
-    if (network != nullptr && network->secure && !network->saved) {
+    if (state->manual || (network != nullptr && network->secure && !network->saved)) {
         set_step(state, STEP_KEY);  // la clave no se conserva: se escribe otra vez
         return;
     }
@@ -574,6 +603,18 @@ void done_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     send_action(static_cast<WifiState *>(lv_event_get_user_data(event)), SystemWifiAction::DONE, -1);
+}
+
+void other_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *state = static_cast<WifiState *>(lv_event_get_user_data(event));
+    if (state == nullptr) return;
+    state->manual = true;
+    state->naming = true;
+    state->selected = -1;
+    memset(state->manual_name, 0, sizeof(state->manual_name));
+    set_step(state, STEP_KEY);
 }
 
 void scan_event(lv_event_t *event)
@@ -637,10 +678,16 @@ void update_pills(WifiState *state)
 void set_step(WifiState *state, Step step)
 {
     if (step != STEP_KEY) clear_secret(state); // the typed key never outlives step 2
+    if (step == STEP_LIST) {
+        state->manual = false;
+        state->naming = false;
+        memset(state->manual_name, 0, sizeof(state->manual_name));
+    }
     state->step = step;
     for (int i = 0; i < 3; ++i) set_hidden(state->pages[i], i != step);
     set_hidden(state->pager, step != STEP_LIST);
     set_hidden(state->scan_button, step != STEP_LIST);
+    set_hidden(state->other_button, step != STEP_LIST);
     update_pills(state);
 
     char text[112];
@@ -649,9 +696,7 @@ void set_step(WifiState *state, Step step)
         lv_label_set_text(state->subtitle, "Elige una red disponible");
         break;
     case STEP_KEY:
-        lv_snprintf(text, sizeof(text), "Red: %s  -  clave de al menos %u caracteres",
-                    selected_name(state), static_cast<unsigned>(MIN_LEN));
-        lv_label_set_text(state->subtitle, text);
+        key_subtitle(state);
         apply_keyboard(state);
         refresh_field(state);
         break;
@@ -852,6 +897,8 @@ lv_obj_t *create_system_wifi_screen(lv_obj_t *screen, const SystemWifiInfo &info
 
     state->scan_button = add_button(screen, "Buscar redes", 150, 50, 150, 36, SLATE_SOLID, SLATE_PRESSED);
     lv_obj_add_event_cb(state->scan_button, scan_event, LV_EVENT_CLICKED, state);
+    state->other_button = add_button(screen, "Otra red", 308, 50, 100, 36, SLATE_SOLID, SLATE_PRESSED);
+    lv_obj_add_event_cb(state->other_button, other_event, LV_EVENT_CLICKED, state);
 
     build_popup(state, screen);
     refresh_list(state);
@@ -862,6 +909,8 @@ lv_obj_t *create_system_wifi_screen(lv_obj_t *screen, const SystemWifiInfo &info
 }
 
 const char *system_wifi_password() { return s_password; }
+
+const char *system_wifi_manual_name() { return s_open != nullptr ? s_open->manual_name : ""; }
 
 void system_wifi_show_password(const char *network, const char *password)
 {

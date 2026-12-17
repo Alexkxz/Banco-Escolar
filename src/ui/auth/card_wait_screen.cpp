@@ -32,15 +32,15 @@ struct CardWaitState {
     uint32_t mode_started = 0;
     uint32_t last_seconds = 0;
     bool finished = false;
-    lv_coord_t text_x = 352;   // right-hand column where the messages are centred
-    lv_coord_t text_w = 376;
+    lv_coord_t text_x = 300;   // right-hand column where the messages are centred
+    lv_coord_t text_w = 440;
 };
 
 CardWaitState *s_open = nullptr;  // the screen on display
 
-// Message sizes. The 32 px font with accents is pending; until then the title keeps the 26 px one.
-const lv_font_t *title_font() { return ui_title_font(); }
-const lv_font_t *detail_font() { return ui_body_font(); }
+// Message sizes: 32 px title, 26 px detail.
+const lv_font_t *title_font() { return ui_large_font(); }
+const lv_font_t *detail_font() { return ui_title_font(); }
 
 // The title, the detail and (while waiting) the button are centred as one group in the right column.
 void relayout(CardWaitState *state)

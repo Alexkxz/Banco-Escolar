@@ -5,6 +5,7 @@
 
 #if defined(BANCO_UI_PREVIEW)
 LV_FONT_DECLARE(banco_escolar_font_26);
+LV_FONT_DECLARE(banco_escolar_font_32);
 #endif
 
 namespace banco_ui {
@@ -92,6 +93,11 @@ void style_screen(lv_obj_t *screen)
 const lv_font_t *ui_body_font()
 {
     return &banco_escolar_font_16;
+}
+
+const lv_font_t *ui_large_font()
+{
+    return &banco_escolar_font_32;
 }
 
 const lv_font_t *ui_title_font()
