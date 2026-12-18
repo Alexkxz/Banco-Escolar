@@ -25,6 +25,7 @@
 #include "../data/roster_sd.h"
 #ifndef BANCO_UI_PREVIEW
 #include "../storage/storage_manager.h"
+#include "../storage/bank_littlefs.h"
 #endif
 #include "sd_file_test.h"
 #include "sd_push.h"
@@ -376,9 +377,61 @@ void roster_diagnostic_run()
 }
 #endif
 
+#ifndef BANCO_UI_PREVIEW
+
+// Mide cuanto tarda una escritura en la flash (LittleFS) con un archivo de prueba.
+// No toca cuentas, movimientos ni journal: usa /diag_flash.tmp y lo borra al final.
+// Sirve para estudiar el parpadeo de la pantalla durante los guardados.
+static void flash_write_probe_run()
+{
+    if (!storage_manager.isReady()) {
+        Serial.println("[FLASH-PROBE] ABORTADO: el almacenamiento no esta listo.");
+        return;
+    }
+    static const char PATH[] = "/diag_flash.tmp";
+    static const size_t SIZES[] = {512U, 4096U, 16384U};
+    static uint8_t block[1024];
+    memset(block, 0x5A, sizeof(block));
+    Serial.println("[FLASH-PROBE] INICIO: mira la pantalla durante cada escritura.");
+    for (size_t s = 0; s < sizeof(SIZES) / sizeof(SIZES[0]); ++s) {
+        delay(1500);
+        const uint32_t t0 = micros();
+        File f = bank_littlefs.open(PATH, "w");
+        if (!f) { Serial.println("[FLASH-PROBE] ABORTADO: no se pudo abrir (montaje de solo lectura?)."); return; }
+        const uint32_t t1 = micros();
+        size_t left = SIZES[s];
+        while (left > 0) {
+            const size_t n = left < sizeof(block) ? left : sizeof(block);
+            f.write(block, n);
+            left -= n;
+        }
+        const uint32_t t2 = micros();
+        f.close();
+        const uint32_t t3 = micros();
+        Serial.printf("[FLASH-PROBE] %u bytes: abrir=%u us, escribir=%u us, cerrar=%u us, total=%u us\n",
+                      static_cast<unsigned>(SIZES[s]), static_cast<unsigned>(t1 - t0),
+                      static_cast<unsigned>(t2 - t1), static_cast<unsigned>(t3 - t2),
+                      static_cast<unsigned>(t3 - t0));
+    }
+    delay(1500);
+    const uint32_t r0 = micros();
+    bank_littlefs.remove(PATH);
+    Serial.printf("[FLASH-PROBE] borrar archivo: %u us\n", static_cast<unsigned>(micros() - r0));
+    Serial.println("[FLASH-PROBE] FIN: archivo de prueba eliminado.");
+}
+#endif
+
 void parse_line(const char *line)
 {
 #ifndef BANCO_UI_PREVIEW
+    if (strcmp(line, "FLASH DIAG PROBE") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[FLASH-PROBE] ABORTADO: termina primero el diagnostico activo.");
+            return;
+        }
+        flash_write_probe_run();
+        return;
+    }
     if (strcmp(line, "SD DIAG INFO") == 0) {
         if (get_state() != State::IDLE) {
             Serial.println("[SD-INFO] ABORTADO: termina primero la captura DIAG.1 en curso.");
