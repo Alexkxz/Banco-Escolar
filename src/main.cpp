@@ -29,6 +29,7 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "network/ota_boot_validation.h"
 #include "time/time_manager.h"
 #include "storage/storage_manager.h"
+#include "storage/backup_manager.h"
 #include "storage/ota_maintenance_gate.h"
 #include "storage/storage_metrics.h"
 #include "storage/activity_storage_manager.h"
@@ -214,7 +215,7 @@ struct BootProgressState {
     char message[72] = "";
 };
 BootProgressState boot_progress_state;
-constexpr uint32_t BOOT_MIN_SPLASH_MS = 6000;
+constexpr uint32_t BOOT_MIN_SPLASH_MS = 8000;  // la barra tarda unos 8 s en llenarse para dar tiempo a verificar todo
 constexpr uint32_t BOOT_FINAL_HOLD_MS = 1000;
 constexpr uint32_t BOOT_PROGRESS_ANIMATION_MS = 350;
 constexpr uint32_t BOOT_NTP_WAIT_MS = 10000;
@@ -222,9 +223,14 @@ lv_obj_t *boot_splash_screen = nullptr;
 lv_obj_t *boot_progress_bar = nullptr;
 lv_obj_t *boot_percent_label = nullptr;
 lv_obj_t *boot_state_label = nullptr;
-lv_obj_t *boot_detail_label = nullptr;
+constexpr uint8_t BOOT_CHECK_COUNT = 4;  // Wi-Fi, Hora, microSD, NFC
+lv_obj_t *boot_check_icon[BOOT_CHECK_COUNT] = {};
+lv_obj_t *boot_check_text[BOOT_CHECK_COUNT] = {};
+int8_t boot_check_state[BOOT_CHECK_COUNT] = {-1, -1, -1, -1};  // 0 comprobando, 1 listo, 2 sin lograr
+lv_timer_t *boot_display_timer = nullptr;
 lv_obj_t *boot_deferred_screen = nullptr;
 lv_timer_t *boot_progress_timer = nullptr;
+constexpr uint8_t BOOT_ARCADE_BLOCKS = 20;  // barra de bloques estilo arcade
 lv_timer_t *session_timeout_lv_timer = nullptr;
 uint8_t boot_bar_current_value = 0;
 uint32_t boot_wifi_started_ms = 0;
@@ -232,7 +238,6 @@ uint32_t boot_splash_started_ms = 0;
 uint32_t boot_wifi_connected_ms = 0;
 uint32_t boot_ready_since_ms = 0;
 uint32_t boot_last_detail_update_ms = 0;
-char boot_detail_text[112] = "";
 bool boot_adapter_started = false;
 bool boot_setup_complete = false;
 SemaphoreHandle_t ota_background_io_mutex = nullptr;
@@ -828,9 +833,21 @@ bool ota_prepare_boot_storage()
     return ready;
 }
 
+void boot_apply_value(lv_obj_t *object, int32_t value)
+{
+    if (object == nullptr) return;
+    const int lit = static_cast<int>(value * BOOT_ARCADE_BLOCKS / 100);
+    const uint32_t count = lv_obj_get_child_cnt(object);
+    for (uint32_t i = 0; i < count; ++i) {
+        const bool on = static_cast<int>(i) < lit;
+        lv_obj_set_style_bg_color(lv_obj_get_child(object, i),
+            lv_color_hex(on ? (i >= BOOT_ARCADE_BLOCKS - 4 ? 0x4BD37B : 0xF5B82E) : 0x1B3A6B), 0);
+    }
+}
+
 void boot_progress_animation_exec(void *object, int32_t value)
 {
-    lv_bar_set_value(static_cast<lv_obj_t *>(object), value, LV_ANIM_OFF);
+    boot_apply_value(static_cast<lv_obj_t *>(object), value);
     boot_bar_current_value = static_cast<uint8_t>(value);
     if (boot_percent_label) {
         char percent_text[8];
@@ -844,9 +861,8 @@ void set_boot_progress(uint8_t percent, const char *message)
     if (percent > 100) percent = 100;
     if (percent < boot_progress_state.percent) return;
 
-    const bool percent_changed = percent != boot_progress_state.percent;
     const bool message_changed = strcmp(boot_progress_state.message, message) != 0;
-    if (!percent_changed && !message_changed) return;
+    if (percent == boot_progress_state.percent && !message_changed) return;
 
     boot_progress_state.percent = percent;
     strncpy(boot_progress_state.message, message, sizeof(boot_progress_state.message) - 1);
@@ -856,25 +872,20 @@ void set_boot_progress(uint8_t percent, const char *message)
     if (!boot_adapter_started || boot_progress_bar == nullptr) return;
     if (esp_lv_adapter_lock(1000) != ESP_OK) return;
 
-    if (percent_changed) {
-        lv_anim_del(boot_progress_bar, boot_progress_animation_exec);
-        lv_anim_t bar_anim;
-        lv_anim_init(&bar_anim);
-        lv_anim_set_var(&bar_anim, boot_progress_bar);
-        lv_anim_set_values(&bar_anim, boot_bar_current_value, percent);
-        lv_anim_set_time(&bar_anim, BOOT_PROGRESS_ANIMATION_MS);
-        lv_anim_set_path_cb(&bar_anim, lv_anim_path_ease_out);
-        lv_anim_set_exec_cb(&bar_anim, boot_progress_animation_exec);
-        lv_anim_start(&bar_anim);
-    }
-
-    if (!percent_changed && boot_percent_label) {
-        char percent_text[8];
-        snprintf(percent_text, sizeof(percent_text), "%u%%", static_cast<unsigned>(percent));
-        lv_label_set_text(boot_percent_label, percent_text);
-    }
     lv_label_set_text(boot_state_label, boot_progress_state.message);
     esp_lv_adapter_unlock();
+}
+
+void update_boot_detail();
+
+// La barra sigue el avance real, pero sin pasar de una rampa lineal: llena en BOOT_MIN_SPLASH_MS.
+void boot_display_tick(lv_timer_t *)
+{
+    if (boot_progress_bar == nullptr) return;
+    const uint32_t elapsed = millis() - boot_splash_started_ms;
+    const uint32_t ramp = elapsed >= BOOT_MIN_SPLASH_MS ? 100 : elapsed * 100 / BOOT_MIN_SPLASH_MS;
+    const uint32_t shown = ramp < boot_progress_state.percent ? ramp : boot_progress_state.percent;
+    if (shown != boot_bar_current_value) boot_progress_animation_exec(boot_progress_bar, static_cast<int32_t>(shown));
 }
 
 void create_boot_splash()
@@ -890,44 +901,77 @@ void create_boot_splash()
     lv_img_set_src(logo_image, &logo_y_nombre);
     lv_obj_align(logo_image, LV_ALIGN_TOP_MID, 0, 12);
 
-    boot_progress_bar = lv_bar_create(boot_splash_screen);
-    lv_obj_set_size(boot_progress_bar, 600, 24);
-    lv_bar_set_range(boot_progress_bar, 0, 100);
-    lv_bar_set_value(boot_progress_bar, boot_progress_state.percent, LV_ANIM_OFF);
-    boot_bar_current_value = boot_progress_state.percent;
-    lv_obj_set_style_bg_color(boot_progress_bar, lv_color_hex(0xC5DCEB), LV_PART_MAIN);
-    lv_obj_set_style_bg_color(boot_progress_bar, lv_color_hex(BLUE), LV_PART_INDICATOR);
-    lv_obj_set_style_radius(boot_progress_bar, 12, LV_PART_MAIN);
-    lv_obj_set_style_radius(boot_progress_bar, 12, LV_PART_INDICATOR);
-    lv_obj_align(boot_progress_bar, LV_ALIGN_TOP_MID, 0, 310);
+    // Barra de bloques estilo arcade con el porcentaje a su derecha.
+    lv_obj_t *frame = lv_obj_create(boot_splash_screen);
+    lv_obj_remove_style_all(frame);
+    lv_obj_set_size(frame, 594, 56);
+    lv_obj_set_style_bg_color(frame, lv_color_hex(0x0F2A5C), 0);
+    lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
+    lv_obj_set_style_radius(frame, 8, 0);
+    lv_obj_set_style_border_width(frame, 3, 0);
+    lv_obj_set_style_border_color(frame, lv_color_hex(0xF5B82E), 0);
+    lv_obj_clear_flag(frame, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_pos(frame, 56, 300);
+    boot_progress_bar = lv_obj_create(frame);
+    lv_obj_remove_style_all(boot_progress_bar);
+    lv_obj_set_size(boot_progress_bar, 558, 36);
+    lv_obj_center(boot_progress_bar);
+    for (uint8_t i = 0; i < BOOT_ARCADE_BLOCKS; ++i) {
+        lv_obj_t *block = lv_obj_create(boot_progress_bar);
+        lv_obj_remove_style_all(block);
+        lv_obj_set_size(block, 25, 36);
+        lv_obj_set_pos(block, i * 28, 0);
+        lv_obj_set_style_bg_opa(block, LV_OPA_COVER, 0);
+        lv_obj_set_style_radius(block, 3, 0);
+    }
+    boot_bar_current_value = 0;
+    boot_apply_value(boot_progress_bar, 0);
 
     boot_percent_label = lv_label_create(boot_splash_screen);
-    char percent_text[8];
-    snprintf(percent_text, sizeof(percent_text), "%u%%",
-             static_cast<unsigned>(boot_progress_state.percent));
-    lv_label_set_text(boot_percent_label, percent_text);
+    lv_label_set_text(boot_percent_label, "0%");
     lv_obj_set_style_text_font(boot_percent_label, &lv_font_montserrat_26, 0);
     lv_obj_set_style_text_color(boot_percent_label, lv_color_hex(BLUE), 0);
-    lv_obj_align(boot_percent_label, LV_ALIGN_TOP_MID, 0, 345);
+    lv_obj_set_width(boot_percent_label, 90);
+    lv_obj_set_style_text_align(boot_percent_label, LV_TEXT_ALIGN_LEFT, 0);
+    lv_obj_set_pos(boot_percent_label, 666, 313);
 
     boot_state_label = lv_label_create(boot_splash_screen);
     lv_label_set_text(boot_state_label, boot_progress_state.message);
     lv_obj_set_style_text_font(boot_state_label, &banco_escolar_font_16, 0);
     lv_obj_set_style_text_color(boot_state_label, lv_color_hex(theme_palette().primary_text), 0);
-    lv_obj_set_width(boot_state_label, 720);
     lv_label_set_long_mode(boot_state_label, LV_LABEL_LONG_DOT);
+    lv_obj_set_width(boot_state_label, 720);
     lv_obj_set_style_text_align(boot_state_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(boot_state_label, LV_ALIGN_TOP_MID, 0, 392);
+    lv_obj_align(boot_state_label, LV_ALIGN_TOP_MID, 0, 372);
 
-    boot_detail_label = lv_label_create(boot_splash_screen);
-    lv_obj_set_style_text_font(boot_detail_label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(boot_detail_label, lv_color_hex(theme_palette().secondary_text), 0);
-    lv_obj_set_width(boot_detail_label, 760);
-    lv_obj_set_height(boot_detail_label, 44);
-    lv_label_set_long_mode(boot_detail_label, LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_align(boot_detail_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(boot_detail_label, LV_ALIGN_TOP_MID, 0, 420);
+    // Una sola fila con lo que se verifica; cada uno recibe su palomita al quedar listo.
+    static const char *const check_names[BOOT_CHECK_COUNT] = {"Wi-Fi", "Hora", "microSD", "NFC"};
+    lv_obj_t *row = lv_obj_create(boot_splash_screen);
+    lv_obj_remove_style_all(row);
+    lv_obj_set_size(row, 760, 30);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 416);
+    lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_set_style_pad_column(row, 44, 0);
+    for (uint8_t i = 0; i < BOOT_CHECK_COUNT; ++i) {
+        lv_obj_t *chip = lv_obj_create(row);
+        lv_obj_remove_style_all(chip);
+        lv_obj_set_size(chip, LV_SIZE_CONTENT, 28);
+        lv_obj_clear_flag(chip, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_flex_flow(chip, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(chip, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+        lv_obj_set_style_pad_column(chip, 8, 0);
+        boot_check_icon[i] = lv_label_create(chip);
+        lv_obj_set_style_text_font(boot_check_icon[i], &lv_font_montserrat_16, 0);
+        boot_check_text[i] = lv_label_create(chip);
+        lv_label_set_text(boot_check_text[i], check_names[i]);
+        lv_obj_set_style_text_font(boot_check_text[i], &banco_escolar_font_16, 0);
+        boot_check_state[i] = -1;
+    }
+    update_boot_detail();
 
+    boot_display_timer = lv_timer_create(boot_display_tick, 100, nullptr);
     boot_splash_active = true;
     lv_scr_load(boot_splash_screen);
     boot_splash_started_ms = millis();
@@ -1062,28 +1106,33 @@ const char *sd_boot_status_text()
     return "MicroSD: no disponible";
 }
 
+NfcState nfc_get_state();
+
 void update_boot_detail()
 {
-    const char *wifi_text = "Wi-Fi: sin conexión";
-    switch (wifi_manager.state()) {
-        case WiFiState::CONNECTING: wifi_text = "Wi-Fi: conectando"; break;
-        case WiFiState::CONNECTED: wifi_text = "Wi-Fi: conectado"; break;
-        case WiFiState::ERROR: wifi_text = "Wi-Fi: no disponible"; break;
-        case WiFiState::DISCONNECTED: break;
-    }
+    if (boot_check_icon[0] == nullptr) return;
     const bool wifi_connected = wifi_manager.state() == WiFiState::CONNECTED;
-    const char *time_text = time_manager.isSynchronized() ? "Hora: sincronizada" :
-                            (wifi_connected && !boot_ntp_fallback_elapsed ?
-                                 "Hora: sincronizando" : "Hora: pendiente");
-    const char *sd_text = sd_boot_status_text();
-    const char *nfc_text = PN532_ENABLED ? "NFC: iniciando" : "NFC: deshabilitado";
-    char next_text[sizeof(boot_detail_text)];
-    snprintf(next_text, sizeof(next_text), "%s       %s\n%s       %s",
-             wifi_text, time_text, sd_text, nfc_text);
-    if (strcmp(next_text, boot_detail_text) == 0) return;
-    strncpy(boot_detail_text, next_text, sizeof(boot_detail_text) - 1);
-    boot_detail_text[sizeof(boot_detail_text) - 1] = '\0';
-    if (boot_detail_label != nullptr) lv_label_set_text(boot_detail_label, boot_detail_text);
+    const SdBootStatus sd = sd_boot_status(sd_manager.state());
+    const NfcState nfc = nfc_get_state();
+    const int8_t next[BOOT_CHECK_COUNT] = {
+        wifi_connected ? int8_t{1} : (boot_wifi_resolved ? int8_t{2} : int8_t{0}),
+        time_manager.isSynchronized() ? int8_t{1} : (boot_wifi_resolved ? int8_t{2} : int8_t{0}),
+        sd == SdBootStatus::AVAILABLE ? int8_t{1} : (sd == SdBootStatus::UNAVAILABLE ? int8_t{2} : int8_t{0}),
+        !PN532_ENABLED ? int8_t{2}
+            : ((nfc == NFC_READY || nfc == NFC_CARD_DETECTED) ? int8_t{1}
+               : (nfc == NFC_NO_DEVICE ? int8_t{2} : int8_t{0})),
+    };
+    for (uint8_t i = 0; i < BOOT_CHECK_COUNT; ++i) {
+        if (next[i] == boot_check_state[i]) continue;
+        boot_check_state[i] = next[i];
+        const bool ok = next[i] == 1;
+        const bool failed = next[i] == 2;
+        lv_label_set_text(boot_check_icon[i], ok ? LV_SYMBOL_OK : (failed ? LV_SYMBOL_WARNING : LV_SYMBOL_REFRESH));
+        lv_obj_set_style_text_color(boot_check_icon[i],
+            lv_color_hex(ok ? 0x2E9E5B : (failed ? 0xD9A620 : theme_palette().secondary_text)), 0);
+        lv_obj_set_style_text_color(boot_check_text[i],
+            lv_color_hex(ok ? theme_palette().primary_text : theme_palette().secondary_text), 0);
+    }
 }
 
 void register_student_activity()
@@ -3108,22 +3157,6 @@ void create_storage_view(lv_obj_t *screen)
     banco_ui::create_system_storage_screen(screen, info, {storage_action, nullptr});
 }
 
-void dev_action(banco_ui::SystemDevAction action, void *)
-{
-    using banco_ui::SystemDevAction;
-    switch (action) {
-    case SystemDevAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
-    case SystemDevAction::CAPTURE_REQUESTED: {
-        // La captura se encola; la pantalla actual se copia antes de cambiar nada.
-        lv_obj_t *const current_screen = lv_scr_act();
-        if (terminal_capture_request(true)) terminal_capture_previous_screen = current_screen;
-        break;
-    }
-    case SystemDevAction::TIMEOUT: teacher_host::exit_session(); break;
-    }
-}
-
-// Fecha y hora en que se compilo este programa, por ejemplo "17 dic 2026 09:32".
 void format_build_date(char *out, size_t size)
 {
     static const char *const MONTHS[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -3135,16 +3168,163 @@ void format_build_date(char *out, size_t size)
     snprintf(out, size, "%d %s %s %.5s", atoi(__DATE__ + 4), month, __DATE__ + 7, __TIME__);
 }
 
+// ---- Respaldos (pantalla Desarrollo) ----
+// Los horarios se guardan en NVS `banco_bkp`. El respaldo automatico por horario NO esta conectado
+// todavia (lo hara el chat de almacenamiento); aqui solo "Respaldar datos ahora" y "Verificar".
+banco_ui::SystemBackupSettings backup_settings = {false, -1, -1, false, -1, -1, -1};
+bool backup_settings_loaded = false;
+bool backup_busy = false;
+uint8_t backup_requested = 0;  // 1 respaldar datos, 3 verificar el ultimo
+uint8_t backup_count = 0;
+bool backup_result_ok = false;
+char backup_result_text[64] = "";
+char backup_last_daily[32] = "Nunca";
+char backup_last_name[32] = "";
+char backup_pending_text[48] = "";
+uint32_t backup_view_refresh_ms = 0;
+
+void backup_load_settings()
+{
+    if (backup_settings_loaded) return;
+    backup_settings_loaded = true;
+    Preferences prefs;
+    if (!prefs.begin("banco_bkp", true)) return;
+    backup_settings.daily_enabled = prefs.getBool("de", false);
+    backup_settings.daily_hour = prefs.getChar("dh", -1);
+    backup_settings.daily_minute = prefs.getChar("dm", -1);
+    backup_settings.weekly_enabled = prefs.getBool("we", false);
+    backup_settings.weekly_weekday = prefs.getChar("wd", -1);
+    backup_settings.weekly_hour = prefs.getChar("wh", -1);
+    backup_settings.weekly_minute = prefs.getChar("wm", -1);
+    prefs.end();
+}
+
+void backup_save_settings()
+{
+    Preferences prefs;
+    if (!prefs.begin("banco_bkp", false)) return;
+    prefs.putBool("de", backup_settings.daily_enabled);
+    prefs.putChar("dh", backup_settings.daily_hour);
+    prefs.putChar("dm", backup_settings.daily_minute);
+    prefs.putBool("we", backup_settings.weekly_enabled);
+    prefs.putChar("wd", backup_settings.weekly_weekday);
+    prefs.putChar("wh", backup_settings.weekly_hour);
+    prefs.putChar("wm", backup_settings.weekly_minute);
+    prefs.end();
+}
+
+// Cuenta los respaldos de la microSD y toma el mas reciente (datos_AAAA-MM-DD.respaldo).
+void backup_scan()
+{
+    backup_count = 0;
+    backup_last_name[0] = '\0';
+    snprintf(backup_last_daily, sizeof(backup_last_daily), "Nunca");
+    if (!sd_manager.isReady()) return;
+    std::vector<SdFileInfo> entries;
+    if (!sd_manager.listDirectory("respaldos", entries).ok()) return;
+    String latest;
+    for (const SdFileInfo &entry : entries) {
+        if (entry.is_directory || entry.name.length() != 25 || !entry.name.startsWith("datos_") ||
+            !entry.name.endsWith(".respaldo")) continue;
+        ++backup_count;
+        if (latest.isEmpty() || strcmp(entry.name.c_str(), latest.c_str()) > 0) latest = entry.name;
+    }
+    if (latest.isEmpty()) return;
+    snprintf(backup_last_name, sizeof(backup_last_name), "%s", latest.c_str());
+    static const char *const months[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+    const int year = atoi(latest.c_str() + 6);
+    const int month = atoi(latest.c_str() + 11);
+    const int day = atoi(latest.c_str() + 14);
+    if (month >= 1 && month <= 12)
+        snprintf(backup_last_daily, sizeof(backup_last_daily), "%d %s %d", day, months[month - 1], year);
+}
+
+banco_ui::SystemDevInfo backup_info()
+{
+    banco_ui::SystemDevInfo info = {};
+    info.last_daily = backup_last_daily;
+    info.last_result = backup_result_text[0] != '\0' ? backup_result_text
+                       : (backup_count > 0 ? "Hay respaldos en la microSD" : "A\xC3\xBAn sin respaldos");
+    info.last_result_ok = backup_result_text[0] != '\0' ? backup_result_ok : backup_count > 0;
+    info.backup_count = backup_count;
+    info.last_weekly = "Nunca";
+    if (!sd_manager.isReady()) snprintf(backup_pending_text, sizeof(backup_pending_text), "Pendiente: microSD no disponible");
+    else if (!time_manager.isSynchronized()) snprintf(backup_pending_text, sizeof(backup_pending_text), "Pendiente: sin hora sincronizada");
+    else backup_pending_text[0] = '\0';
+    info.pending_text = backup_pending_text[0] != '\0' ? backup_pending_text : nullptr;
+    info.busy = backup_busy;
+    info.settings = backup_settings;
+    info.build_version = nullptr;  // el programa no lleva numero de version propio todavia
+    info.build_date = dev_build_date;
+    return info;
+}
+
+void backup_refresh_view()
+{
+    if (pantalla_actual != PANTALLA_MASTER_MENU || teacher_view != teacher_host::View::DEV) return;
+    banco_ui::system_dev_update(lv_scr_act(), backup_info());
+}
+
+void backup_run_cb(lv_timer_t *)
+{
+    const uint8_t request = backup_requested;
+    backup_requested = 0;
+    if (request == 1) {
+        const BackupResult result = backup_run_now(false);
+        backup_result_ok = result == BackupResult::OK;
+        if (backup_result_ok) snprintf(backup_result_text, sizeof(backup_result_text), "OK");
+        else snprintf(backup_result_text, sizeof(backup_result_text), "Fall\xC3\xB3: %s", backup_result_name(result));
+    } else if (request == 3) {
+        backup_scan();
+        if (backup_last_name[0] == '\0') {
+            backup_result_ok = false;
+            snprintf(backup_result_text, sizeof(backup_result_text), "No hay respaldos que verificar");
+        } else {
+            backup_result_ok = backup_verify(backup_last_name);
+            snprintf(backup_result_text, sizeof(backup_result_text), backup_result_ok ? "Respaldo sano" : "Fall\xC3\xB3: respaldo da\xC3\xB1" "ado");
+        }
+    }
+    backup_scan();
+    backup_busy = false;
+    backup_refresh_view();
+}
+
+void backup_start(uint8_t request)
+{
+    if (backup_busy || !sd_manager.isReady()) return;
+    backup_busy = true;
+    backup_requested = request;
+    backup_refresh_view();  // muestra "Trabajando..." antes de bloquear la pantalla
+    lv_timer_t *timer = lv_timer_create(backup_run_cb, 200, nullptr);
+    lv_timer_set_repeat_count(timer, 1);
+}
+
+void dev_action(banco_ui::SystemDevAction action, const banco_ui::SystemBackupSettings *settings, void *)
+{
+    using banco_ui::SystemDevAction;
+    switch (action) {
+    case SystemDevAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case SystemDevAction::BACKUP_DATA_NOW: backup_start(1); break;
+    case SystemDevAction::BACKUP_CONFIG_NOW:
+        // El respaldo de configuracion (incluye datos de Wi-Fi) aun no existe en el modulo de respaldos.
+        backup_result_ok = false;
+        snprintf(backup_result_text, sizeof(backup_result_text), "Respaldo de configuraci\xC3\xB3n: a\xC3\xBAn no disponible");
+        backup_refresh_view();
+        break;
+    case SystemDevAction::VERIFY_LAST: backup_start(3); break;
+    case SystemDevAction::SETTINGS_CHANGED:
+        if (settings != nullptr) { backup_settings = *settings; backup_save_settings(); }
+        break;
+    case SystemDevAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
 void create_dev_view(lv_obj_t *screen)
 {
     format_build_date(dev_build_date, sizeof(dev_build_date));
-    banco_ui::SystemDevInfo info = {};
-    info.capture_state = terminal_capture_busy() ? banco_ui::SystemDevCaptureState::CAPTURING
-                                                 : banco_ui::SystemDevCaptureState::READY;
-    info.last_capture = nullptr;
-    info.build_version = nullptr;  // el programa no lleva numero de version propio todavia
-    info.build_date = dev_build_date;
-    banco_ui::create_system_dev_screen(screen, info, {dev_action, nullptr});
+    backup_load_settings();
+    backup_scan();
+    banco_ui::create_system_dev_screen(screen, backup_info(), {dev_action, nullptr});
 }
 
 // ---- Hora y fecha ----
@@ -3379,6 +3559,11 @@ void update_system_views()
                     : failure == WiFiFailure::NO_SIGNAL ? "No se encontr\xC3\xB3 la red o la se\xC3\xB1" "al es d\xC3\xA9" "bil"
                                                         : "Revisa la clave y la se\xC3\xB1" "al de la red");
             }
+        }
+    } else if (teacher_view == teacher_host::View::DEV) {
+        if (backup_view_refresh_ms == 0 || static_cast<int32_t>(millis() - backup_view_refresh_ms) >= 0) {
+            backup_view_refresh_ms = millis() + 1000;
+            backup_refresh_view();
         }
     } else if (teacher_view == teacher_host::View::TIME && time_view_refresh_ms != 0 &&
                static_cast<int32_t>(millis() - time_view_refresh_ms) >= 0) {
@@ -3828,7 +4013,8 @@ void startup_progress_timer_cb(lv_timer_t *timer)
     boot_progress_bar = nullptr;
     boot_percent_label = nullptr;
     boot_state_label = nullptr;
-    boot_detail_label = nullptr;
+    if (boot_display_timer != nullptr) { lv_timer_del(boot_display_timer); boot_display_timer = nullptr; }
+    for (uint8_t i = 0; i < BOOT_CHECK_COUNT; ++i) { boot_check_icon[i] = nullptr; boot_check_text[i] = nullptr; }
     lv_obj_t *ready_screen = boot_deferred_screen;
     boot_deferred_screen = nullptr;
     lv_scr_load_anim(ready_screen, LV_SCR_LOAD_ANIM_FADE_ON, 220, 0, true);
@@ -3871,16 +4057,20 @@ void note(const char *text)
     lv_obj_t *box = lv_label_create(lv_scr_act());
     lv_label_set_text(box, text);
     lv_label_set_long_mode(box, LV_LABEL_LONG_WRAP);
-    lv_obj_set_width(box, 520);
-    lv_obj_set_style_text_font(box, &banco_escolar_font_16, 0);
+    // Azul fuerte con borde claro: se lee igual en tema claro y oscuro.
+    lv_obj_set_width(box, 600);
+    lv_obj_set_style_text_font(box, banco_ui::ui_body_font(), 0);
     lv_obj_set_style_text_align(box, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_color(box, lv_color_hex(0xFFFFFF), 0);
-    lv_obj_set_style_bg_color(box, lv_color_hex(0x1F2A44), 0);
+    lv_obj_set_style_bg_color(box, lv_color_hex(0x1D4ED8), 0);
     lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(box, 12, 0);
-    lv_obj_set_style_pad_all(box, 12, 0);
-    lv_obj_align(box, LV_ALIGN_BOTTOM_MID, 0, -72);
-    lv_obj_del_delayed(box, 3000);
+    lv_obj_set_style_border_color(box, lv_color_hex(0xFFFFFF), 0);
+    lv_obj_set_style_border_width(box, 2, 0);
+    lv_obj_set_style_radius(box, 14, 0);
+    lv_obj_set_style_pad_hor(box, 16, 0);
+    lv_obj_set_style_pad_ver(box, 10, 0);
+    lv_obj_align(box, LV_ALIGN_BOTTOM_MID, 0, -76);
+    lv_obj_del_delayed(box, 3500);
 }
 
 }  // namespace teacher_host

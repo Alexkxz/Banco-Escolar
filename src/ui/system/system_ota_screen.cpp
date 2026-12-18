@@ -260,7 +260,7 @@ void build_card(lv_obj_t *screen, const OtaState *s)
     uint32_t pale = COLOR_BUTTON_SECONDARY;
     status_style(info.status, &status_text, &vivid, &pale);
 
-    lv_obj_t *card = create_panel(screen, 752, 188);
+    lv_obj_t *card = create_panel(screen, 752, info.updating ? 188 : 132);
     lv_obj_set_pos(card, 24, 92);
     lv_obj_set_style_pad_all(card, 0, 0);
     lv_obj_set_style_border_color(card, lv_color_hex(vivid), 0);
@@ -346,10 +346,13 @@ lv_obj_t *create_system_ota_screen(lv_obj_t *screen, const SystemOtaInfo &info,
 
     build_card(screen, s);
 
-    s->check = add_button(screen, "Buscar actualización", 24, 296, 368, 64, BLUE_SOLID, BLUE_PRESSED);
+    // Without the progress bar the card is shorter, so the buttons rise and grow a little.
+    const lv_coord_t buttons_y = info.updating ? 296 : 244;
+    const lv_coord_t buttons_h = info.updating ? 64 : 84;
+    s->check = add_button(screen, "Buscar actualización", 24, buttons_y, 368, buttons_h, BLUE_SOLID, BLUE_PRESSED);
     lv_obj_set_style_text_font(lv_obj_get_child(s->check, 0), ui_title_font(), 0);
     lv_obj_add_event_cb(s->check, check_event, LV_EVENT_CLICKED, s);
-    s->update = add_button(screen, "Actualizar ahora", 408, 296, 368, 64, GREEN_SOLID, GREEN_PRESSED);
+    s->update = add_button(screen, "Actualizar ahora", 408, buttons_y, 368, buttons_h, GREEN_SOLID, GREEN_PRESSED);
     lv_obj_set_style_text_font(lv_obj_get_child(s->update, 0), ui_title_font(), 0);
     lv_obj_add_event_cb(s->update, update_event, LV_EVENT_CLICKED, s);
     set_enabled(s->check, !info.updating && info.status != SystemOtaStatus::OFFLINE &&

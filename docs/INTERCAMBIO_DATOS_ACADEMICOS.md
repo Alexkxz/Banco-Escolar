@@ -1,6 +1,6 @@
 # Intercambio de datos académicos entre terminal y Panel Maestro
 
-**Estado: PROPUESTA para discutir (2026-12-15). Nada de esto está implementado.** Complementa PM.10A y el ÁREA 6 de `memoria.md`; no los reemplaza. Sin datos de alumnos en este documento: los valores son inventados.
+**Estado (2026-12-18): el usuario ELIGIÓ el registro de cambios (eventos) en lugar de seguir solo con el resumen por alumno. Formato aprobado en lo esencial; falta confirmar el denominador 3 de comprensión. Nada está implementado.** Ojo: desde el 2026-12-16 la terminal ya escribe el resumen por alumno con `src/services/roster_store.*` (lo hizo el chat de integración); el registro se agrega por debajo y el resumen se sigue generando para las pantallas. Hecho original: PROPUESTA del 2026-12-15. Complementa PM.10A y el ÁREA 6 de `memoria.md`; no los reemplaza. Sin datos de alumnos en este documento: los valores son inventados.
 
 ## 1. Punto de partida
 

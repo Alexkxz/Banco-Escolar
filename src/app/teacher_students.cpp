@@ -53,7 +53,7 @@ void create(lv_obj_t *screen)
     for (size_t i = 0; s_rows != nullptr && i < student_directory::count() && count < roster::MAX_STUDENTS; ++i) {
         const student_directory::Student *student = student_directory::at(i);
         if (student == nullptr) continue;
-        s_rows[count++] = {student->name, student->grade_text, student->id, card_registry::is_linked(student->id)};
+        s_rows[count++] = {student->name, student->grade_text, student->id, card_registry::is_linked(student->id), student->photo};
     }
     s_count = count;
     const banco_ui::TeacherStudentsInfo info = {s_rows, count, static_cast<uint16_t>(roster::MAX_STUDENTS)};

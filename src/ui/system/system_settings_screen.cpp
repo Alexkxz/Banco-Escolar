@@ -192,15 +192,19 @@ lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsIn
 
     const struct { const char *text; SystemSettingsAction action; lv_coord_t x; } EXTRA[2] = {
         {"Vincular tarjeta", SystemSettingsAction::LINK_CARD, 456},
-        {"Cambiar clave", SystemSettingsAction::CHANGE_CODE, 624}};
+        {"Cambiar clave", SystemSettingsAction::CHANGE_CODE, 620}};
     for (const auto &extra : EXTRA) {
         lv_obj_t *button = create_button(screen, extra.text);
-        lv_obj_set_size(button, 152, 44);
-        lv_obj_set_pos(button, extra.x, 400);
+        lv_obj_set_size(button, 156, 52);
+        lv_obj_set_pos(button, extra.x, 396);
         lv_obj_set_style_pad_all(button, 0, LV_PART_MAIN);
         make_button_solid(button);
-        lv_obj_set_style_bg_color(button, lv_color_hex(0x475569), LV_PART_MAIN);
-        lv_obj_set_style_bg_color(button, lv_color_hex(0x334155), LV_PART_MAIN | LV_STATE_PRESSED);
+        // Secondary color with a blue border, same language as the cards above.
+        lv_obj_set_style_radius(button, 16, LV_PART_MAIN);
+        lv_obj_set_style_bg_color(button, lv_color_hex(COLOR_BUTTON_SECONDARY), LV_PART_MAIN);
+        lv_obj_set_style_bg_color(button, lv_color_hex(COLOR_BLUE_PALE), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_set_style_border_width(button, 2, LV_PART_MAIN);
+        lv_obj_set_style_border_color(button, lv_color_hex(COLOR_BLUE), LV_PART_MAIN);
         lv_obj_add_event_cb(button, extra_event, LV_EVENT_CLICKED, state);
         lv_obj_set_user_data(button, reinterpret_cast<void *>(static_cast<intptr_t>(extra.action)));
     }

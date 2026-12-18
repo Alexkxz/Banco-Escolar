@@ -25,7 +25,7 @@ struct TeacherStudentFormInfo {
     uint8_t grade;             // 1..6
     char group;                // 'A'..'F'
     uint8_t list_number;       // 1..max_list_number
-    const char *avatar_file;   // solo texto de ejemplo, por ejemplo "alumno_a_128.jpg"
+    const char *avatar_file;   // ya no se muestra (la foto se busca por número de lista); se conserva por compatibilidad
     bool has_pin;              // true: ya tiene clave (nunca se muestra); false: "Sin definir"
     uint8_t max_list_number;   // por ejemplo 30
     bool real;                 // datos reales: sin clave ni archivo; al editar no cambia el numero

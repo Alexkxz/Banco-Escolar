@@ -129,6 +129,7 @@ const char *load_students()
         student.initials = s_data->initials[i];
         student.name = source->name;
         student.grade = source->grade_text;
+        student.photo = source->photo;
         if (!read_balances) continue;
         StudentAccount account = {};
         const StorageResult result = storage_manager.getStudentAccount(source->id, account);

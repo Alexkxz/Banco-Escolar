@@ -437,8 +437,8 @@ void free_state_event(lv_event_t *event)
 
 // ---- form construction ----
 
-constexpr lv_coord_t ROW_Y0 = 100;
-constexpr lv_coord_t ROW_PITCH = 54;
+constexpr lv_coord_t ROW_Y0 = 112;
+constexpr lv_coord_t ROW_PITCH = 68;
 constexpr lv_coord_t FIELD_X = 384;
 
 lv_coord_t row_y(int row) { return static_cast<lv_coord_t>(ROW_Y0 + row * ROW_PITCH); }
@@ -588,22 +588,10 @@ lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStud
     }
 
     if (!info.real) {
-        // Row 3: avatar file (example text only, not editable here).
-        add_row_label(screen, "Archivo de avatar", 3);
-        lv_obj_t *file_box = create_panel(screen, 392, 48);
-        lv_obj_set_pos(file_box, FIELD_X, row_y(3));
-        lv_obj_set_style_pad_all(file_box, 0, 0);
-        lv_obj_set_style_radius(file_box, 14, 0);
-        lv_obj_clear_flag(file_box, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_t *file_label = create_label(file_box, info.avatar_file != nullptr ? info.avatar_file : "",
-                                            COLOR_MUTED);
-        set_single_line_label(file_label, 364);
-        lv_obj_set_style_text_align(file_label, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_center(file_label);
-
-        // Row 4: 8-digit password (masked, own key pad).
-        add_row_label(screen, "Clave de 8 dígitos", 4);
-        lv_obj_t *pin_field = add_field(screen, 4, 392, &s->pin_label);
+        // Row 3: 8-digit password (masked, own key pad). Photos follow the list number,
+        // so the old "avatar file" row is gone.
+        add_row_label(screen, "Clave de 8 dígitos", 3);
+        lv_obj_t *pin_field = add_field(screen, 3, 392, &s->pin_label);
         lv_obj_add_event_cb(pin_field, pin_field_event, LV_EVENT_CLICKED, s);
         s->pin_hint = create_label(pin_field, "", COLOR_MUTED);
         set_single_line_label(s->pin_hint, 170);

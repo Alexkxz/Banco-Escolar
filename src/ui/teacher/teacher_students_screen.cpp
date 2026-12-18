@@ -3,6 +3,7 @@
 #include <new>
 #include <string.h>
 
+#include "../shared/student_avatar.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
 
@@ -17,12 +18,6 @@ constexpr lv_coord_t ROWS_Y = 152;
 constexpr uint8_t MAX_GRADES = 6;
 constexpr uint32_t BLUE_SOLID = 0x1D4ED8;
 constexpr uint32_t GREEN_SOLID = 0x15803D;
-
-struct Tone { ThemeColor pale; ThemeColor vivid; };
-constexpr Tone TONES[] = {
-    {COLOR_BLUE_PALE, COLOR_BLUE}, {COLOR_GREEN_PALE, COLOR_GREEN},
-    {COLOR_GOLD_PALE, COLOR_GOLD}, {COLOR_RED_PALE, COLOR_RED},
-};
 
 struct ListState {
     TeacherStudentsInfo info{};
@@ -104,51 +99,6 @@ uint8_t page_count(const ListState *s)
     return pages == 0 ? 1 : pages;
 }
 
-// First character of up to two words, UTF-8 aware, ASCII letters upper-cased.
-void make_initials(const char *name, char *out, size_t size)
-{
-    out[0] = '\0';
-    if (name == nullptr || size < 9) return;
-    size_t used = 0;
-    bool word_start = true;
-    uint8_t words = 0;
-    for (const char *p = name; *p != '\0' && words < 2;) {
-        const uint8_t lead = static_cast<uint8_t>(*p);
-        const size_t len = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-        if (lead == ' ') { word_start = true; ++p; continue; }
-        if (word_start && used + len < size) {
-            for (size_t i = 0; i < len && p[i] != '\0'; ++i) out[used++] = p[i];
-            if (len == 1 && out[used - 1] >= 'a' && out[used - 1] <= 'z') out[used - 1] -= 32;
-            out[used] = '\0';
-            ++words;
-            word_start = false;
-        }
-        size_t advance = 0;
-        while (advance < len && p[advance] != '\0') ++advance; // never step past the terminator
-        p += advance != 0 ? advance : 1;
-    }
-}
-
-lv_obj_t *make_avatar(lv_obj_t *parent, const char *name, size_t index, lv_coord_t size)
-{
-    const Tone &tone = TONES[index % (sizeof(TONES) / sizeof(TONES[0]))];
-    lv_obj_t *avatar = lv_obj_create(parent);
-    lv_obj_remove_style_all(avatar);
-    lv_obj_set_size(avatar, size, size);
-    lv_obj_set_style_radius(avatar, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(avatar, lv_color_hex(tone.pale), 0);
-    lv_obj_set_style_bg_opa(avatar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(avatar, lv_color_hex(tone.vivid), 0);
-    lv_obj_set_style_border_width(avatar, 2, 0);
-    lv_obj_clear_flag(avatar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    char initials[12];
-    make_initials(name, initials, sizeof(initials));
-    lv_obj_t *label = create_label(avatar, initials, tone.vivid);
-    lv_obj_set_style_text_font(label, size >= 60 ? ui_title_font() : ui_body_font(), 0);
-    lv_obj_center(label);
-    return avatar;
-}
-
 void style_solid(lv_obj_t *button, uint32_t color, uint32_t pressed)
 {
     make_button_solid(button);
@@ -209,13 +159,13 @@ void fill_rows(ListState *s)
         lv_obj_set_style_bg_color(row, lv_color_hex(COLOR_BLUE_PALE), LV_PART_MAIN | LV_STATE_PRESSED);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t *avatar = make_avatar(row, name, index, 44);
-        lv_obj_set_pos(avatar, 8, 4);
+        lv_obj_t *avatar = student_avatar_create(row, 44, student.photo);
+        lv_obj_set_pos(avatar, 10, (ROW_HEIGHT - 44) / 2);
 
         lv_obj_t *name_label = create_label(row, name, COLOR_TEXT);
         lv_obj_set_style_text_font(name_label, ui_title_font(), 0);
         set_name_label(name_label, name, 270, 44);
-        lv_obj_align(name_label, LV_ALIGN_LEFT_MID, 64, 0);
+        lv_obj_align(name_label, LV_ALIGN_LEFT_MID, 66, 0);
 
         lv_obj_t *grade = create_label(row, student.grade_group != nullptr ? student.grade_group : "",
                                        COLOR_GOLD);
@@ -409,9 +359,8 @@ lv_obj_t *create_teacher_students_screen(lv_obj_t *screen, const TeacherStudents
     const bool full = info.max_students > 0 && s->count >= info.max_students;
     char text[64];
     if (info.max_students > 0)
-        lv_snprintf(text, sizeof(text), "%u alumno%s  ·  %u de %u", static_cast<unsigned>(s->count),
-                    s->count == 1 ? "" : "s", static_cast<unsigned>(s->count),
-                    static_cast<unsigned>(info.max_students));
+        lv_snprintf(text, sizeof(text), "%u alumno%s  ·  máximo %u", static_cast<unsigned>(s->count),
+                    s->count == 1 ? "" : "s", static_cast<unsigned>(info.max_students));
     else
         lv_snprintf(text, sizeof(text), "%u alumno%s", static_cast<unsigned>(s->count),
                     s->count == 1 ? "" : "s");
@@ -421,8 +370,8 @@ lv_obj_t *create_teacher_students_screen(lv_obj_t *screen, const TeacherStudents
 
     lv_obj_t *add = create_button(screen, "Agregar alumno");
     style_solid(add, GREEN_SOLID, 0x166534);
-    lv_obj_set_size(add, 220, 52);
-    lv_obj_set_pos(add, 556, 50);
+    lv_obj_set_size(add, 220, 44);
+    lv_obj_set_pos(add, 556, 54);
     lv_obj_set_style_text_font(lv_obj_get_child(add, 0), ui_title_font(), 0);
     lv_obj_set_user_data(add, s);
     lv_obj_add_event_cb(add, simple_event, LV_EVENT_CLICKED,

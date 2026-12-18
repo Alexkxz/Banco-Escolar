@@ -2,6 +2,7 @@
 
 #include <new>
 
+#include "../shared/student_avatar.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
 
@@ -31,7 +32,7 @@ enum class Mode : uint8_t { WAITING, VERIFYING, SUCCESS, USED };
 
 struct Row {
     lv_obj_t *panel = nullptr;
-    lv_obj_t *initials = nullptr;
+    lv_obj_t *avatar = nullptr;
     lv_obj_t *name = nullptr;
     lv_obj_t *uid = nullptr;
     lv_obj_t *chip = nullptr;
@@ -138,17 +139,16 @@ void refresh(NfcState *s)
         const TeacherNfcStudent &student = s->info.students[index];
         const bool linked = s->linked[index];
         lv_obj_clear_flag(row.panel, LV_OBJ_FLAG_HIDDEN);
-        lv_label_set_text(row.initials, student.initials != nullptr ? student.initials : "");
+        if (row.avatar != nullptr) lv_obj_del(row.avatar);
+        row.avatar = student_avatar_create(row.panel, 44, student.photo);
+        lv_obj_set_pos(row.avatar, 10, 11);
         lv_label_set_text(row.name, student.name != nullptr ? student.name : "");
         lv_obj_set_style_text_font(row.name, ui_title_font(), 0);
-        set_name_label(row.name, student.name, 248, 44);
-
-        char text[40];
-        if (linked && !s->info.demo) lv_snprintf(text, sizeof(text), "Tarjeta registrada");
-        else if (linked) lv_snprintf(text, sizeof(text), "UID: %s", s->uid[index] != nullptr ? s->uid[index] : EXAMPLE_UID);
-        else lv_snprintf(text, sizeof(text), "Sin tarjeta");
-        lv_label_set_text(row.uid, text);
-        lv_obj_set_style_text_color(row.uid, lv_color_hex(linked ? COLOR_GREEN : COLOR_MUTED), 0);
+        set_name_label(row.name, student.name, 236, 44);
+        // The name gets the whole height of the row; the state lives in the chip, so the
+        // third line ("Sin tarjeta" / "Tarjeta registrada") is gone and long names do not crowd.
+        lv_obj_align(row.name, LV_ALIGN_LEFT_MID, 66, 0);
+        set_shown(row.uid, false);
 
         lv_label_set_text(row.chip_label, linked ? "Vinculada" : "Sin vincular");
         lv_obj_set_style_text_color(row.chip_label, lv_color_hex(linked ? COLOR_GREEN : COLOR_GOLD), 0);
@@ -560,26 +560,12 @@ void build_row(lv_obj_t *screen, NfcState *s, uint8_t index)
     lv_obj_set_style_pad_all(row.panel, 0, 0);
     lv_obj_set_style_radius(row.panel, 14, 0);
 
-    lv_obj_t *badge = lv_obj_create(row.panel);
-    lv_obj_remove_style_all(badge);
-    lv_obj_set_size(badge, 42, 42);
-    lv_obj_set_pos(badge, 12, 12);
-    lv_obj_set_style_radius(badge, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(badge, lv_color_hex(COLOR_BLUE_PALE), 0);
-    lv_obj_set_style_bg_opa(badge, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_width(badge, 1, 0);
-    lv_obj_set_style_border_color(badge, lv_color_hex(COLOR_BLUE), 0);
-    lv_obj_clear_flag(badge, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    row.initials = create_label(badge, "", COLOR_TEXT);
-    lv_obj_center(row.initials);
-
     row.name = create_label(row.panel, "", COLOR_TEXT);
     lv_obj_set_style_text_font(row.name, ui_title_font(), 0);
-    set_single_line_label(row.name, 240);
-    lv_obj_set_pos(row.name, 66, 1);
-    row.uid = create_label(row.panel, "", COLOR_MUTED);
-    set_single_line_label(row.uid, 240);
-    lv_obj_set_pos(row.uid, 66, 44);
+    set_single_line_label(row.name, 236);
+    lv_obj_align(row.name, LV_ALIGN_LEFT_MID, 66, 0);
+    row.uid = create_label(row.panel, "", COLOR_MUTED);  // kept but never shown
+    lv_obj_add_flag(row.uid, LV_OBJ_FLAG_HIDDEN);
 
     row.chip = create_panel(row.panel, 130, 30);
     lv_obj_set_pos(row.chip, 320, 18);

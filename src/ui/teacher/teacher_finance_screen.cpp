@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "../art/art_images.h"
+#include "../shared/student_avatar.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
 
@@ -154,15 +155,6 @@ const TeacherFinanceMovement *last_movement(const FinanceState *s, uint8_t stude
     return nullptr;
 }
 
-void add_avatar(lv_obj_t *parent, lv_coord_t cx, lv_coord_t cy, int percent)
-{
-    lv_obj_t *image = lv_img_create(parent); // art avatar until the SD photo / gender field exists
-    lv_img_set_src(image, &art::avatar_alumno_128);
-    lv_img_set_zoom(image, static_cast<uint16_t>(256 * percent / 100));
-    lv_obj_set_pos(image, static_cast<lv_coord_t>(cx - 64), static_cast<lv_coord_t>(cy - 64));
-    lv_obj_clear_flag(image, LV_OBJ_FLAG_CLICKABLE);
-}
-
 void add_row(FinanceState *s, uint8_t slot, uint8_t index)
 {
     const TeacherFinanceStudent &student = s->info.students[index];
@@ -179,8 +171,9 @@ void add_row(FinanceState *s, uint8_t slot, uint8_t index)
     lv_obj_set_user_data(row, s);
     lv_obj_add_event_cb(row, on_event, LV_EVENT_CLICKED, data_of(A_ROW, index));
 
-    add_avatar(row, 34, static_cast<lv_coord_t>(ROW_H / 2 - 1), 37);
-    lv_obj_t *name = add_label(row, "", COLOR_TEXT, 68, 17, 304);
+    lv_obj_t *avatar = student_avatar_create(row, 44, student.photo);
+    lv_obj_set_pos(avatar, 10, (ROW_H - 44) / 2);
+    lv_obj_t *name = add_label(row, "", COLOR_TEXT, 66, 17, 304);
     set_name_label(name, student.name, 304, 22);
     add_label(row, student.grade != nullptr ? student.grade : "", COLOR_MUTED, 374, 17, 40, LV_TEXT_ALIGN_CENTER);
     char text[32];
@@ -315,7 +308,8 @@ void open_card(FinanceState *s, uint8_t index)
     lv_obj_set_style_border_color(window, lv_color_hex(COLOR_GOLD), 0);
     lv_obj_clear_flag(window, LV_OBJ_FLAG_SCROLLABLE);
 
-    add_avatar(window, 52, 50, 58);
+    lv_obj_t *window_avatar = student_avatar_create(window, 58, student.photo);
+    lv_obj_set_pos(window_avatar, 23, 21);
     lv_obj_t *name = add_label(window, "", COLOR_TEXT, 100, 18, 516);
     set_name_label(name, student.name, 516, 26);
     char text[64];

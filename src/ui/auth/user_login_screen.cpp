@@ -12,7 +12,7 @@ namespace {
 constexpr uint8_t PASSWORD_LENGTH = 8;
 constexpr uint8_t MAX_ATTEMPTS = 3;
 constexpr uint32_t LOCK_SECONDS = 30;
-constexpr uint8_t TILES_PER_PAGE = 8;
+
 constexpr lv_coord_t TILE_WIDTH = 176;
 constexpr lv_coord_t TILE_HEIGHT = 132;
 constexpr lv_coord_t DOT_SIZE = 26;
@@ -55,6 +55,7 @@ struct LoginState {
 };
 
 // Kept outside the screen so that leaving it does not reset them.
+uint32_t s_gesture_ms = 0;
 uint8_t s_failures = 0;
 bool s_locked = false;
 uint32_t s_lock_started = 0;
@@ -69,6 +70,8 @@ uint32_t lock_seconds_left()
 
 struct KeyContext { LoginState *state; char key; };
 struct TileContext { LoginState *state; size_t index; };
+
+constexpr uint8_t TILES_PER_PAGE = 4;  // una fila de 4 alumnos por pagina
 
 uint8_t page_count(const LoginState *state)
 {
@@ -334,8 +337,8 @@ void show_entry(LoginState *state, size_t index)
     lv_label_set_text(state->subtitle, "8 n\xC3\xBAmeros");
     lv_label_set_text(state->leave_label, "Regresar");
     if (state->entry_avatar != nullptr) lv_obj_del(state->entry_avatar);
-    state->entry_avatar = make_avatar(state->entry, user, index, 112);
-    lv_obj_set_pos(state->entry_avatar, 108, 8);
+    state->entry_avatar = make_avatar(state->entry, user, index, 132);
+    lv_obj_set_pos(state->entry_avatar, 102, 0);
     lv_label_set_text(state->entry_name, user.display_name != nullptr ? user.display_name : "");
     lv_obj_set_style_text_font(state->entry_name, ui_title_font(), 0);
     set_name_label(state->entry_name, user.display_name, 280, 64);
@@ -369,7 +372,7 @@ void show_picker(LoginState *state)
     lv_label_set_text(state->title, "\xC2\xBF" "Qui\xC3\xA9n eres?");
     lv_label_set_text(state->subtitle, state->actions.picker_note != nullptr
                                            ? state->actions.picker_note : "Toca tu nombre");
-    lv_label_set_text(state->leave_label, "Volver");
+    lv_label_set_text(state->leave_label, "Regresar");
     clear_entry(state);
 }
 
@@ -378,6 +381,7 @@ void tile_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *tile = static_cast<TileContext *>(lv_event_get_user_data(event));
     if (tile == nullptr || tile->state == nullptr) return;
+    if (lv_tick_elaps(s_gesture_ms) < 450) return;  // el dedo acaba de deslizar: no es un toque
     LoginState *state = tile->state;
     const uint32_t user_id = state->users[tile->index].user_id;
     if (state->actions.needs_password != nullptr &&
@@ -413,6 +417,44 @@ void refresh_pager(LoginState *state)
     }
 }
 
+lv_obj_t *build_tile(LoginState *state, lv_obj_t *parent, size_t index, lv_coord_t w, lv_coord_t h)
+{
+    const bool teacher = index == 0;
+    lv_obj_t *tile = create_panel(parent, w, h);
+    lv_obj_set_style_pad_all(tile, 0, 0);
+    lv_obj_set_style_radius(tile, 20, 0);
+    lv_obj_set_style_border_width(tile, 2, 0);
+    lv_obj_set_style_border_color(tile, lv_color_hex(teacher ? COLOR_GOLD : COLOR_BORDER), 0);
+    lv_obj_set_style_bg_color(tile, lv_color_hex(COLOR_BLUE_PALE), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(tile, LV_OBJ_FLAG_SCROLLABLE);
+    void *memory = lv_mem_alloc(sizeof(TileContext));
+    if (memory != nullptr) {
+        auto *context = new (memory) TileContext{state, index};
+        lv_obj_add_event_cb(tile, tile_event, LV_EVENT_CLICKED, context);
+        lv_obj_add_event_cb(tile, free_tile_event, LV_EVENT_DELETE, context);
+    }
+    return tile;
+}
+
+// Nombre (y "Maestro" si el nombre no lo dice ya) bajo o junto a la foto.
+void add_tile_name(lv_obj_t *tile, const LoginUser &user, size_t index, lv_coord_t x, lv_coord_t y,
+                   lv_coord_t width, lv_coord_t max_height, lv_align_t align, lv_text_align_t text_align)
+{
+    const bool shows_role = index == 0 && user.display_name != nullptr &&
+                            strcmp(user.display_name, "Maestro") != 0;
+    lv_obj_t *name = create_label(tile, user.display_name, COLOR_TEXT);
+    lv_obj_set_style_text_align(name, text_align, 0);
+    set_name_label(name, user.display_name, width, shows_role ? 22 : max_height);
+    lv_obj_align(name, align, x, y);
+    if (shows_role) {
+        lv_obj_t *role = create_label(tile, "Maestro", COLOR_GOLD);
+        set_single_line_label(role, width);
+        lv_obj_set_style_text_align(role, text_align, 0);
+        lv_obj_align(role, align, x, y + 22);
+    }
+}
+
 void fill_tiles(LoginState *state)
 {
     if (state->tiles != nullptr) lv_obj_del(state->tiles);
@@ -425,36 +467,12 @@ void fill_tiles(LoginState *state)
     for (uint8_t slot = 0; slot < TILES_PER_PAGE && first + slot < state->count; ++slot) {
         const size_t index = first + slot;
         const LoginUser &user = state->users[index];
-        const bool teacher = index == 0;
-        lv_obj_t *tile = create_panel(state->tiles, TILE_WIDTH, TILE_HEIGHT);
-        lv_obj_set_pos(tile, 24 + (slot % 4) * (TILE_WIDTH + 16), (slot / 4) * (TILE_HEIGHT + 10));
-        lv_obj_set_style_pad_all(tile, 0, 0);
-        lv_obj_set_style_radius(tile, 20, 0);
-        lv_obj_set_style_border_width(tile, 2, 0);
-        lv_obj_set_style_border_color(tile, lv_color_hex(teacher ? COLOR_GOLD : COLOR_BORDER), 0);
-        lv_obj_set_style_bg_color(tile, lv_color_hex(COLOR_BLUE_PALE), LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_add_flag(tile, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_t *avatar = make_avatar(tile, user, index, 72);
-        lv_obj_align(avatar, LV_ALIGN_TOP_MID, 0, 10);
-        lv_obj_t *name = create_label(tile, user.display_name, COLOR_TEXT);
-        lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
-        const bool shows_role = teacher && user.display_name != nullptr &&
-                                strcmp(user.display_name, "Maestro") != 0;
-        set_name_label(name, user.display_name, TILE_WIDTH - 16, shows_role ? 22 : 44);
-        lv_obj_align(name, LV_ALIGN_TOP_MID, 0, shows_role ? 88 : 84);
-        const bool role_adds_info = teacher && user.display_name != nullptr &&
-                                    strcmp(user.display_name, "Maestro") != 0;
-        if (role_adds_info) {
-            lv_obj_t *role = create_label(tile, "Maestro", COLOR_GOLD);
-            set_single_line_label(role, TILE_WIDTH - 16);
-            lv_obj_set_style_text_align(role, LV_TEXT_ALIGN_CENTER, 0);
-            lv_obj_align(role, LV_ALIGN_TOP_MID, 0, 108);
-        }
-        void *memory = lv_mem_alloc(sizeof(TileContext));
-        if (memory == nullptr) continue;
-        auto *context = new (memory) TileContext{state, index};
-        lv_obj_add_event_cb(tile, tile_event, LV_EVENT_CLICKED, context);
-        lv_obj_add_event_cb(tile, free_tile_event, LV_EVENT_DELETE, context);
+        // Una sola fila de 4 por pagina, fotos grandes.
+        lv_obj_t *tile = build_tile(state, state->tiles, index, 176, 252);
+        lv_obj_set_pos(tile, 24 + slot * 192, 17);
+        lv_obj_t *avatar = make_avatar(tile, user, index, 132);
+        lv_obj_align(avatar, LV_ALIGN_TOP_MID, 0, 14);
+        add_tile_name(tile, user, index, 0, 156, 160, 66, LV_ALIGN_TOP_MID, LV_TEXT_ALIGN_CENTER);
     }
     refresh_pager(state);
 }
@@ -467,6 +485,22 @@ void page_event(lv_event_t *event)
     const intptr_t delta = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
     if (state == nullptr) return;
     const intptr_t target = static_cast<intptr_t>(state->page) + delta;
+    if (target < 0 || target >= page_count(state)) return;
+    state->page = static_cast<uint8_t>(target);
+    fill_tiles(state);
+}
+
+void gesture_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_GESTURE) return;
+    auto *state = static_cast<LoginState *>(lv_event_get_user_data(event));
+    if (state == nullptr || lv_obj_has_flag(state->picker, LV_OBJ_FLAG_HIDDEN)) return;
+    const lv_dir_t dir = lv_indev_get_gesture_dir(lv_indev_get_act());
+    s_gesture_ms = lv_tick_get();
+    intptr_t target = state->page;
+    if (dir == LV_DIR_LEFT) target += 1;        // el dedo va a la izquierda: siguiente pagina
+    else if (dir == LV_DIR_RIGHT) target -= 1;
+    else return;
     if (target < 0 || target >= page_count(state)) return;
     state->page = static_cast<uint8_t>(target);
     fill_tiles(state);
@@ -535,19 +569,21 @@ lv_obj_t *create_user_login_screen(lv_obj_t *screen, const LoginUser *users, siz
     lv_obj_align(state->subtitle, LV_ALIGN_TOP_LEFT, 30, 84);
 
     // Back/leave button: exits the picker, or returns from the password view to the picker.
-    lv_obj_t *leave = create_button(screen, "Volver");
+    lv_obj_t *leave = create_button(screen, "Regresar");
     style_solid(leave, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
     lv_obj_set_size(leave, 160, 44);
     lv_obj_set_pos(leave, 24, 400);
     state->leave_label = lv_obj_get_child(leave, 0);
     lv_obj_add_event_cb(leave, leave_event, LV_EVENT_CLICKED, state);
 
+    lv_obj_add_event_cb(screen, gesture_event, LV_EVENT_GESTURE, state);
+
     // Picker view
     state->picker = lv_obj_create(screen);
     lv_obj_remove_style_all(state->picker);
     lv_obj_set_size(state->picker, 800, 292);
     lv_obj_set_pos(state->picker, 0, 108);
-    // Not clickable: it must not swallow the touches meant for Volver and the pager below it.
+    // Not clickable: it must not swallow the touches meant for Regresar and the pager below it.
     lv_obj_clear_flag(state->picker, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE));
     lv_obj_t *pager = lv_obj_create(screen);
     state->pager = pager;
@@ -574,7 +610,7 @@ lv_obj_t *create_user_login_screen(lv_obj_t *screen, const LoginUser *users, siz
     lv_obj_set_style_text_font(state->entry_name, ui_title_font(), 0);
     set_single_line_label(state->entry_name, 280);
     lv_obj_set_style_text_align(state->entry_name, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(state->entry_name, 24, 134);
+    lv_obj_set_pos(state->entry_name, 24, 142);
     for (uint8_t i = 0; i < PASSWORD_LENGTH; ++i) {
         lv_obj_t *dot = lv_obj_create(state->entry);
         lv_obj_remove_style_all(dot);

@@ -36,6 +36,7 @@ struct TeacherNfcStudent {
     const char *name;         // e.g. "Alumno A"
     bool linked;              // initial state
     const char *uid_partial;  // preview only, used when linked, e.g. "04 XX XX XX"
+    const lv_img_dsc_t *photo = nullptr; // foto cuadrada del alumno; sin ella se usa el monito generico
 };
 
 struct TeacherNfcInfo {

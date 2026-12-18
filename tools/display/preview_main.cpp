@@ -842,15 +842,12 @@ void edit_action(EditDataAction action, void *)
     show_page(action == EditDataAction::BACK ? PreviewPage::TEACHER : PreviewPage::WELCOME);
 }
 
-void dev_action(SystemDevAction action, void *)
+void dev_action(SystemDevAction action, const SystemBackupSettings *, void *)
 {
     switch (action) {
     case SystemDevAction::BACK: show_page(PreviewPage::TEACHER); break;
     case SystemDevAction::TIMEOUT: show_page(PreviewPage::WELCOME); break;
-    case SystemDevAction::CAPTURE_REQUESTED:
-        // Needs diag1_receiver.py waiting on the PC (--mode listen).
-        if (!terminal_capture_request(true)) set_preview_status("Ya hay una captura en curso");
-        break;
+    default: break; // maqueta: los respaldos y los ajustes no hacen nada ni se guardan
     }
 }
 
@@ -1171,9 +1168,27 @@ void build_page(PreviewPage page, lv_obj_t *screen)
         break;
     }
     case PreviewPage::DEV: {
-        const SystemDevInfo info = {SystemDevCaptureState::READY,
-                                    "\xC3\x9Altima captura: 14:02:45", "1.4.2",
-                                    "10 dic 2026 13:20"};
+        // Datos de EJEMPLO ficticios; cada vez que se abre la pantalla alterna la variante.
+        static bool defined_variant = false;
+        defined_variant = !defined_variant;
+        SystemDevInfo info = {};
+        info.build_version = "1.4.2";
+        info.build_date = "10 dic 2026 13:20";
+        info.backup_count = defined_variant ? 9 : 0;
+        if (defined_variant) {
+            info.last_daily = "18 dic 2026 \xC2\xB7 20:00";
+            info.last_result = "OK";
+            info.last_result_ok = true;
+            info.last_weekly = "13 dic 2026";
+            info.settings = {true, 20, 0, true, 6, 20, 0};
+        } else {
+            info.last_daily = "Nunca";
+            info.last_result = "Fall\xC3\xB3: microSD no disponible";
+            info.last_result_ok = false;
+            info.last_weekly = "Nunca";
+            info.pending_text = "Pendiente: sin hora sincronizada";
+            info.settings = {false, -1, -1, false, -1, -1, -1};
+        }
         create_system_dev_screen(screen, info, {dev_action, nullptr});
         break;
     }

@@ -29,6 +29,7 @@
 #endif
 #include "sd_file_test.h"
 #include "sd_push.h"
+#include "../storage/backup_manager.h"
 #endif
 #include "diag_capture_protocol.h"
 
@@ -474,6 +475,14 @@ void parse_line(const char *line)
         Serial.flush();
         delay(500);
         esp_restart();
+    }
+
+    if (strcmp(line, "BACKUP NOW") == 0) { backup_run_now(true); return; }
+    if (strcmp(line, "BACKUP LIST") == 0) { backup_list(); return; }
+    constexpr char BACKUP_VERIFY_PREFIX[] = "BACKUP VERIFY ";
+    if (strncmp(line, BACKUP_VERIFY_PREFIX, sizeof(BACKUP_VERIFY_PREFIX) - 1U) == 0) {
+        backup_verify(line + sizeof(BACKUP_VERIFY_PREFIX) - 1U);
+        return;
     }
 
     if (strcmp(line, "DATOS PRUEBA") == 0) {

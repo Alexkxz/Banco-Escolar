@@ -566,7 +566,7 @@ lv_obj_t *create_teacher_movement_screen(lv_obj_t *screen, const TeacherMovement
     add_header(screen, s);
 
     // Chosen amount: big number plus the unit.
-    lv_obj_t *amount_box = create_panel(screen, 752, 76);
+    lv_obj_t *amount_box = create_panel(screen, 752, 84);
     lv_obj_set_pos(amount_box, 24, 122);
     lv_obj_set_style_pad_all(amount_box, 0, 0);
     lv_obj_set_style_radius(amount_box, 16, 0);
@@ -588,8 +588,8 @@ lv_obj_t *create_teacher_movement_screen(lv_obj_t *screen, const TeacherMovement
         char text[8];
         lv_snprintf(text, sizeof(text), "%s%u", info.is_entry ? "+" : "-",
                     static_cast<unsigned>(QUICK_VALUES[i]));
-        lv_obj_t *button = add_button(screen, text, static_cast<lv_coord_t>(24 + i * 192), 210,
-                                      176, 64, solid(s), solid(s));
+        lv_obj_t *button = add_button(screen, text, static_cast<lv_coord_t>(24 + i * 192), 220,
+                                      176, 70, solid(s), solid(s));
         lv_obj_set_style_text_font(lv_obj_get_child(button, 0), ui_title_font(), 0);
         lv_obj_set_user_data(button, s);
         lv_obj_add_event_cb(button, quick_event, LV_EVENT_CLICKED,
@@ -597,16 +597,16 @@ lv_obj_t *create_teacher_movement_screen(lv_obj_t *screen, const TeacherMovement
         s->quick[i] = button;
     }
 
-    lv_obj_t *other = add_button(screen, "Otra cantidad", 24, 286, 368, 56, BLUE_SOLID, 0x1E3A8A);
+    lv_obj_t *other = add_button(screen, "Otra cantidad", 24, 304, 368, 56, BLUE_SOLID, 0x1E3A8A);
     lv_obj_add_event_cb(other, other_event, LV_EVENT_CLICKED, s);
-    s->clear = add_button(screen, "Poner en 0", 408, 286, 368, 56, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    s->clear = add_button(screen, "Poner en 0", 408, 304, 368, 56, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_add_event_cb(s->clear, clear_event, LV_EVENT_CLICKED, s);
 
     s->feedback = create_label(screen, "", COLOR_GOLD);
     lv_obj_set_style_text_font(s->feedback, ui_title_font(), 0);
     set_single_line_label(s->feedback, 752);
     lv_obj_set_style_text_align(s->feedback, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s->feedback, 24, 354);
+    lv_obj_set_pos(s->feedback, 24, 366);
 
     lv_obj_t *back = add_button(screen, "Regresar", 24, 400, 160, 44, BLUE_SOLID, 0x1E3A8A);
     lv_obj_add_event_cb(back, back_event, LV_EVENT_CLICKED, s);

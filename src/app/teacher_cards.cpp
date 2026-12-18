@@ -56,7 +56,7 @@ bool fill_list()
         s_list->ids[count] = student->id;
         make_initials(student->name, s_list->initials[count]);
         s_list->rows[count] = {s_list->initials[count], student->name,
-                               card_registry::is_linked(student->id), nullptr};
+                               card_registry::is_linked(student->id), nullptr, student->photo};
         ++count;
     }
     s_list->count = count;

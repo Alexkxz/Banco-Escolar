@@ -23,6 +23,7 @@ struct TeacherFinanceStudent {
     const char *name;     // UTF-8
     const char *grade;    // e.g. "3.\xC2\xBA"
     uint32_t balance;     // Aureos
+    const lv_img_dsc_t *photo = nullptr; // foto cuadrada del alumno; sin ella se usa el monito generico
 };
 
 // Newest first. Shared with the "Movimientos" screen.

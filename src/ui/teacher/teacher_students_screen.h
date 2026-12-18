@@ -23,6 +23,7 @@ struct TeacherStudentRow {
     const char *grade_group;  // ya formateado, por ejemplo "3.º A"
     uint8_t list_number;      // numero de lista
     bool card_linked;         // true: "Vinculada"; false: "Sin vincular"
+    const lv_img_dsc_t *photo = nullptr; // foto cuadrada del alumno; sin ella se usa el monito generico
 };
 
 struct TeacherStudentsInfo {

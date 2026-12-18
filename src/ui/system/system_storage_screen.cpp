@@ -183,19 +183,31 @@ lv_obj_t *create_system_storage_screen(lv_obj_t *screen, const SystemStorageInfo
     build_card(screen, 24, "Memoria interna", info.internal_memory);
     build_card(screen, 408, "Tarjeta microSD", info.sd_card);
 
-    char text[80];
-    lv_snprintf(text, sizeof(text), "Alumnos guardados: %u     Movimientos: %u",
-                static_cast<unsigned>(info.students_saved), static_cast<unsigned>(info.movements_saved));
-    lv_obj_t *counts = create_label(screen, text, COLOR_GOLD);
-    lv_obj_set_style_text_font(counts, ui_title_font(), 0);
-    set_single_line_label(counts, 752);
-    lv_obj_set_style_text_align(counts, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(counts, 24, 298);
+    // Two quiet chips (body font) instead of one large gold line.
+    char text[48];
+    for (int i = 0; i < 2; ++i) {
+        const unsigned value = static_cast<unsigned>(i == 0 ? info.students_saved : info.movements_saved);
+        lv_snprintf(text, sizeof(text), i == 0 ? "Alumnos guardados: %u" : "Movimientos: %u", value);
+        lv_obj_t *chip = lv_obj_create(screen);
+        lv_obj_remove_style_all(chip);
+        lv_obj_set_size(chip, 368, 32);
+        lv_obj_set_pos(chip, i == 0 ? 24 : 408, 298);
+        lv_obj_set_style_radius(chip, 16, 0);
+        lv_obj_set_style_bg_color(chip, lv_color_hex(COLOR_BUTTON_SECONDARY), 0);
+        lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_width(chip, 1, 0);
+        lv_obj_set_style_border_color(chip, lv_color_hex(COLOR_BORDER), 0);
+        lv_obj_clear_flag(chip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *counts = create_label(chip, text, COLOR_TEXT);
+        set_single_line_label(counts, 344);
+        lv_obj_set_style_text_align(counts, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(counts);
+    }
 
-    lv_obj_t *check = add_button(screen, "Revisar", 24, 336, 368, 56, BLUE_SOLID, BLUE_PRESSED);
+    lv_obj_t *check = add_button(screen, "Revisar microSD", 24, 342, 368, 52, BLUE_SOLID, BLUE_PRESSED);
     lv_obj_set_style_text_font(lv_obj_get_child(check, 0), ui_title_font(), 0);
     bind(check, s, SystemStorageAction::CHECK);
-    lv_obj_t *refresh = add_button(screen, "Actualizar", 408, 336, 368, 56, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_t *refresh = add_button(screen, "Actualizar cifras", 408, 342, 368, 52, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_set_style_text_font(lv_obj_get_child(refresh, 0), ui_title_font(), 0);
     bind(refresh, s, SystemStorageAction::REFRESH);
 

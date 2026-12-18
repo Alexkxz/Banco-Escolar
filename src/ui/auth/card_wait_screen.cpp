@@ -10,7 +10,7 @@ namespace banco_ui {
 namespace {
 
 constexpr uint32_t WAIT_WINDOW_MS = 5000;
-constexpr uint32_t RESULT_MS = 2500;
+constexpr uint32_t RESULT_MS = 830;  // el mensaje "Tarjeta leida" dura 0.8 s
 constexpr lv_coord_t RING_SIZE = 212;
 
 enum class Mode : uint8_t { WAITING, VERIFYING, NOT_REGISTERED, CARD_READ };
