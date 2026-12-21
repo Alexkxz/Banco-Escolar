@@ -14,6 +14,13 @@ bool has_teacher_code();
 bool set_teacher_code(const char *code);    // exactly CODE_LENGTH digits
 bool verify_teacher_code(const char *code);
 
+// Student codes: one salted hash per student number (NVS key "s<id>"). The teacher can only
+// clear it ("restablecer"); the student then creates a new one the next time they enter.
+bool has_student_code(uint8_t id);
+bool set_student_code(uint8_t id, const char *code);  // exactly CODE_LENGTH digits
+bool verify_student_code(uint8_t id, const char *code);
+bool clear_student_code(uint8_t id);
+
 bool has_teacher_card();
 bool set_teacher_card(const uint8_t *uid, uint8_t length);
 bool is_teacher_card(const uint8_t *uid, uint8_t length);

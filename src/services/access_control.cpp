@@ -2,6 +2,7 @@
 
 #include <Preferences.h>
 #include <esp_system.h>
+#include <stdio.h>
 #include <mbedtls/md.h>
 #include <string.h>
 
@@ -81,6 +82,11 @@ bool valid_code(const char *code)
     return true;
 }
 
+void student_key(uint8_t id, char (&key)[8])
+{
+    snprintf(key, sizeof(key), "s%u", static_cast<unsigned>(id));
+}
+
 }  // namespace
 
 bool has_teacher_code()
@@ -97,6 +103,43 @@ bool set_teacher_code(const char *code)
 bool verify_teacher_code(const char *code)
 {
     return valid_code(code) && matches(CODE_KEY, reinterpret_cast<const uint8_t *>(code), CODE_LENGTH);
+}
+
+bool has_student_code(uint8_t id)
+{
+    if (id == 0) return false;
+    char key[8];
+    student_key(id, key);
+    Record record = {};
+    return read_record(key, record);
+}
+
+bool set_student_code(uint8_t id, const char *code)
+{
+    if (id == 0 || !valid_code(code)) return false;
+    char key[8];
+    student_key(id, key);
+    return store(key, reinterpret_cast<const uint8_t *>(code), CODE_LENGTH);
+}
+
+bool verify_student_code(uint8_t id, const char *code)
+{
+    if (id == 0 || !valid_code(code)) return false;
+    char key[8];
+    student_key(id, key);
+    return matches(key, reinterpret_cast<const uint8_t *>(code), CODE_LENGTH);
+}
+
+bool clear_student_code(uint8_t id)
+{
+    if (id == 0) return false;
+    char key[8];
+    student_key(id, key);
+    Preferences preferences;
+    if (!preferences.begin(NAMESPACE, false)) return false;
+    if (preferences.isKey(key)) preferences.remove(key);
+    preferences.end();
+    return true;
 }
 
 bool has_teacher_card()

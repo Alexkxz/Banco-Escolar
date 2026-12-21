@@ -29,6 +29,7 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "network/ota_boot_validation.h"
 #include "time/time_manager.h"
 #include "storage/storage_manager.h"
+#include "storage/history_mirror.h"
 #include "storage/backup_manager.h"
 #include "storage/ota_maintenance_gate.h"
 #include "storage/storage_metrics.h"
@@ -490,6 +491,7 @@ constexpr uint32_t TEACHER_IDLE_LIMIT_MS = 120000;
 bool teacher_session = false;
 bool link_card_mode = false;
 bool change_code_mode = false;
+uint8_t first_code_student = 0;  // alumno que entro con tarjeta y aun no tiene clave: la crea al entrar
 bool card_wait_teacher = false;
 uint8_t session_student_id = 0;
 uint32_t card_wait_serial = 0;
@@ -1508,6 +1510,11 @@ void card_wait_action_event(banco_ui::CardWaitAction action, void *)
     }
     if (action == banco_ui::CardWaitAction::CARD_READ && card_wait_student != 0) {
         register_student_activity();
+        if (!access_control::has_student_code(card_wait_student)) {
+            first_code_student = card_wait_student;  // primera vez: crea su clave antes de entrar
+            mostrar_pantalla(PANTALLA_ACCESO);
+            return;
+        }
         session_student_id = card_wait_student;
         mostrar_pantalla(PANTALLA_INICIO_ALUMNO);
         return;
@@ -1573,16 +1580,23 @@ void update_card_access()
 
 banco_ui::LoginUser login_users[roster::MAX_STUDENTS + 1];
 
-// Solo el maestro tiene clave; los alumnos entran tocando su nombre (solo consultan).
-bool login_needs_password(uint32_t user_id, void *) { return user_id == 0; }
-bool login_has_password(uint32_t, void *) { return access_control::has_teacher_code(); }
+// El maestro y cada alumno tienen su propia clave de 8 digitos. La del alumno la crea el mismo
+// alumno la primera vez que entra (o tras restablecerla el maestro).
+bool login_needs_password(uint32_t, void *) { return true; }
+bool login_has_password(uint32_t user_id, void *)
+{
+    return user_id == 0 ? access_control::has_teacher_code()
+                        : access_control::has_student_code(static_cast<uint8_t>(user_id));
+}
 bool login_create_password(uint32_t user_id, const char *password, void *)
 {
-    return user_id == 0 && access_control::set_teacher_code(password);
+    return user_id == 0 ? access_control::set_teacher_code(password)
+                        : access_control::set_student_code(static_cast<uint8_t>(user_id), password);
 }
 bool login_verify(uint32_t user_id, const char *password, void *)
 {
-    return user_id == 0 && access_control::verify_teacher_code(password);
+    return user_id == 0 ? access_control::verify_teacher_code(password)
+                        : access_control::verify_student_code(static_cast<uint8_t>(user_id), password);
 }
 
 void login_accepted(uint32_t user_id, void *)
@@ -1598,8 +1612,12 @@ void login_accepted(uint32_t user_id, void *)
     mostrar_pantalla(PANTALLA_INICIO_ALUMNO);
 }
 
-void login_locked(uint32_t, void *)
+void login_locked(uint32_t user_id, void *)
 {
+    if (user_id != 0) {
+        Serial.println("[Acceso] Tres claves incorrectas de un alumno");
+        return;
+    }
     Serial.println("[Acceso] Tres claves incorrectas del maestro");
     teacher_notices::add(notice_log::Type::TEACHER_LOCKOUT);
 }
@@ -1628,6 +1646,8 @@ void create_access_screen(lv_obj_t *screen)
     actions.has_password = login_has_password;
     actions.create_password = login_create_password;
     actions.replace_password = change_code_mode;
+    if (first_code_student != 0) actions.open_user_id = first_code_student;
+    first_code_student = 0;
     actions.demo = false;
     actions.picker_note = student_directory::ready() ? nullptr
         : "Los alumnos a\xC3\xBAn no se han le\xC3\xAD" "do de la microSD";
@@ -4256,6 +4276,16 @@ void loop()
         Serial.printf("[MicroSD] Reintento %u: %s\n", static_cast<unsigned>(sd_tries),
                       mounted ? "montada" : sd_manager.errorName());
     }
+    // Recuperación de la microSD tras un fallo en marcha (ver docs/PLAN_ALMACENAMIENTO.md, etapa 1b).
+    static uint32_t next_sd_recovery_check_ms = 0;
+    if (millis() >= next_sd_recovery_check_ms) {
+        next_sd_recovery_check_ms = millis() + 2000;
+        if (sd_manager.needsRecovery() && !terminal_capture_busy() && !ota_maintenance_active.load())
+            sd_manager.recoverIfFailed();
+    }
+    // Espejo del historial en la microSD (docs/PLAN_ALMACENAMIENTO.md, etapa 2): solo con la terminal sin
+    // diagnóstico; trabaja de a pocos movimientos y nunca interviene en guardar un movimiento.
+    if (!terminal_capture_busy()) history_mirror::service();
     static uint32_t next_directory_try_ms = 0;
     if (!student_directory::ready() && sd_manager.isReady() && !terminal_capture_busy() &&
         !ota_maintenance_active.load() && millis() >= next_directory_try_ms) {

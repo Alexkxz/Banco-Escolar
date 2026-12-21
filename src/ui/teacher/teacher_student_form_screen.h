@@ -8,12 +8,12 @@ namespace banco_ui {
 // La pantalla no guarda nada: entrega lo escrito por `save` y pide verificar la clave del maestro
 // por `verify_code`. Con `real` en false es la demostracion (datos de ejemplo, clave sin verificar).
 
-enum class TeacherStudentFormAction : uint8_t { BACK, SAVED, DELETE_CONFIRMED, TIMEOUT };
+enum class TeacherStudentFormAction : uint8_t { BACK, SAVED, DELETE_CONFIRMED, TIMEOUT, RESET_CODE_CONFIRMED };
 
 struct TeacherStudentFormActions {
     void (*action)(TeacherStudentFormAction action, void *context);
     void *context;
-    // Clave del maestro antes de DELETE_CONFIRMED. nullptr: no se verifica (demostracion).
+    // Clave del maestro antes de DELETE_CONFIRMED o RESET_CODE_CONFIRMED. nullptr: no se verifica (demostracion).
     bool (*verify_code)(const char *digits, void *context);
     // Si existe, "Guardar" la llama con lo escrito en lugar de avisar SAVED.
     void (*save)(const char *name, uint8_t grade, uint8_t list_number, void *context);

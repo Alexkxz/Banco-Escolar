@@ -34,7 +34,7 @@ constexpr intptr_t STEP_GROUP_UP = 4;
 constexpr intptr_t STEP_LIST_DOWN = 5;
 constexpr intptr_t STEP_LIST_UP = 6;
 
-enum class PinMode : uint8_t { STUDENT, TEACHER };
+enum class PinMode : uint8_t { STUDENT, TEACHER, RESET_CODE }; // TEACHER: eliminar; RESET: restablecer clave
 
 struct FormState {
     TeacherStudentFormInfo info{};
@@ -244,7 +244,7 @@ void refresh_pin(FormState *s)
         lv_obj_set_style_bg_color(s->dots[i],
             lv_color_hex(i < s->length ? COLOR_GOLD : COLOR_BORDER), 0);
     set_enabled(s->pin_accept, s->length == PIN_LENGTH);
-    if (s->mode == PinMode::TEACHER)
+    if (s->mode != PinMode::STUDENT)
         lv_label_set_text(s->pin_message, s->length == PIN_LENGTH && s->actions.verify_code == nullptr
                                               ? "Ejemplo: la clave no se verifica"
                                               : "Escribe la clave del maestro");
@@ -290,9 +290,11 @@ void pin_accept_event(lv_event_t *event)
         lv_label_set_text(s->pin_message, "Clave incorrecta");
         return;
     }
+    const TeacherStudentFormAction confirmed = s->mode == PinMode::RESET_CODE
+                                                   ? TeacherStudentFormAction::RESET_CODE_CONFIRMED
+                                                   : TeacherStudentFormAction::DELETE_CONFIRMED;
     close_overlay(s);
-    if (s->actions.action != nullptr)
-        s->actions.action(TeacherStudentFormAction::DELETE_CONFIRMED, s->actions.context);
+    if (s->actions.action != nullptr) s->actions.action(confirmed, s->actions.context);
 }
 
 void overlay_cancel_event(lv_event_t *event)
@@ -308,13 +310,16 @@ void open_pin_window(FormState *s, PinMode mode)
     s->mode = mode;
     memset(s->digits, 0, sizeof(s->digits));
     s->length = 0;
-    const bool teacher = mode == PinMode::TEACHER;
-    lv_obj_t *window = open_window(s, 640, 336, 56, teacher ? COLOR_RED : COLOR_GOLD);
+    const bool reset = mode == PinMode::RESET_CODE;
+    const bool teacher = mode != PinMode::STUDENT;
+    const uint32_t accent = reset ? COLOR_BLUE : COLOR_RED;
+    lv_obj_t *window = open_window(s, 640, 336, 56, teacher ? accent : COLOR_GOLD);
 
-    char text[64];
-    if (teacher) lv_snprintf(text, sizeof(text), "Eliminar a %s", s->name);
+    char text[96];
+    if (reset) lv_snprintf(text, sizeof(text), "Restablecer la clave de %s", s->name);
+    else if (teacher) lv_snprintf(text, sizeof(text), "Eliminar a %s", s->name);
     else lv_snprintf(text, sizeof(text), "Clave del alumno");
-    lv_obj_t *title = create_label(window, text, teacher ? COLOR_RED : COLOR_TEXT);
+    lv_obj_t *title = create_label(window, text, teacher ? accent : COLOR_TEXT);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
     set_single_line_label(title, 590);
     lv_obj_set_pos(title, 24, 12);
@@ -334,7 +339,7 @@ void open_pin_window(FormState *s, PinMode mode)
     lv_obj_t *display = create_panel(window, 196, 56);
     lv_obj_set_pos(display, 420, 56);
     lv_obj_set_style_pad_all(display, 0, 0);
-    lv_obj_set_style_border_color(display, lv_color_hex(teacher ? COLOR_RED : COLOR_GOLD), 0);
+    lv_obj_set_style_border_color(display, lv_color_hex(teacher ? accent : COLOR_GOLD), 0);
     lv_obj_clear_flag(display, LV_OBJ_FLAG_SCROLLABLE);
     for (uint8_t i = 0; i < PIN_LENGTH; ++i) {
         lv_obj_t *dot = lv_obj_create(display);
@@ -351,8 +356,9 @@ void open_pin_window(FormState *s, PinMode mode)
     lv_obj_set_style_text_align(s->pin_message, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_pos(s->pin_message, 420, 118);
 
-    s->pin_accept = add_button(window, teacher ? "Eliminar" : "Aceptar", 420, 182, 196, 56,
-                               teacher ? RED_SOLID : GREEN_SOLID, teacher ? RED_PRESSED : GREEN_PRESSED);
+    s->pin_accept = add_button(window, reset ? "Restablecer" : teacher ? "Eliminar" : "Aceptar", 420, 182, 196, 56,
+                               reset ? BLUE_SOLID : teacher ? RED_SOLID : GREEN_SOLID,
+                               reset ? BLUE_PRESSED : teacher ? RED_PRESSED : GREEN_PRESSED);
     lv_obj_add_event_cb(s->pin_accept, pin_accept_event, LV_EVENT_CLICKED, s);
     lv_obj_t *cancel = add_button(window, "Cancelar", 420, 248, 196, 56, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_add_event_cb(cancel, overlay_cancel_event, LV_EVENT_CLICKED, s);
@@ -380,6 +386,13 @@ void delete_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<FormState *>(lv_event_get_user_data(event));
     if (s != nullptr) open_pin_window(s, PinMode::TEACHER);
+}
+
+void reset_code_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<FormState *>(lv_event_get_user_data(event));
+    if (s != nullptr) open_pin_window(s, PinMode::RESET_CODE);
 }
 
 void step_event(lv_event_t *event)
@@ -603,6 +616,10 @@ lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStud
     if (info.editing) {
         lv_obj_t *remove = add_button(screen, "Eliminar alumno", 556, 50, 220, 44, RED_SOLID, RED_PRESSED);
         lv_obj_add_event_cb(remove, delete_event, LV_EVENT_CLICKED, s);
+        if (info.has_pin) { // a la izquierda de "Eliminar alumno"
+            lv_obj_t *reset = add_button(screen, "Restablecer clave", 324, 50, 220, 44, BLUE_SOLID, BLUE_PRESSED);
+            lv_obj_add_event_cb(reset, reset_code_event, LV_EVENT_CLICKED, s);
+        }
     }
 
     // Bottom row: cancel, idle warning, save.

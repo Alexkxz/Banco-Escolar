@@ -511,7 +511,8 @@ void leave_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *state = static_cast<LoginState *>(lv_event_get_user_data(event));
     if (state == nullptr) return;
-    if (!state->actions.replace_password && !lv_obj_has_flag(state->entry, LV_OBJ_FLAG_HIDDEN)) {
+    if (!state->actions.replace_password && state->actions.open_user_id == 0xFFFFFFFFu &&
+        !lv_obj_has_flag(state->entry, LV_OBJ_FLAG_HIDDEN)) {
         show_picker(state);
         return;
     }
@@ -642,6 +643,10 @@ lv_obj_t *create_user_login_screen(lv_obj_t *screen, const LoginUser *users, siz
     fill_tiles(state);
     show_picker(state);
     if (actions.replace_password) show_entry(state, 0);
+    else if (actions.open_user_id != 0xFFFFFFFFu) {
+        for (size_t i = 0; i < state->count; ++i)
+            if (state->users[i].user_id == actions.open_user_id) { show_entry(state, i); break; }
+    }
     return screen;
 }
 

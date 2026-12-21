@@ -152,6 +152,7 @@ const char *perform(const Job &job, bool &done)
         if (!roster_store::update_student(job.id, job.name, job.grade)) return roster_store::error();
     } else {
         if (!roster_store::remove_student(job.id)) return roster_store::error();
+        access_control::clear_student_code(job.id);
     }
     done = true;
     // The number is never given again, so a link that stays behind can only be a dead card.
@@ -267,6 +268,14 @@ void on_form_action(banco_ui::TeacherStudentFormAction action, void *)
         s_job = {JobKind::REMOVE, s_selected, 0, ""};
         start_job();
         break;
+    case banco_ui::TeacherStudentFormAction::RESET_CODE_CONFIRMED:
+        if (s_selected == 0) break;
+        if (access_control::clear_student_code(s_selected))
+            teacher_host::note("Clave restablecida: la crear\xC3\xA1 al entrar");
+        else
+            teacher_host::note("No se pudo restablecer la clave");
+        teacher_host::go(teacher_host::View::STUDENTS);
+        break;
     case banco_ui::TeacherStudentFormAction::SAVED: break;  // on_form_save is used instead
     }
 }
@@ -281,15 +290,28 @@ void format_date(const char *iso, char *out, size_t size)
         snprintf(out, size, "%s", iso);
 }
 
-// "05 nov" -> AAAA-MM-DD. The years are those of the screen's calendar (cycle 2026-2027).
+// Year in which the current school year started (it begins in August). Without a valid clock the
+// 2026-2027 cycle is assumed.
+int school_cycle_start_year()
+{
+    const time_t now = time(nullptr);
+    struct tm local = {};
+    if (now > 1700000000 && localtime_r(&now, &local) != nullptr)
+        return local.tm_mon + 1 >= 8 ? local.tm_year + 1900 : local.tm_year + 1899;
+    return 2026;
+}
+
+// "05 nov" -> AAAA-MM-DD. The year is the one of the current school year (Aug-Dec: the year it
+// started; Jan-Jul: the next one).
 bool iso_date(const char *label, char (&out)[11])
 {
     const int day = atoi(label);
     const char *space = strchr(label, ' ');
     if (day < 1 || day > 31 || space == nullptr) return false;
+    const int start_year = school_cycle_start_year();
     for (int month = 1; month <= 12; ++month) {
         if (strcmp(space + 1, SHORT_MONTHS[month - 1]) != 0) continue;
-        snprintf(out, sizeof(out), "%04d-%02d-%02d", month >= 8 ? 2026 : 2027, month, day);
+        snprintf(out, sizeof(out), "%04d-%02d-%02d", month >= 8 ? start_year : start_year + 1, month, day);
         return true;
     }
     return false;
@@ -410,6 +432,7 @@ void create_form(lv_obj_t *screen)
     info.max_list_number = roster_store::MAX_ID;
     info.real = true;
     info.photo = student != nullptr ? student->photo : nullptr;
+    info.has_pin = student != nullptr && access_control::has_student_code(student->id);
     const banco_ui::TeacherStudentFormActions actions = {on_form_action, nullptr, on_verify_code, on_form_save};
     banco_ui::create_teacher_student_form_screen(screen, info, actions);
     banco_ui::refresh_button_contrast(screen);

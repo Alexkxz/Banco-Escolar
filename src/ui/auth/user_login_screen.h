@@ -25,6 +25,7 @@ struct UserLoginActions {
     bool (*has_password)(uint32_t user_id, void *context) = nullptr;
     bool (*create_password)(uint32_t user_id, const char *password, void *context) = nullptr;
     bool replace_password = false;     // open the first user directly to choose a new one
+    uint32_t open_user_id = 0xFFFFFFFFu; // open this user's password view directly (e.g. after a card read)
     bool demo = true;                  // say on screen that no session is opened
     const char *picker_note = nullptr; // replaces "Toca tu nombre"
 };
