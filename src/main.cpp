@@ -63,7 +63,10 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "ui/auth/welcome_screen.h"
 #include "ui/art/art_images.h"
 #include "ui/shared/ui_theme.h"
+#include "ui/student/student_appearance_screen.h"
 #include "ui/student/student_home_screen.h"
+#include "ui/student/student_password_screen.h"
+#include "ui/student/student_settings_screen.h"
 #include <freertos/semphr.h>
 #include <esp_heap_caps.h>
 #include <esp_random.h>
@@ -309,7 +312,7 @@ struct PerformanceScreenStats {
     uint32_t create_ms = 0;
     uint32_t transition_ms = 0;
 };
-PerformanceScreenStats performance_stats[48];
+PerformanceScreenStats performance_stats[64];
 struct FrameTimingStats {
     char label[48] = "";
     bool transition = false;
@@ -399,9 +402,12 @@ enum Pantalla : uint8_t {
     PANTALLA_ALUMNO_DICTADO,
     PANTALLA_ALUMNO_COMPRENSION,
     PANTALLA_ALUMNO_METAS,
-    PANTALLA_ALUMNO_TRANSFERIR
+    PANTALLA_ALUMNO_TRANSFERIR,
+    PANTALLA_ALUMNO_CONFIG,
+    PANTALLA_ALUMNO_CLAVE,
+    PANTALLA_ALUMNO_APARIENCIA
 };
-static_assert(PANTALLA_ALUMNO_TRANSFERIR < 48, "Performance screen stats capacity exceeded");
+static_assert(PANTALLA_ALUMNO_APARIENCIA < 64, "Performance screen stats capacity exceeded");
 
 constexpr uint16_t MAX_ACTIVITY_MINUTES = 999;
 constexpr uint8_t MAX_ACTIVITY_SECONDS = 59;
@@ -511,7 +517,7 @@ bool student_data_open = false;  // los datos abiertos son los del alumno en ses
 
 bool is_student_session_screen(Pantalla pantalla)
 {
-    return pantalla >= PANTALLA_INICIO_ALUMNO && pantalla <= PANTALLA_ALUMNO_TRANSFERIR;
+    return pantalla >= PANTALLA_INICIO_ALUMNO && pantalla <= PANTALLA_ALUMNO_APARIENCIA;
 }
 Pantalla performance_transition_from = PANTALLA_ESPERA;
 Pantalla performance_transition_to = PANTALLA_ESPERA;
@@ -1724,10 +1730,103 @@ void student_access_action(banco_ui::StudentHomeAction action, void *)
     case banco_ui::StudentHomeAction::PROGRESS: mostrar_pantalla(PANTALLA_ALUMNO_PROGRESO); break;
     case banco_ui::StudentHomeAction::GOALS: mostrar_pantalla(PANTALLA_ALUMNO_METAS); break;
     case banco_ui::StudentHomeAction::TRANSFER: mostrar_pantalla(PANTALLA_ALUMNO_TRANSFERIR); break;
+    case banco_ui::StudentHomeAction::SETTINGS: mostrar_pantalla(PANTALLA_ALUMNO_CONFIG); break;
     case banco_ui::StudentHomeAction::ACHIEVEMENTS:
         show_student_note("Pronto habr\xC3\xA1 logros");
         break;
     }
+}
+
+// ---- Configuracion del alumno: cambiar contrasena y apariencia ----
+// El tema que elige un alumno vale solo mientras dura su sesion: al salir vuelve el del equipo.
+bool student_theme_active = false;
+AppTheme device_theme_saved = AppTheme::LIGHT;
+
+uint8_t stored_student_theme(uint8_t id)  // 0: sin eleccion, 1: claro, 2: oscuro
+{
+    char key[8];
+    snprintf(key, sizeof(key), "t%u", static_cast<unsigned>(id));
+    uint8_t value = 0;
+    Preferences preferences;
+    if (preferences.begin("banco_look", true)) {
+        value = preferences.getUChar(key, 0);
+        preferences.end();
+    }
+    return value <= 2 ? value : 0;
+}
+
+void store_student_theme(uint8_t id, uint8_t value)
+{
+    char key[8];
+    snprintf(key, sizeof(key), "t%u", static_cast<unsigned>(id));
+    Preferences preferences;
+    if (!preferences.begin("banco_look", false)) return;
+    preferences.putUChar(key, value);
+    preferences.end();
+}
+
+void update_student_theme_for(Pantalla next)
+{
+    if (is_student_session_screen(next)) {
+        if (student_theme_active || session_student_id == 0) return;
+        device_theme_saved = current_theme;
+        student_theme_active = true;
+        const uint8_t chosen = stored_student_theme(session_student_id);
+        if (chosen != 0) current_theme = chosen == 2 ? AppTheme::DARK : AppTheme::LIGHT;
+    } else if (student_theme_active) {
+        current_theme = device_theme_saved;
+        student_theme_active = false;
+    }
+}
+
+void student_settings_action(banco_ui::StudentSettingsAction action, void *)
+{
+    switch (action) {
+    case banco_ui::StudentSettingsAction::BACK: mostrar_pantalla(PANTALLA_INICIO_ALUMNO); break;
+    case banco_ui::StudentSettingsAction::PASSWORD: mostrar_pantalla(PANTALLA_ALUMNO_CLAVE); break;
+    case banco_ui::StudentSettingsAction::APPEARANCE: mostrar_pantalla(PANTALLA_ALUMNO_APARIENCIA); break;
+    case banco_ui::StudentSettingsAction::TIMEOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
+    }
+}
+
+bool student_password_verify(const char *digits, void *)
+{
+    return session_student_id != 0 && access_control::verify_student_code(session_student_id, digits);
+}
+
+bool student_password_save(const char *digits, void *)
+{
+    return session_student_id != 0 && access_control::set_student_code(session_student_id, digits);
+}
+
+void student_password_action(banco_ui::StudentPasswordAction action, void *)
+{
+    mostrar_pantalla(action == banco_ui::StudentPasswordAction::TIMEOUT ? PANTALLA_ESPERA : PANTALLA_ALUMNO_CONFIG);
+}
+
+void student_appearance_action(banco_ui::StudentAppearanceAction action, void *)
+{
+    using banco_ui::StudentAppearanceAction;
+    switch (action) {
+    case StudentAppearanceAction::BACK: mostrar_pantalla(PANTALLA_ALUMNO_CONFIG); return;
+    case StudentAppearanceAction::TIMEOUT: mostrar_pantalla(PANTALLA_ESPERA); return;
+    case StudentAppearanceAction::SET_LIGHT:
+    case StudentAppearanceAction::SET_DARK:
+        current_theme = action == StudentAppearanceAction::SET_DARK ? AppTheme::DARK : AppTheme::LIGHT;
+        store_student_theme(session_student_id, action == StudentAppearanceAction::SET_DARK ? 2 : 1);
+        break;
+    case StudentAppearanceAction::NEXT_LOOK_FLUENCY:
+    case StudentAppearanceAction::NEXT_LOOK_DICTATION:
+    case StudentAppearanceAction::NEXT_LOOK_COMPREHENSION: {
+        const uint8_t chart = action == StudentAppearanceAction::NEXT_LOOK_FLUENCY     ? 0
+                              : action == StudentAppearanceAction::NEXT_LOOK_DICTATION ? 1
+                                                                                       : 2;
+        student_look[chart] = static_cast<uint8_t>(student_look[chart] % 5 + 1);
+        save_student_looks(session_student_id);
+        break;
+    }
+    }
+    mostrar_pantalla(PANTALLA_ALUMNO_APARIENCIA);
 }
 
 void create_student_access_home(lv_obj_t *screen)
@@ -1853,6 +1952,20 @@ void create_student_session_screen(lv_obj_t *screen, Pantalla pantalla)
                                       {transfer_home, transfer_redraw, transfer_logout}))
             create_transfer_unavailable(screen);
         break;
+    case PANTALLA_ALUMNO_CONFIG:
+        banco_ui::create_student_settings_screen(screen, {student_settings_action, nullptr});
+        break;
+    case PANTALLA_ALUMNO_CLAVE:
+        banco_ui::create_student_password_screen(
+            screen, {student_password_verify, student_password_save, student_password_action, nullptr});
+        break;
+    case PANTALLA_ALUMNO_APARIENCIA: {
+        banco_ui::StudentAppearanceInfo info = {};
+        info.dark = current_theme == AppTheme::DARK;
+        for (uint8_t i = 0; i < 3; ++i) info.look[i] = student_look[i];
+        banco_ui::create_student_appearance_screen(screen, info, {student_appearance_action, nullptr});
+        break;
+    }
     default:
         break;
     }
@@ -2140,7 +2253,10 @@ uint8_t particle_intensity_for_screen(Pantalla pantalla)
         case PANTALLA_ALUMNO_DICTADO:
         case PANTALLA_ALUMNO_COMPRENSION:
         case PANTALLA_ALUMNO_METAS:
-        case PANTALLA_ALUMNO_TRANSFERIR: return 0;
+        case PANTALLA_ALUMNO_TRANSFERIR:
+        case PANTALLA_ALUMNO_CONFIG:
+        case PANTALLA_ALUMNO_CLAVE:
+        case PANTALLA_ALUMNO_APARIENCIA: return 0;
     }
     return 0;
 }
@@ -2327,6 +2443,9 @@ const char *performance_screen_name(Pantalla screen)
         case PANTALLA_ALUMNO_COMPRENSION: return "StudentComprehension";
         case PANTALLA_ALUMNO_METAS: return "StudentGoals";
         case PANTALLA_ALUMNO_TRANSFERIR: return "StudentTransfer";
+        case PANTALLA_ALUMNO_CONFIG: return "StudentSettings";
+        case PANTALLA_ALUMNO_CLAVE: return "StudentPassword";
+        case PANTALLA_ALUMNO_APARIENCIA: return "StudentAppearance";
     }
     return "Unknown";
 }
@@ -3199,6 +3318,7 @@ uint8_t backup_count = 0;
 bool backup_result_ok = false;
 char backup_result_text[64] = "";
 char backup_last_daily[32] = "Nunca";
+char backup_last_weekly[24] = "Nunca";  // fecha del respaldo de configuracion mas reciente
 char backup_last_name[32] = "";
 char backup_pending_text[48] = "";
 uint32_t backup_view_refresh_ms = 0;
@@ -3239,15 +3359,29 @@ void backup_scan()
     backup_count = 0;
     backup_last_name[0] = '\0';
     snprintf(backup_last_daily, sizeof(backup_last_daily), "Nunca");
+    snprintf(backup_last_weekly, sizeof(backup_last_weekly), "Nunca");
     if (!sd_manager.isReady()) return;
     std::vector<SdFileInfo> entries;
     if (!sd_manager.listDirectory("respaldos", entries).ok()) return;
     String latest;
+    String latest_config;
     for (const SdFileInfo &entry : entries) {
+        // Respaldo de configuracion: config_AAAA-MM-DD.respaldo (26 caracteres).
+        if (!entry.is_directory && entry.name.length() == 26 && entry.name.startsWith("config_") &&
+            entry.name.endsWith(".respaldo") &&
+            (latest_config.isEmpty() || strcmp(entry.name.c_str(), latest_config.c_str()) > 0))
+            latest_config = entry.name;
         if (entry.is_directory || entry.name.length() != 25 || !entry.name.startsWith("datos_") ||
             !entry.name.endsWith(".respaldo")) continue;
         ++backup_count;
         if (latest.isEmpty() || strcmp(entry.name.c_str(), latest.c_str()) > 0) latest = entry.name;
+    }
+    if (!latest_config.isEmpty()) {
+        static const char *const config_months[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+        const int month = atoi(latest_config.c_str() + 12);
+        if (month >= 1 && month <= 12)
+            snprintf(backup_last_weekly, sizeof(backup_last_weekly), "%d %s %d", atoi(latest_config.c_str() + 15),
+                     config_months[month - 1], atoi(latest_config.c_str() + 7));
     }
     if (latest.isEmpty()) return;
     snprintf(backup_last_name, sizeof(backup_last_name), "%s", latest.c_str());
@@ -3267,7 +3401,7 @@ banco_ui::SystemDevInfo backup_info()
                        : (backup_count > 0 ? "Hay respaldos en la microSD" : "A\xC3\xBAn sin respaldos");
     info.last_result_ok = backup_result_text[0] != '\0' ? backup_result_ok : backup_count > 0;
     info.backup_count = backup_count;
-    info.last_weekly = "Nunca";
+    info.last_weekly = backup_last_weekly;
     if (!sd_manager.isReady()) snprintf(backup_pending_text, sizeof(backup_pending_text), "Pendiente: microSD no disponible");
     else if (!time_manager.isSynchronized()) snprintf(backup_pending_text, sizeof(backup_pending_text), "Pendiente: sin hora sincronizada");
     else backup_pending_text[0] = '\0';
@@ -3293,6 +3427,11 @@ void backup_run_cb(lv_timer_t *)
         const BackupResult result = backup_run_now(false);
         backup_result_ok = result == BackupResult::OK;
         if (backup_result_ok) snprintf(backup_result_text, sizeof(backup_result_text), "OK");
+        else snprintf(backup_result_text, sizeof(backup_result_text), "Fall\xC3\xB3: %s", backup_result_name(result));
+    } else if (request == 2) {
+        const BackupResult result = backup_config_now(false);
+        backup_result_ok = result == BackupResult::OK;
+        if (backup_result_ok) snprintf(backup_result_text, sizeof(backup_result_text), "Configuraci\xC3\xB3n respaldada");
         else snprintf(backup_result_text, sizeof(backup_result_text), "Fall\xC3\xB3: %s", backup_result_name(result));
     } else if (request == 3) {
         backup_scan();
@@ -3325,12 +3464,7 @@ void dev_action(banco_ui::SystemDevAction action, const banco_ui::SystemBackupSe
     switch (action) {
     case SystemDevAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
     case SystemDevAction::BACKUP_DATA_NOW: backup_start(1); break;
-    case SystemDevAction::BACKUP_CONFIG_NOW:
-        // El respaldo de configuracion (incluye datos de Wi-Fi) aun no existe en el modulo de respaldos.
-        backup_result_ok = false;
-        snprintf(backup_result_text, sizeof(backup_result_text), "Respaldo de configuraci\xC3\xB3n: a\xC3\xBAn no disponible");
-        backup_refresh_view();
-        break;
+    case SystemDevAction::BACKUP_CONFIG_NOW: backup_start(2); break;
     case SystemDevAction::VERIFY_LAST: backup_start(3); break;
     case SystemDevAction::SETTINGS_CHANGED:
         if (settings != nullptr) { backup_settings = *settings; backup_save_settings(); }
@@ -3836,6 +3970,7 @@ void mostrar_pantalla(Pantalla pantalla)
         teacher_session = false; link_card_mode = false; change_code_mode = false;
         session_student_id = 0;
     }
+    update_student_theme_for(pantalla);
     const bool access_screen = pantalla == PANTALLA_ESPERA || pantalla == PANTALLA_TARJETA ||
         pantalla == PANTALLA_ACCESO || is_student_session_screen(pantalla) ||
         (pantalla == PANTALLA_MASTER_MENU && teacher_session);
@@ -3876,7 +4011,10 @@ void mostrar_pantalla(Pantalla pantalla)
         case PANTALLA_ALUMNO_DICTADO:
         case PANTALLA_ALUMNO_COMPRENSION:
         case PANTALLA_ALUMNO_METAS:
-        case PANTALLA_ALUMNO_TRANSFERIR: create_student_session_screen(next_screen, pantalla); break;
+        case PANTALLA_ALUMNO_TRANSFERIR:
+        case PANTALLA_ALUMNO_CONFIG:
+        case PANTALLA_ALUMNO_CLAVE:
+        case PANTALLA_ALUMNO_APARIENCIA: create_student_session_screen(next_screen, pantalla); break;
         case PANTALLA_MASTER_MENU: create_master_menu_screen(next_screen); break;
     }
     if (access_screen) banco_ui::refresh_button_contrast(next_screen);
@@ -4286,6 +4424,11 @@ void loop()
     // Espejo del historial en la microSD (docs/PLAN_ALMACENAMIENTO.md, etapa 2): solo con la terminal sin
     // diagnóstico; trabaja de a pocos movimientos y nunca interviene en guardar un movimiento.
     if (!terminal_capture_busy()) history_mirror::service();
+    // Etapa 4: pasa a la flash lo guardado en el diario de la microSD cuando la terminal lleva 30 s en reposo.
+    const bool storage_idle = pantalla_actual == PANTALLA_ESPERA && !terminal_capture_busy() &&
+                              lv_disp_get_inactive_time(nullptr) >= 30000U;
+    storage_manager.deferredService(storage_idle);
+    backup_service(storage_idle);  // respaldos automáticos según los horarios de Desarrollo
     static uint32_t next_directory_try_ms = 0;
     if (!student_directory::ready() && sd_manager.isReady() && !terminal_capture_busy() &&
         !ota_maintenance_active.load() && millis() >= next_directory_try_ms) {

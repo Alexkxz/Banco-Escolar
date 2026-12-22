@@ -10,7 +10,7 @@
 namespace banco_ui {
 namespace {
 
-constexpr uint8_t BUTTON_COUNT = 5;
+constexpr uint8_t BUTTON_COUNT = 6;
 constexpr uint8_t BUTTONS_PER_PAGE = 4;
 constexpr uint8_t MENU_PAGES = 2;
 constexpr lv_coord_t BUTTON_WIDTH = 368;
@@ -44,6 +44,7 @@ const MenuItem MENU[BUTTON_COUNT] = {
     {"MET", "Mis metas", "Lo que quiero lograr", StudentHomeAction::GOALS, COLOR_GREEN_PALE},
     {"TRF", "Transferir", "Enviar Áureos", StudentHomeAction::TRANSFER, COLOR_GOLD_PALE},
     {"LOG", "Logros", "Mis premios", StudentHomeAction::ACHIEVEMENTS, COLOR_RED_PALE},
+    {"CFG", "Configuración", "Clave y apariencia", StudentHomeAction::SETTINGS, COLOR_BLUE_PALE},
 };
 
 void fill_button(lv_obj_t *button)

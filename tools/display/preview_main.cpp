@@ -33,6 +33,9 @@
 #include "../../src/ui/student/student_goals_screen.h"
 #include "../../src/ui/student/student_transfer_screen.h"
 #include "../../src/ui/student/student_achievements_screen.h"
+#include "../../src/ui/student/student_settings_screen.h"
+#include "../../src/ui/student/student_password_screen.h"
+#include "../../src/ui/student/student_appearance_screen.h"
 #include "../../src/ui/system/system_settings_screen.h"
 #include "../../src/ui/system/system_wifi_screen.h"
 #include "../../src/ui/system/system_ota_screen.h"
@@ -54,7 +57,8 @@ enum class PreviewPage : uint8_t {
     WELCOME, CARD_WAIT, LOGIN,
     STUDENT, MY_ACCOUNT, ENTRY, EXIT, PROGRESS, FLUENCY, DICTATION, COMPREHENSION, GOALS, ACHIEVEMENTS,
     TEACHER, ACT_LIST, ACT_WIZARD, ACT_CHARGE, T_STUDENTS, T_STUDENT_EDIT, T_STUDENT_ADD,
-    FINANCE, NFC, SETTINGS, WIFI, OTA, STORAGE, TIME, EDIT_DATA, DEV, MOVEMENTS, TRANSFER, COUNT
+    FINANCE, NFC, SETTINGS, WIFI, OTA, STORAGE, TIME, EDIT_DATA, DEV, MOVEMENTS, TRANSFER,
+    STU_SETTINGS, STU_PASSWORD, STU_APPEARANCE, COUNT
 };
 
 // ---- Demo data only: nothing here is real (no real names, passwords or UIDs) ----
@@ -491,6 +495,7 @@ void student_action(StudentHomeAction action, void *)
     case StudentHomeAction::GOALS: show_page(PreviewPage::GOALS); break;
     case StudentHomeAction::TRANSFER: show_page(PreviewPage::TRANSFER); break;
     case StudentHomeAction::ACHIEVEMENTS: show_page(PreviewPage::ACHIEVEMENTS); break;
+    case StudentHomeAction::SETTINGS: show_page(PreviewPage::STU_SETTINGS); break;
     }
 }
 
@@ -975,6 +980,49 @@ void add_sample_button(lv_obj_t *screen, PreviewPage page, lv_coord_t x)
     }
 }
 
+// ---- Configuración del alumno (demo: nada se guarda) ----
+void student_settings_action(StudentSettingsAction action, void *)
+{
+    switch (action) {
+    case StudentSettingsAction::BACK: show_page(PreviewPage::STUDENT); break;
+    case StudentSettingsAction::PASSWORD: show_page(PreviewPage::STU_PASSWORD); break;
+    case StudentSettingsAction::APPEARANCE: show_page(PreviewPage::STU_APPEARANCE); break;
+    case StudentSettingsAction::TIMEOUT: show_page(PreviewPage::WELCOME); break;
+    }
+}
+
+// Solo en la demo: la contraseña actual de ejemplo es 11111111.
+bool demo_verify_current(const char *digits, void *)
+{
+    return digits != nullptr && strcmp(digits, "11111111") == 0;
+}
+
+bool demo_save_new(const char *, void *) { return true; }
+
+void student_password_action(StudentPasswordAction action, void *)
+{
+    show_page(action == StudentPasswordAction::TIMEOUT ? PreviewPage::WELCOME
+                                                       : PreviewPage::STU_SETTINGS);
+}
+
+void student_appearance_action(StudentAppearanceAction action, void *)
+{
+    auto next_look = [](uint8_t index) {
+        *SAMPLE_SWITCHES[index].value = static_cast<uint8_t>(*SAMPLE_SWITCHES[index].value % 5 + 1);
+        student_looks[look_key()][index] = *SAMPLE_SWITCHES[index].value;
+        show_page(PreviewPage::STU_APPEARANCE);
+    };
+    switch (action) {
+    case StudentAppearanceAction::BACK: show_page(PreviewPage::STU_SETTINGS); break;
+    case StudentAppearanceAction::TIMEOUT: show_page(PreviewPage::WELCOME); break;
+    case StudentAppearanceAction::SET_LIGHT: set_light_theme(true); show_page(PreviewPage::STU_APPEARANCE); break;
+    case StudentAppearanceAction::SET_DARK: set_light_theme(false); show_page(PreviewPage::STU_APPEARANCE); break;
+    case StudentAppearanceAction::NEXT_LOOK_FLUENCY: next_look(0); break;
+    case StudentAppearanceAction::NEXT_LOOK_DICTATION: next_look(1); break;
+    case StudentAppearanceAction::NEXT_LOOK_COMPREHENSION: next_look(2); break;
+    }
+}
+
 void build_page(PreviewPage page, lv_obj_t *screen)
 {
     load_looks();
@@ -1192,6 +1240,19 @@ void build_page(PreviewPage page, lv_obj_t *screen)
         create_system_dev_screen(screen, info, {dev_action, nullptr});
         break;
     }
+    case PreviewPage::STU_SETTINGS:
+        create_student_settings_screen(screen, {student_settings_action, nullptr});
+        break;
+    case PreviewPage::STU_PASSWORD:
+        create_student_password_screen(screen, {demo_verify_current, demo_save_new,
+                                                student_password_action, nullptr});
+        break;
+    case PreviewPage::STU_APPEARANCE: {
+        const StudentAppearanceInfo info = {!light_theme(),
+            {SAMPLE_SWITCHES[0].value[0], SAMPLE_SWITCHES[1].value[0], SAMPLE_SWITCHES[2].value[0]}};
+        create_student_appearance_screen(screen, info, {student_appearance_action, nullptr});
+        break;
+    }
     case PreviewPage::COUNT: break;
     }
 }
@@ -1248,7 +1309,8 @@ const char *const PAGE_NAMES[] = {
     "logros",
     "menu_maestro", "actividades", "nueva_actividad", "cobro_actividad", "alumnos",
     "editar_alumno", "agregar_alumno", "finanzas", "nfc", "configuracion", "wifi", "ota",
-    "almacenamiento", "hora_fecha", "modificar_datos", "desarrollo", "movimientos", "transferir"
+    "almacenamiento", "hora_fecha", "modificar_datos", "desarrollo", "movimientos", "transferir",
+    "configuracion_alumno", "cambiar_contrasena", "apariencia"
 };
 constexpr int PAGE_COUNT = static_cast<int>(PreviewPage::COUNT);
 static_assert(sizeof(PAGE_NAMES) / sizeof(PAGE_NAMES[0]) == PAGE_COUNT, "One name per page");
