@@ -215,7 +215,11 @@ def wait_for_meta(port, mode: str, timeout: float = 25.0,
             requests_sent += 1
             next_request = now + request_interval
         try:
-            frame = read_frame(port, min(0.5, max(0.01, deadline - now)))
+            # Do not sleep past the next request (matters after a BUSY reply).
+            slice_seconds = 0.5
+            if mode == "request" and requests_sent < MAX_REQUEST_ATTEMPTS:
+                slice_seconds = min(slice_seconds, max(0.01, next_request - now))
+            frame = read_frame(port, min(slice_seconds, max(0.01, deadline - now)))
         except TransferTimeout:
             continue
         if frame.kind == ERROR:
@@ -223,7 +227,7 @@ def wait_for_meta(port, mode: str, timeout: float = 25.0,
             if message.startswith("BUSY:"):
                 print("La terminal ya tiene una captura en curso; esperando su respuesta.")
                 # Usually the previous capture is only finishing: ask again soon.
-                next_request = time.monotonic() + 0.1
+                next_request = time.monotonic() + 0.05
                 continue
             raise CaptureError(message or "La terminal rechazó la captura")
         if frame.kind == META:

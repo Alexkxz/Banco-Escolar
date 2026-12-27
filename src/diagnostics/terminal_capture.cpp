@@ -260,7 +260,11 @@ void emit_transfer_metrics()
                   static_cast<unsigned>(s_metrics_acks), static_cast<unsigned>(s_metrics_naks),
                   static_cast<unsigned>(s_metrics_timeouts), static_cast<unsigned>(s_metrics_retries),
                   static_cast<unsigned>(s_metrics_errors), static_cast<unsigned long>(total_ms));
-    for (uint16_t sequence = 0; sequence < terminal_capture_ui::TOTAL_BLOCKS; ++sequence) {
+    // Only the blocks actually sent: with compression that is ~25 lines instead of 188,
+    // and these lines slow down the next capture while the host is not reading them.
+    const uint16_t blocks_to_report = s_total_blocks < terminal_capture_ui::TOTAL_BLOCKS
+        ? static_cast<uint16_t>(s_total_blocks) : terminal_capture_ui::TOTAL_BLOCKS;
+    for (uint16_t sequence = 0; sequence < blocks_to_report; ++sequence) {
         Serial.printf("DIAG1_FW_BLOCK seq=%u send_ms=%lu ack_wait_ms=%lu\n",
                       static_cast<unsigned>(sequence),
                       static_cast<unsigned long>(s_metrics_send_ms[sequence]),
