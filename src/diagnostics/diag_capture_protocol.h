@@ -13,6 +13,7 @@ constexpr uint32_t IMAGE_WIDTH = 800;
 constexpr uint32_t IMAGE_HEIGHT = 480;
 constexpr uint32_t IMAGE_BYTES = IMAGE_WIDTH * IMAGE_HEIGHT * 2;
 constexpr uint8_t PIXEL_FORMAT_RGB565_LE = 1;
+constexpr uint8_t PIXEL_FORMAT_RGB565_LE_RLE = 2; // DATA carries the RLE stream; META has 12 bytes
 constexpr char REQUEST_LINE[] = "DIAG1 CAPTURE";
 
 enum class FrameType : uint8_t {

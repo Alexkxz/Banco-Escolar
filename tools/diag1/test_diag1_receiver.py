@@ -6,9 +6,9 @@ import zlib
 from pathlib import Path
 
 from diag1_receiver import (
-    DATA, END, ERROR, META, RGB565_LE, STATUS, CaptureError, TransferTimeout,
+    DATA, END, ERROR, META, RGB565_LE, RGB565_LE_RLE, STATUS, CaptureError, TransferTimeout,
     collect_firmware_diagnostics, create_argument_parser, encode_frame,
-    read_frame, receive_capture, write_metrics,
+    read_frame, receive_capture, rle_decode, write_metrics,
 )
 
 
@@ -398,6 +398,77 @@ class ReceiverTests(unittest.TestCase):
             second = receive_capture(FakeSerial(fixture_frames()), "listen", Path(temp), timeout=0.1)
             self.assertNotEqual(first, second)
             self.assertTrue(first.exists() and second.exists())
+
+
+def rle_encode(pixels):
+    """Python twin of rle_compress() in terminal_capture.cpp (same token rules)."""
+    out = bytearray()
+    i, n = 0, len(pixels)
+    while i < n:
+        run = 1
+        while i + run < n and run < 128 and pixels[i + run] == pixels[i]:
+            run += 1
+        if run >= 2:
+            out += bytes([0x80 | (run - 1)]) + struct.pack("<H", pixels[i])
+            i += run
+            continue
+        end = i + 1
+        while end < n and end - i < 128 and not (end + 1 < n and pixels[end] == pixels[end + 1]):
+            end += 1
+        out += bytes([end - i - 1]) + b"".join(struct.pack("<H", v) for v in pixels[i:end])
+        i = end
+    return bytes(out)
+
+
+class RleTests(unittest.TestCase):
+    def test_round_trip_runs_literals_and_long_runs(self):
+        pixels = [0x1234] * 300 + [1, 2, 3, 4, 4, 5] + list(range(200)) + [7] * 2 + [9]
+        raw = b"".join(struct.pack("<H", v) for v in pixels)
+        self.assertEqual(rle_decode(rle_encode(pixels), len(raw)), raw)
+
+    def test_truncated_or_wrong_length_stream_is_rejected(self):
+        stream = rle_encode([5] * 10 + [1, 2, 3])
+        with self.assertRaises(CaptureError):
+            rle_decode(stream[:-1], 26)
+        with self.assertRaises(CaptureError):
+            rle_decode(stream, 20)
+        with self.assertRaises(CaptureError):
+            rle_decode(stream, 30)
+
+    def test_compressed_transfer_saves_bmp(self):
+        pixels = [0xF800] * 5 + [0x07E0, 0x001F, 0x07E0] 
+        image = b"".join(struct.pack("<H", v) for v in pixels)  # 4x2
+        stream = rle_encode(pixels)
+        crc = zlib.crc32(image) & 0xFFFFFFFF
+        cid = 0x1A2B3C4D
+        kw = dict(width=4, height=2, pixel_format=RGB565_LE_RLE)
+        data = b"".join((
+            encode_frame(META, cid, struct.pack("<III", len(image), crc, len(stream)), **kw),
+            encode_frame(DATA, cid, stream, sequence=0, **kw),
+            encode_frame(END, cid, struct.pack("<II", len(image), crc), **kw),
+            encode_frame(STATUS, cid, b"ok"),
+        ))
+        port = FakeSerial(data)
+        with tempfile.TemporaryDirectory() as temp:
+            path = receive_capture(port, "listen", Path(temp), timeout=0.1)
+            self.assertEqual(path.read_bytes()[:2], b"BM")
+        self.assertEqual(port.writes[0], b"DIAG1 ACK 1A2B3C4D 0\n")
+
+    def test_compressed_transfer_with_wrong_crc_is_rejected(self):
+        pixels = [0xF800] * 8
+        image = b"".join(struct.pack("<H", v) for v in pixels)
+        stream = rle_encode(pixels)
+        cid = 0x11111111
+        kw = dict(width=4, height=2, pixel_format=RGB565_LE_RLE)
+        data = b"".join((
+            encode_frame(META, cid, struct.pack("<III", len(image), 0xDEADBEEF, len(stream)), **kw),
+            encode_frame(DATA, cid, stream, sequence=0, **kw),
+            encode_frame(END, cid, struct.pack("<II", len(image), 0xDEADBEEF), **kw),
+        ))
+        with tempfile.TemporaryDirectory() as temp:
+            with self.assertRaises(CaptureError):
+                receive_capture(FakeSerial(data), "listen", Path(temp), timeout=0.1)
+            self.assertEqual(list(Path(temp).glob("*.bmp")), [])
 
 
 if __name__ == "__main__":

@@ -4,7 +4,7 @@
 
 DIAG.1 implementa una captura del contenido que LVGL entrega al adaptador de pantalla, la reconstruye en RGB565 y la transfiere por USB Serial al receptor para Windows. El mismo mecanismo se solicita desde el comando `DIAG1 CAPTURE` o, en el firmware normal, con una **presión larga** en la zona de la hora (arriba a la derecha); en la maqueta, con los botones **Foto** y **Todas**. El botón «Capturar por USB» del Menú Maestro, citado en las secciones de octubre, ya no existe. No ejecuta operaciones monetarias, de actividad, alumno o cobro.
 
-**Estado actual (2026-12-26):** la captura funciona por el **USB nativo** (COM4) y tarda unos 62 s en el firmware normal y unos 3 s en la maqueta; ver la sección final «Captura por USB nativo y maqueta». **Las secciones fechadas en octubre de 2026 describen el puerto UART (CH343, COM3) y quedan como historia**: sus cifras de RAM, Flash y tiempos ya no son las vigentes.
+**Estado actual (2026-12-26):** la captura funciona por el **USB nativo** (COM4) y tarda unos 4 s en el firmware normal (medido 2026-12-26); ver la sección final «Captura por USB nativo». **Las secciones fechadas en octubre de 2026 describen el puerto UART (CH343, COM3) y quedan como historia**: sus cifras de RAM, Flash y tiempos ya no son las vigentes.
 
 En octubre, DIAG.1 se probó físicamente con ambos disparadores de entonces: comando USB y botón **Capturar por USB**. El usuario confirmó que la interfaz se ve, responde al toque y permanece estable. Los BMP de ambas capturas fueron validados por formato, dimensiones y checksum BED1; los archivos e identificadores de dispositivo se conservan localmente y no se publican. Las pruebas sintéticas actuales del receptor son 11/11; el BUILD vigente `esp32-s3-devkitc-1` pasó con RAM 102,988/327,680 bytes y Flash 1,998,952/6,553,600 bytes. No se afirma una prueba prolongada de capturas repetidas.
 
@@ -236,7 +236,7 @@ python tools/diag1/diag1_receiver.py --port COM3 --mode request --baud 460800 --
 - La muestra 4 KB anterior promedió 550.328 s META→END (550.609, 549.671, 550.703). Estos dos intentos promediaron 566.969 s, es decir +16.641 s o +3.024 %. El caudal medio reportado fue 1,354.573 B/s frente a 1,395.533 B/s anterior (−2.935 %). Esto describe las muestras; no atribuye causa. En las filas observadas, `availableForWrite()` nunca devolvió cero y devolvió 128 de espacio; los intervalos entre sondeos rondaron 85 ms. `Serial.write()` observado acumuló poco tiempo mediano por bloque pero tuvo máximos aislados de 79–81 ms. Ninguna de estas correlaciones demuestra qué aporta el loop, el planificador o la API al tiempo total.
 - El receptor detalla el registro `intento-1.json` como parcial y conserva los dos BMP/JSON en `%LOCALAPPDATA%\BancoEscolar-DIAG1-poll-metrics`. Los percentiles del intento 1 y los agregados de filas detalladas deben leerse con esa limitación. No se incluyen mediciones del tercer intento.
 
-## Captura por USB nativo y maqueta (2026-12-14 a 2026-12-26)
+## Captura por USB nativo (2026-12-14 a 2026-12-26)
 
 Estado vigente. Todo se probó en la placa por el USB nativo (VID 303A:1001, COM4). El CH343 (COM3) comparte GPIO43/44 con el lector NFC y ya no se usa para esto. Durante estas pruebas el lector NFC no estaba conectado (el usuario lo confirmó), por eso la pantalla decía «No se detecta el lector NFC»; es normal.
 
@@ -248,23 +248,18 @@ Estado vigente. Todo se probó en la placa por el USB nativo (VID 303A:1001, COM
 - El protocolo BED1 no cambió.
 
 ### Resultados medidos
-- Firmware normal: 3 capturas seguidas, 188/188 bloques, 0 reintentos, 0 errores, CRC verificado; unos 62 s de transferencia (~12 KB/s). Antes, por el CH343: 550–567 s.
-- Maqueta: transferencia de unos 2 s y ~3 s en total por captura; 8 capturas seguidas sin fallos. **No se determinó por qué la maqueta es mucho más rápida que el firmware normal** (el firmware normal no se volvió a medir).
-- BUILD del 2026-12-14, sin warnings: normal RAM 41.9 % (137,236 B), Flash 33.2 % (2,176,056 B); maqueta RAM 46.5 % (152,352 B), Flash 14.6 % (959,104 B). El firmware normal ha cambiado después por otros bloques de trabajo.
+- Firmware normal (medido 2026-12-26, BUILD RAM 26.2 % / 85,732 B, Flash 47.1 % / 3,089,240 B, sin warnings): 2 capturas pedidas desde la computadora, 188/188 bloques, 0 reintentos, 0 rechazos; transferencia ~3.3 s (~16 ms por bloque) y ~4 s en total. Antes, por el CH343: 550–567 s.
+- Una medición anterior del firmware normal (2026-12-14) dio ~62 s; ya no se reproduce y **no se determinó la causa**.
+- Modo seguro (eliminado el 2026-12-26): daba ~3 s por captura y 26/26 pantallas en ~1 min 48 s con el botón «Todas». Ya no existe; la captura de todas las pantallas se hace ahora a mano con la pulsación larga.
 
 ### Correcciones del receptor
 - `read_exact()` de `tools/diag1/diag1_receiver.py` abandonaba la lectura al cumplirse el plazo de 0.5 s aunque la trama siguiera llegando. Con la captura rápida, el inicio de la imagen (META) caía a veces en ese corte, se descartaba, la placa reintentaba y la captura fallaba. Ahora solo se rinde si no llega nada (con un tope de 5 s extra). 23/23 pruebas del receptor pasan.
 - `receive_capture()` guarda en las métricas el `STATUS` final del dispositivo (`device_status`).
 - Con `--metrics` el receptor espera hasta 60 s las líneas `DIAG1_FW_*`; por el USB nativo a veces se pierden (el texto sigue pasando por `HWCDC`). La imagen no se afecta. Sin `--metrics` termina en unos 3 s.
 
-### Maqueta (`BANCO_UI_PREVIEW`)
-- `platformio.preview.ini` compila `terminal_capture.cpp` y `diag_capture_protocol.cpp`; con `BANCO_UI_PREVIEW` se omiten la microSD, los avatares y las métricas de texto, y el `STATUS` final lleva `PAGINA NN_nombre`. `tools/display/preview_main.cpp` arranca la captura, pone USB_SEL en LOW (igual que `main.cpp`) y añade los botones.
-- **Foto:** captura la pantalla actual. **Todas:** recorre las 26 pantallas y regresa a la inicial (26/26 en ~1 min 48 s); durante el recorrido ninguna pantalla puede cambiar sola. Los botones se ocultan antes de copiar la pantalla, por eso no salen en la imagen. Una barra de avance en `lv_layer_top` («Enviando captura... N %» o «Foto N de 26») se crea después de copiar la imagen; tocarla detiene «Todas».
-- Los archivos se nombran `terminal-<fecha>-<id>-NN_nombre.bmp`.
-
 ### Programa de escucha en la computadora
 - `capturas_terminal/ESCUCHAR_CAPTURAS.bat` abre `tools/diag1/diag1_escuchar.py`, que busca solo el puerto USB nativo, recibe las capturas que se piden desde la terminal y las guarda en `capturas_terminal/`.
-- Protecciones: se cierra solo tras 10 minutos sin capturas (2 h máximo); `--detener` pide cerrar a una copia en marcha; `tools/diag1/antes_de_cargar.py` (enganchado en `platformio.ini` y `platformio.preview.ini`) lo cierra antes de cada Upload; libera el puerto en toda salida y reintenta reconectar durante 1 minuto si se pierde el cable. Registro en `%LOCALAPPDATA%\BancoEscolar-DIAG1\escucha.log`.
+- Protecciones: se cierra solo tras 10 minutos sin capturas (2 h máximo); `--detener` pide cerrar a una copia en marcha; `tools/diag1/antes_de_cargar.py` (enganchado en `platformio.ini`) lo cierra antes de cada Upload; libera el puerto en toda salida y reintenta reconectar durante 1 minuto si se pierde el cable. Registro en `%LOCALAPPDATA%\BancoEscolar-DIAG1\escucha.log`.
 - Mientras esté abierto, COM4 está ocupado: para usar `diag1_receiver.py` primero hay que ejecutar `diag1_escuchar.py --detener`.
 
 ```powershell
@@ -277,5 +272,11 @@ El usuario eliminó el botón del Menú Maestro. En `src/main.cpp`, `show_photo_
 
 ### Pendiente / sin validar
 - Desconectar el cable a mitad de una captura; tocar Foto sin la escucha abierta; el abandono de trama a los 5 s.
-- Causa de la diferencia de velocidad entre la maqueta y el firmware normal.
+- Causa de los ~62 s medidos antes en el firmware normal (hoy ~4 s).
 - Posible mejora, SIN APROBAR: comprimir la imagen (requiere cambiar firmware y receptor).
+
+### Compresión RLE (2026-12-26)
+- El firmware comprime la imagen en PSRAM (`rle_compress()` en `terminal_capture.cpp`): byte de control con el bit 7 = repetición de ((c & 0x7F)+1) copias del píxel siguiente; si no, (c+1) píxeles literales. Si falta memoria o no se reduce, manda la imagen sin comprimir. El formato de píxel 2 (`PIXEL_FORMAT_RGB565_LE_RLE`) marca el flujo comprimido y el META lleva 12 bytes (longitud original, CRC32 original, longitud del flujo). El ACK por bloque se mantiene; el CRC32 se verifica sobre la imagen ya descomprimida (`rle_decode()` en `diag1_receiver.py`). El receptor acepta ambos formatos; un receptor viejo no entiende el firmware nuevo.
+- Medido en la placa (firmware normal, 3 capturas, pantalla de la terminal): 768,000 B -> ~99,600-99,900 B (13 %), 25 bloques en lugar de 188, transferencia 0.34-0.42 s (antes 2.9 s), total 1.2-3.2 s. Las 3 verificadas. 27 pruebas del receptor OK. BUILD: RAM 26.2 % (85,748 B), Flash 47.1 % (3,085,108 B).
+- Se probó antes un modo sin ACK por bloque («rápido»): no aceleraba (3.23 s contra 2.92 s) y una captura falló; se eliminó. El límite era la cantidad de bytes, no la espera del ACK.
+

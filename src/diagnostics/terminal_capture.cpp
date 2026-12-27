@@ -18,26 +18,16 @@
 #endif
 
 #include "../esp_lv_adapter_arduino.h"
-// The UI preview build (platformio.preview.ini) has the capture but no storage.
-#ifndef BANCO_UI_PREVIEW
 #include "../storage/sd_manager.h"
 #include "../media/avatar_image.h"
 #include "../data/roster_sd.h"
-#ifndef BANCO_UI_PREVIEW
 #include "../storage/storage_manager.h"
 #include "../storage/bank_littlefs.h"
-#endif
 #include "sd_file_test.h"
 #include "sd_push.h"
 #include "../storage/backup_manager.h"
-#endif
 #include "diag_capture_protocol.h"
 
-#ifdef BANCO_UI_PREVIEW
-// Lets the preview hide its own overlays so they stay out of the image.
-void preview_capture_about_to_copy();
-const char *preview_capture_page_name();
-#endif
 
 namespace {
 constexpr uint32_t CAPTURE_PIXELS = diag_capture::IMAGE_WIDTH * diag_capture::IMAGE_HEIGHT;
@@ -83,6 +73,10 @@ bool s_capture_ui_view_ready = false;
 terminal_capture_ui::Snapshot s_ui_snapshot;
 lv_timer_t *s_timer = nullptr;
 lv_color_t *s_pixels = nullptr;
+// Run-length copy of the image (PSRAM). nullptr = send the raw image.
+uint8_t *s_comp = nullptr;
+uint32_t s_comp_length = 0;
+uint32_t s_total_blocks = 0;     // Blocks of the data actually sent (raw or compressed).
 uint32_t s_capture_id = 0;
 uint32_t s_image_crc = 0;
 uint32_t s_capture_started_ms = 0;
@@ -253,9 +247,6 @@ void fail(uint8_t code)
 
 void emit_transfer_metrics()
 {
-#ifdef BANCO_UI_PREVIEW
-    return; // Hundreds of text lines per capture would slow down a batch.
-#endif
     if (!s_metrics_started || s_metrics_emitted) return;
     s_metrics_emitted = true;
     const uint32_t finished_ms = s_transfer_finished_ms == 0 ? millis() : s_transfer_finished_ms;
@@ -328,12 +319,64 @@ bool send_error(const char *message, uint32_t capture_id = 0)
                       reinterpret_cast<const uint8_t *>(message), length);
 }
 
+// RLE over 16-bit pixels. Control byte: bit 7 set = run of ((c & 0x7F) + 1)
+// copies of the next pixel (2 bytes); clear = (c + 1) literal pixels follow.
+// Returns the output size, or 0 if it would not fit in `capacity`.
+size_t rle_compress(const uint16_t *src, size_t count, uint8_t *dst, size_t capacity)
+{
+    size_t out = 0;
+    size_t i = 0;
+    while (i < count) {
+        size_t run = 1;
+        while (i + run < count && run < 128 && src[i + run] == src[i]) ++run;
+        if (run >= 2) {
+            if (out + 3 > capacity) return 0;
+            dst[out++] = static_cast<uint8_t>(0x80U | (run - 1U));
+            dst[out++] = static_cast<uint8_t>(src[i]);
+            dst[out++] = static_cast<uint8_t>(src[i] >> 8U);
+            i += run;
+            continue;
+        }
+        size_t end = i + 1;
+        while (end < count && end - i < 128 && !(end + 1 < count && src[end] == src[end + 1])) ++end;
+        const size_t literal = end - i;
+        if (out + 1 + literal * 2 > capacity) return 0;
+        dst[out++] = static_cast<uint8_t>(literal - 1U);
+        for (size_t k = i; k < end; ++k) {
+            dst[out++] = static_cast<uint8_t>(src[k]);
+            dst[out++] = static_cast<uint8_t>(src[k] >> 8U);
+        }
+        i = end;
+    }
+    return out;
+}
+
+const uint8_t *wire_data()
+{
+    return s_comp != nullptr ? s_comp : reinterpret_cast<const uint8_t *>(s_pixels);
+}
+
+uint32_t wire_length()
+{
+    return s_comp != nullptr ? s_comp_length : CAPTURE_BYTES;
+}
+
+uint8_t wire_pixel_format()
+{
+    return s_comp != nullptr ? diag_capture::PIXEL_FORMAT_RGB565_LE_RLE : diag_capture::PIXEL_FORMAT_RGB565_LE;
+}
+
 void cleanup_capture()
 {
     if (s_pixels != nullptr) {
         free(s_pixels);
         s_pixels = nullptr;
     }
+    if (s_comp != nullptr) {
+        heap_caps_free(s_comp);
+        s_comp = nullptr;
+    }
+    s_comp_length = 0;
     s_capture_id = 0;
     s_image_crc = 0;
     s_sequence = 0;
@@ -348,7 +391,6 @@ void cleanup_capture()
     set_state(State::IDLE);
 }
 
-#ifndef BANCO_UI_PREVIEW
 // Carga los datos reales desde la microSD y muestra solo conteos (nunca nombres).
 void roster_diagnostic_run()
 {
@@ -376,9 +418,7 @@ void roster_diagnostic_run()
                   static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)),
                   static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
 }
-#endif
 
-#ifndef BANCO_UI_PREVIEW
 
 // Mide cuanto tarda una escritura en la flash (LittleFS) con un archivo de prueba.
 // No toca cuentas, movimientos ni journal: usa /diag_flash.tmp y lo borra al final.
@@ -420,11 +460,9 @@ static void flash_write_probe_run()
     Serial.printf("[FLASH-PROBE] borrar archivo: %u us\n", static_cast<unsigned>(micros() - r0));
     Serial.println("[FLASH-PROBE] FIN: archivo de prueba eliminado.");
 }
-#endif
 
 void parse_line(const char *line)
 {
-#ifndef BANCO_UI_PREVIEW
     if (strcmp(line, "FLASH DIAG PROBE") == 0) {
         if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
             Serial.println("[FLASH-PROBE] ABORTADO: termina primero el diagnostico activo.");
@@ -582,18 +620,13 @@ void parse_line(const char *line)
         sd_file_test_run();
         return;
     }
-#endif
 
     if (strcmp(line, diag_capture::REQUEST_LINE) == 0) {
         if (s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
             Serial.println("DIAG.1 ABORTADO: termina primero el diagnóstico avanzado de microSD.");
             return;
         }
-#ifdef BANCO_UI_PREVIEW
-        const bool show_progress = true; // The preview draws its own progress bar.
-#else
         const bool show_progress = false;
-#endif
         if (!terminal_capture_request(show_progress)) s_busy_response_pending = true;
         return;
     }
@@ -662,7 +695,6 @@ void read_serial_lines()
     }
 }
 
-#ifndef BANCO_UI_PREVIEW
 void sd_diagnostic_task(void *argument)
 {
     const SdDiagnosticTask task = static_cast<SdDiagnosticTask>(reinterpret_cast<uintptr_t>(argument));
@@ -696,7 +728,6 @@ void start_sd_diagnostic_task(SdDiagnosticTask task)
     }
     Serial.println("[SD-DIAG] Tarea manual iniciada en segundo plano.");
 }
-#endif
 
 void capture_timer_cb(lv_timer_t *timer)
 {
@@ -737,9 +768,6 @@ void capture_timer_cb(lv_timer_t *timer)
         }
         s_capture_started_ms = millis();
         set_state(State::CAPTURING);
-#ifdef BANCO_UI_PREVIEW
-        preview_capture_about_to_copy();
-#endif
         lv_obj_invalidate(lv_scr_act());
         // This timer runs inside LVGL's locked task. Render the invalidated
         // screen now so every captured rectangle belongs to one LVGL refresh
@@ -769,6 +797,25 @@ void begin_transfer()
     s_capture_id = s_next_capture_id++;
     if (s_next_capture_id == 0) s_next_capture_id = 1;
     s_image_crc = diag_capture::crc32(reinterpret_cast<const uint8_t *>(s_pixels), CAPTURE_BYTES);
+    // Compress; if memory is short or the image does not shrink, send it raw.
+    s_comp_length = 0;
+    const size_t comp_capacity = CAPTURE_BYTES + CAPTURE_BYTES / 64U + 16U;
+    s_comp = static_cast<uint8_t *>(heap_caps_malloc(comp_capacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (s_comp != nullptr) {
+        const uint32_t compress_started_ms = millis();
+        const size_t size = rle_compress(reinterpret_cast<const uint16_t *>(s_pixels), CAPTURE_PIXELS,
+                                         s_comp, comp_capacity);
+        if (size != 0 && size < CAPTURE_BYTES) {
+            s_comp_length = static_cast<uint32_t>(size);
+            Serial.printf("[DIAG1] RLE: %u de %u bytes en %lu ms\n", static_cast<unsigned>(size),
+                          static_cast<unsigned>(CAPTURE_BYTES),
+                          static_cast<unsigned long>(millis() - compress_started_ms));
+        } else {
+            heap_caps_free(s_comp);
+            s_comp = nullptr;
+        }
+    }
+    s_total_blocks = (wire_length() + diag_capture::MAX_FRAME_PAYLOAD - 1U) / diag_capture::MAX_FRAME_PAYLOAD;
     s_sequence = 0;
     s_retries = 0;
     s_phase = TransferPhase::META;
@@ -799,7 +846,7 @@ void begin_transfer()
 
 void send_meta()
 {
-    uint8_t metadata[8];
+    uint8_t metadata[12];
     const uint32_t length = CAPTURE_BYTES;
     metadata[0] = static_cast<uint8_t>(length);
     metadata[1] = static_cast<uint8_t>(length >> 8U);
@@ -809,9 +856,14 @@ void send_meta()
     metadata[5] = static_cast<uint8_t>(s_image_crc >> 8U);
     metadata[6] = static_cast<uint8_t>(s_image_crc >> 16U);
     metadata[7] = static_cast<uint8_t>(s_image_crc >> 24U);
-    if (!send_frame(diag_capture::FrameType::META, s_capture_id, 0, metadata, sizeof(metadata),
-                    diag_capture::IMAGE_WIDTH, diag_capture::IMAGE_HEIGHT,
-                    diag_capture::PIXEL_FORMAT_RGB565_LE)) {
+    metadata[8] = static_cast<uint8_t>(s_comp_length);
+    metadata[9] = static_cast<uint8_t>(s_comp_length >> 8U);
+    metadata[10] = static_cast<uint8_t>(s_comp_length >> 16U);
+    metadata[11] = static_cast<uint8_t>(s_comp_length >> 24U);
+    // Compressed: 12-byte metadata (raw length, raw CRC32, compressed length).
+    if (!send_frame(diag_capture::FrameType::META, s_capture_id, 0, metadata,
+                    s_comp != nullptr ? sizeof(metadata) : 8U,
+                    diag_capture::IMAGE_WIDTH, diag_capture::IMAGE_HEIGHT, wire_pixel_format())) {
         fail(4);
         return;
     }
@@ -822,12 +874,12 @@ void send_meta()
 void send_chunk()
 {
     const uint32_t offset = static_cast<uint32_t>(s_sequence) * diag_capture::MAX_FRAME_PAYLOAD;
-    const uint32_t length = (CAPTURE_BYTES - offset > diag_capture::MAX_FRAME_PAYLOAD)
-        ? diag_capture::MAX_FRAME_PAYLOAD : CAPTURE_BYTES - offset;
+    const uint32_t total = wire_length();
+    const uint32_t length = (total - offset > diag_capture::MAX_FRAME_PAYLOAD)
+        ? diag_capture::MAX_FRAME_PAYLOAD : total - offset;
     if (!send_frame(diag_capture::FrameType::DATA, s_capture_id, s_sequence,
-                    reinterpret_cast<const uint8_t *>(s_pixels) + offset, length,
-                    diag_capture::IMAGE_WIDTH, diag_capture::IMAGE_HEIGHT,
-                    diag_capture::PIXEL_FORMAT_RGB565_LE)) {
+                    wire_data() + offset, length,
+                    diag_capture::IMAGE_WIDTH, diag_capture::IMAGE_HEIGHT, wire_pixel_format())) {
         fail(5);
         return;
     }
@@ -909,7 +961,7 @@ void send_end()
     summary[7] = static_cast<uint8_t>(s_image_crc >> 24U);
     if (!send_frame(diag_capture::FrameType::END, s_capture_id, s_sequence,
                     summary, sizeof(summary), diag_capture::IMAGE_WIDTH,
-                    diag_capture::IMAGE_HEIGHT, diag_capture::PIXEL_FORMAT_RGB565_LE)) {
+                    diag_capture::IMAGE_HEIGHT, wire_pixel_format())) {
         fail(7);
         return;
     }
@@ -920,13 +972,9 @@ void send_end()
 
 const char *sd_capture_status()
 {
-#ifdef BANCO_UI_PREVIEW
-    return preview_capture_page_name();
-#else
     return sd_manager.isReady()
         ? "SD disponible; guardado de captura aún no implementado"
         : "SD no disponible";
-#endif
 }
 
 void send_sd_status()
@@ -1144,7 +1192,7 @@ void terminal_capture_poll()
                         s_metrics_ack_wait_ms[s_sequence] += millis() - s_ack_started_ms;
                     ++s_sequence;
                     s_retries = 0;
-                    const bool all_blocks_confirmed = s_sequence >= terminal_capture_ui::TOTAL_BLOCKS;
+                    const bool all_blocks_confirmed = s_sequence >= s_total_blocks;
                     s_phase = all_blocks_confirmed ? TransferPhase::END : TransferPhase::SEND_DATA;
                     publish_ui_snapshot(all_blocks_confirmed ? terminal_capture_ui::State::VERIFYING :
                                                                terminal_capture_ui::State::SENDING,

@@ -22,6 +22,7 @@ MAX_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_REQUEST_ATTEMPTS = 5
 MAX_TRANSFER_SECONDS = 900.0
 RGB565_LE = 1
+RGB565_LE_RLE = 2  # DATA is an RLE stream; META has 12 bytes (raw length, raw CRC32, stream length)
 REQUEST = b"DIAG1 CAPTURE\n"
 SUPPORTED_BAUD_RATES = (115200, 460800)
 FIRMWARE_METRICS_DRAIN_SECONDS = 60.0
@@ -111,17 +112,50 @@ def read_frame(port, timeout: float = 15.0) -> Frame:
                  payload, crc32(payload) == payload_crc)
 
 
+def rle_decode(data: bytes, expected: int) -> bytes:
+    """Control byte: bit 7 = run of ((c & 0x7F) + 1) copies of the next 16-bit pixel;
+    otherwise (c + 1) literal pixels follow."""
+    out = bytearray()
+    i, n = 0, len(data)
+    while i < n:
+        control = data[i]
+        count = (control & 0x7F) + 1
+        if control & 0x80:
+            if i + 3 > n:
+                raise CaptureError("Flujo RLE truncado")
+            out += data[i + 1:i + 3] * count
+            i += 3
+        else:
+            end = i + 1 + count * 2
+            if end > n:
+                raise CaptureError("Flujo RLE truncado")
+            out += data[i + 1:end]
+            i = end
+        if len(out) > expected:
+            raise CaptureError("Flujo RLE más largo que la imagen")
+    if len(out) != expected:
+        raise CaptureError("Flujo RLE más corto que la imagen")
+    return bytes(out)
+
+
 class ImageAssembler:
     """Validates ordered chunks and accepts a byte-identical retransmission."""
 
     def __init__(self, capture_id: int, total_length: int, checksum: int,
-                 width: int, height: int, pixel_format: int):
+                 width: int, height: int, pixel_format: int,
+                 stream_length: int | None = None):
         if width <= 0 or height <= 0 or width * height * 2 != total_length:
             raise CaptureError("Dimensiones o longitud de imagen inconsistentes")
         if total_length > MAX_IMAGE_BYTES:
             raise CaptureError("La imagen excede el límite de memoria del receptor")
-        if pixel_format != RGB565_LE:
+        if pixel_format not in (RGB565_LE, RGB565_LE_RLE):
             raise CaptureError(f"Formato de píxel no soportado: {pixel_format}")
+        if pixel_format == RGB565_LE_RLE:
+            if stream_length is None or not 0 < stream_length <= total_length + total_length // 64 + 16:
+                raise CaptureError("Longitud del flujo comprimido inválida")
+        else:
+            stream_length = total_length
+        self.stream_length = stream_length
         self.capture_id = capture_id
         self.total_length = total_length
         self.checksum = checksum
@@ -142,7 +176,7 @@ class ImageAssembler:
             return "duplicate"
         if frame.sequence != self.next_sequence:
             return "retry"
-        expected = min(MAX_FRAME_PAYLOAD, self.total_length - len(self.data))
+        expected = min(MAX_FRAME_PAYLOAD, self.stream_length - len(self.data))
         if expected <= 0 or len(frame.payload) != expected:
             return "retry"
         self.data.extend(frame.payload)
@@ -157,6 +191,10 @@ class ImageAssembler:
                 not frame.payload_ok or len(frame.payload) != 8):
             raise CaptureError("Fin de transferencia ausente o inválido")
         length, checksum = struct.unpack("<II", frame.payload)
+        if len(self.data) != self.stream_length:
+            raise CaptureError("La imagen quedó incompleta o su checksum no coincide")
+        if self.pixel_format == RGB565_LE_RLE:
+            self.data = bytearray(rle_decode(bytes(self.data), self.total_length))
         actual = crc32(self.data)
         if (length != self.total_length or len(self.data) != self.total_length or
                 checksum != self.checksum or actual != self.checksum):
@@ -283,12 +321,15 @@ def receive_capture(port, mode: str, output_dir: Path, *, timeout: float = 25.0,
         metrics["initial_capture_wait_seconds"] = time.monotonic() - meta_started
         metrics["capture_id"] = f"{meta.capture_id:08X}"
         metrics["width"], metrics["height"] = meta.width, meta.height
-        if not meta.payload_ok or len(meta.payload) != 8:
+        compressed = meta.pixel_format == RGB565_LE_RLE
+        if not meta.payload_ok or len(meta.payload) != (12 if compressed else 8):
             raise CaptureError("Metadatos de captura inválidos")
-        total_length, checksum = struct.unpack("<II", meta.payload)
+        total_length, checksum = struct.unpack("<II", meta.payload[:8])
+        stream_length = struct.unpack("<I", meta.payload[8:12])[0] if compressed else None
         metrics["image_bytes"] = total_length
+        metrics["stream_bytes"] = stream_length if compressed else total_length
         assembler = ImageAssembler(meta.capture_id, total_length, checksum,
-                                   meta.width, meta.height, meta.pixel_format)
+                                   meta.width, meta.height, meta.pixel_format, stream_length)
         transfer_started = time.monotonic()
         transfer_deadline = transfer_started + MAX_TRANSFER_SECONDS
         retries: dict[int, int] = {}
