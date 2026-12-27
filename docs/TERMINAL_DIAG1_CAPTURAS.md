@@ -2,9 +2,11 @@
 
 ## Alcance y estado
 
-DIAG.1 implementa una captura del contenido que LVGL entrega al adaptador de pantalla, la reconstruye en RGB565 y la transfiere por USB Serial al receptor para Windows. El mismo mecanismo se solicita desde el comando `DIAG1 CAPTURE` o desde **Menú Maestro → Capturar por USB**. No ejecuta operaciones monetarias, de actividad, alumno o cobro.
+DIAG.1 implementa una captura del contenido que LVGL entrega al adaptador de pantalla, la reconstruye en RGB565 y la transfiere por USB Serial al receptor para Windows. El mismo mecanismo se solicita desde el comando `DIAG1 CAPTURE` o, en el firmware normal, con una **presión larga** en la zona de la hora (arriba a la derecha); en la maqueta, con los botones **Foto** y **Todas**. El botón «Capturar por USB» del Menú Maestro, citado en las secciones de octubre, ya no existe. No ejecuta operaciones monetarias, de actividad, alumno o cobro.
 
-DIAG.1 está implementada y probada físicamente con ambos disparadores: comando USB y botón **Capturar por USB**. El usuario confirmó que la interfaz se ve, responde al toque y permanece estable. Los BMP de ambas capturas fueron validados por formato, dimensiones y checksum BED1; los archivos e identificadores de dispositivo se conservan localmente y no se publican. Las pruebas sintéticas actuales del receptor son 11/11; el BUILD vigente `esp32-s3-devkitc-1` pasó con RAM 102,988/327,680 bytes y Flash 1,998,952/6,553,600 bytes. No se afirma una prueba prolongada de capturas repetidas.
+**Estado actual (2026-12-26):** la captura funciona por el **USB nativo** (COM4) y tarda unos 62 s en el firmware normal y unos 3 s en la maqueta; ver la sección final «Captura por USB nativo y maqueta». **Las secciones fechadas en octubre de 2026 describen el puerto UART (CH343, COM3) y quedan como historia**: sus cifras de RAM, Flash y tiempos ya no son las vigentes.
+
+En octubre, DIAG.1 se probó físicamente con ambos disparadores de entonces: comando USB y botón **Capturar por USB**. El usuario confirmó que la interfaz se ve, responde al toque y permanece estable. Los BMP de ambas capturas fueron validados por formato, dimensiones y checksum BED1; los archivos e identificadores de dispositivo se conservan localmente y no se publican. Las pruebas sintéticas actuales del receptor son 11/11; el BUILD vigente `esp32-s3-devkitc-1` pasó con RAM 102,988/327,680 bytes y Flash 1,998,952/6,553,600 bytes. No se afirma una prueba prolongada de capturas repetidas.
 
 ## Captura y memoria
 
@@ -12,7 +14,7 @@ La integración usa LVGL 8.4 y el `flush_cb` existente; `LV_USE_SNAPSHOT=0`, por
 
 El adaptador copia cada rectángulo entregado al `flush_cb` en un buffer de captura separado. Un mapa de cobertura de 1 bit por píxel (48,000 bytes, ~46.9 KiB) detecta todos los píxeles recibidos, incluidos rectángulos parciales de ancho y alto; se reserva en PSRAM solo al solicitar una captura y se libera al completar el refresco o cancelarlo. La imagen RGB565 de 800×480 requiere 768,000 bytes y también se reserva en PSRAM bajo demanda. El callback continúa llamando el flujo original de LCD y completa LVGL como antes. La captura no sustituye, redimensiona ni cambia los buffers RGB existentes.
 
-Una vez confirmada la cobertura total, el buffer queda inmutable durante la transferencia. El envío ocurre en `loop()`, en tramos limitados por `Serial.availableForWrite()` y sin `Serial.flush()`; el callback de renderizado no espera USB ni transmite datos. Los errores, timeout, final de protocolo y cierre liberan el buffer de PSRAM. Una solicitud simultánea se rechaza como ocupada. El tiempo de transferencia depende del enlace USB; el receptor limita cada lectura, el total de transferencia y los reintentos.
+Una vez confirmada la cobertura total, el buffer queda inmutable durante la transferencia. El envío ocurre en `loop()`; en octubre iba en tramos limitados por `Serial.availableForWrite()` y sin `Serial.flush()` (por el USB nativo eso cambió, ver la sección final); el callback de renderizado no espera USB ni transmite datos. Los errores, timeout, final de protocolo y cierre liberan el buffer de PSRAM. Una solicitud simultánea se rechaza como ocupada. El tiempo de transferencia depende del enlace USB; el receptor limita cada lectura, el total de transferencia y los reintentos.
 
 ## Protocolo BED1 versión 1
 
@@ -34,11 +36,11 @@ Los frames binarios usan una cabecera little-endian de 32 bytes, precedida por l
 | 24 | 4 | CRC-32 del payload |
 | 28 | 4 | CRC-32 de bytes 0–27 |
 
-`META` informa longitud total y CRC-32 de imagen. `DATA` envía bloques ordenados de hasta 1024 bytes. El receptor responde `DIAG1 ACK <id-hex> <secuencia>` o `DIAG1 NAK ...`; el firmware reintenta cada bloque un máximo de tres veces. `END` repite longitud y checksum, y `STATUS` informa por separado la disponibilidad de SD. `ERROR` comunica busy o fallo. El firmware reserva un ID no cero para cada solicitud.
+`META` informa longitud total y CRC-32 de imagen. `DATA` envía bloques ordenados de hasta 4096 bytes (1024 en octubre, antes del cambio a 4 KiB; ver «Variante experimental de bloques de 4 KiB»). El receptor responde `DIAG1 ACK <id-hex> <secuencia>` o `DIAG1 NAK ...`; el firmware reintenta cada bloque un máximo de tres veces. `END` repite longitud y checksum, y `STATUS` informa por separado la disponibilidad de SD. `ERROR` comunica busy o fallo. El firmware reserva un ID no cero para cada solicitud.
 
 ## Receptor Windows
 
-Dependencia: Python 3.10 o posterior y `pyserial` (`python -m pip install -r tools/diag1/requirements.txt`). Cierra primero el Monitor Serial de PlatformIO y cualquier otra aplicación que tenga abierto el puerto COM; solo un proceso puede poseerlo. El receptor acepta `--baud 115200` o `--baud 460800`; el valor predeterminado es 115200 por compatibilidad con el firmware instalado de la línea base. Siempre cierra el puerto también cuando hay timeout o error. La métrica `receiver_configured_baud` registra el ajuste solicitado al receptor; no confirma la velocidad real configurada en firmware.
+Dependencia: Python 3.10 o posterior y `pyserial` (`python -m pip install -r tools/diag1/requirements.txt`). Cierra primero el Monitor Serial de PlatformIO y cualquier otra aplicación que tenga abierto el puerto COM; solo un proceso puede poseerlo. El receptor acepta `--baud 115200` o `--baud 460800`; el valor predeterminado es 115200 por compatibilidad con el firmware instalado de la línea base. Por el USB nativo la velocidad configurada no tiene efecto. Siempre cierra el puerto también cuando hay timeout o error. La métrica `receiver_configured_baud` registra el ajuste solicitado al receptor; no confirma la velocidad real configurada en firmware.
 
 ```powershell
 python tools/diag1/diag1_receiver.py
@@ -233,3 +235,47 @@ python tools/diag1/diag1_receiver.py --port COM3 --mode request --baud 460800 --
 - En `block_timings`, el intento 1 contiene 127 filas (send_ms min/mediana/P95/máx 2,653/2,835/2,980/3,044; ack_wait_ms 75/83/123/139), y el intento 2, 188 filas (send_ms 1,446/2,830/2,960/3,038; ack_wait_ms 52/83/125/132). Filas disponibles combinadas: 315/376; send_ms 1,446/2,832/2,963/3,044; ack_wait_ms 52/83/124/139. P95 usa interpolación lineal.
 - La muestra 4 KB anterior promedió 550.328 s META→END (550.609, 549.671, 550.703). Estos dos intentos promediaron 566.969 s, es decir +16.641 s o +3.024 %. El caudal medio reportado fue 1,354.573 B/s frente a 1,395.533 B/s anterior (−2.935 %). Esto describe las muestras; no atribuye causa. En las filas observadas, `availableForWrite()` nunca devolvió cero y devolvió 128 de espacio; los intervalos entre sondeos rondaron 85 ms. `Serial.write()` observado acumuló poco tiempo mediano por bloque pero tuvo máximos aislados de 79–81 ms. Ninguna de estas correlaciones demuestra qué aporta el loop, el planificador o la API al tiempo total.
 - El receptor detalla el registro `intento-1.json` como parcial y conserva los dos BMP/JSON en `%LOCALAPPDATA%\BancoEscolar-DIAG1-poll-metrics`. Los percentiles del intento 1 y los agregados de filas detalladas deben leerse con esa limitación. No se incluyen mediciones del tercer intento.
+
+## Captura por USB nativo y maqueta (2026-12-14 a 2026-12-26)
+
+Estado vigente. Todo se probó en la placa por el USB nativo (VID 303A:1001, COM4). El CH343 (COM3) comparte GPIO43/44 con el lector NFC y ya no se usa para esto. Durante estas pruebas el lector NFC no estaba conectado (el usuario lo confirmó), por eso la pantalla decía «No se detecta el lector NFC»; es normal.
+
+### Por qué cambió el envío
+- `platformio.ini` tiene `-DARDUINO_USB_CDC_ON_BOOT=1`, así que `Serial` es el USB nativo (`HWCDC`), con búfer de transmisión de 256 bytes.
+- Con ese driver, las tramas de 4 KiB fallaban. Variantes probadas: limitar el envío por `availableForWrite()` (no salía ningún bloque y la captura quedaba «en curso» hasta reiniciar); un solo `write()` del bloque (llegaba el bloque 0 y luego se perdían bytes); tramos de 256 bytes con `Serial.flush()` (peor, ni el bloque 0). La causa se dedujo del código de `HWCDC.cpp` y no se aisló con una prueba aparte.
+- Solución: `write_tx_bytes()` en `src/diagnostics/terminal_capture.cpp` escribe directo al FIFO de 64 bytes del USB (`usb_serial_jtag_ll_*`), sin búfer extra. Vacía antes el texto pendiente de `Serial`, espera como máximo 50 ms por vuelta de `loop()`, envía un paquete vacío al final para no dejar el último paquete retenido, y abandona la trama si la computadora no lee en 5 s (la captura termina con el error 4; esto último SIN VALIDAR). Con `Serial` por UART sigue usando `Serial.write()`.
+- `loop()` en `main.cpp` espera 1 ms en lugar de 50 ms mientras `terminal_capture_busy()` sea verdadero.
+- El protocolo BED1 no cambió.
+
+### Resultados medidos
+- Firmware normal: 3 capturas seguidas, 188/188 bloques, 0 reintentos, 0 errores, CRC verificado; unos 62 s de transferencia (~12 KB/s). Antes, por el CH343: 550–567 s.
+- Maqueta: transferencia de unos 2 s y ~3 s en total por captura; 8 capturas seguidas sin fallos. **No se determinó por qué la maqueta es mucho más rápida que el firmware normal** (el firmware normal no se volvió a medir).
+- BUILD del 2026-12-14, sin warnings: normal RAM 41.9 % (137,236 B), Flash 33.2 % (2,176,056 B); maqueta RAM 46.5 % (152,352 B), Flash 14.6 % (959,104 B). El firmware normal ha cambiado después por otros bloques de trabajo.
+
+### Correcciones del receptor
+- `read_exact()` de `tools/diag1/diag1_receiver.py` abandonaba la lectura al cumplirse el plazo de 0.5 s aunque la trama siguiera llegando. Con la captura rápida, el inicio de la imagen (META) caía a veces en ese corte, se descartaba, la placa reintentaba y la captura fallaba. Ahora solo se rinde si no llega nada (con un tope de 5 s extra). 23/23 pruebas del receptor pasan.
+- `receive_capture()` guarda en las métricas el `STATUS` final del dispositivo (`device_status`).
+- Con `--metrics` el receptor espera hasta 60 s las líneas `DIAG1_FW_*`; por el USB nativo a veces se pierden (el texto sigue pasando por `HWCDC`). La imagen no se afecta. Sin `--metrics` termina en unos 3 s.
+
+### Maqueta (`BANCO_UI_PREVIEW`)
+- `platformio.preview.ini` compila `terminal_capture.cpp` y `diag_capture_protocol.cpp`; con `BANCO_UI_PREVIEW` se omiten la microSD, los avatares y las métricas de texto, y el `STATUS` final lleva `PAGINA NN_nombre`. `tools/display/preview_main.cpp` arranca la captura, pone USB_SEL en LOW (igual que `main.cpp`) y añade los botones.
+- **Foto:** captura la pantalla actual. **Todas:** recorre las 26 pantallas y regresa a la inicial (26/26 en ~1 min 48 s); durante el recorrido ninguna pantalla puede cambiar sola. Los botones se ocultan antes de copiar la pantalla, por eso no salen en la imagen. Una barra de avance en `lv_layer_top` («Enviando captura... N %» o «Foto N de 26») se crea después de copiar la imagen; tocarla detiene «Todas».
+- Los archivos se nombran `terminal-<fecha>-<id>-NN_nombre.bmp`.
+
+### Programa de escucha en la computadora
+- `capturas_terminal/ESCUCHAR_CAPTURAS.bat` abre `tools/diag1/diag1_escuchar.py`, que busca solo el puerto USB nativo, recibe las capturas que se piden desde la terminal y las guarda en `capturas_terminal/`.
+- Protecciones: se cierra solo tras 10 minutos sin capturas (2 h máximo); `--detener` pide cerrar a una copia en marcha; `tools/diag1/antes_de_cargar.py` (enganchado en `platformio.ini` y `platformio.preview.ini`) lo cierra antes de cada Upload; libera el puerto en toda salida y reintenta reconectar durante 1 minuto si se pierde el cable. Registro en `%LOCALAPPDATA%\BancoEscolar-DIAG1\escucha.log`.
+- Mientras esté abierto, COM4 está ocupado: para usar `diag1_receiver.py` primero hay que ejecutar `diag1_escuchar.py --detener`.
+
+```powershell
+# Captura pedida desde la computadora (sin --metrics para no esperar 60 s extra)
+python tools/diag1/diag1_receiver.py --port COM4 --mode request --baud 460800 --timeout 60 --output capturas_terminal
+```
+
+### Firmware normal: disparador actual
+El usuario eliminó el botón del Menú Maestro. En `src/main.cpp`, `show_photo_area()` crea una franja invisible de 260×42 px arriba a la derecha, sobre la fecha y la hora, en `lv_layer_top`; `LV_EVENT_LONG_PRESSED` llama a `photo_event()`, que pide la captura con `terminal_capture_request(false)` y mientras envía la hora muestra «Enviando foto...». El usuario confirmó en la placa que la zona es la franja de la fecha y que aparece «Enviando foto...», y que la imagen llega a la computadora (escucha abierta).
+
+### Pendiente / sin validar
+- Desconectar el cable a mitad de una captura; tocar Foto sin la escucha abierta; el abandono de trama a los 5 s.
+- Causa de la diferencia de velocidad entre la maqueta y el firmware normal.
+- Posible mejora, SIN APROBAR: comprimir la imagen (requiere cambiar firmware y receptor).
