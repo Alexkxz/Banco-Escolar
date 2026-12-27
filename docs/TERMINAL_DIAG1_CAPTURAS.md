@@ -280,3 +280,8 @@ El usuario eliminó el botón del Menú Maestro. En `src/main.cpp`, `show_photo_
 - Medido en la placa (firmware normal, 3 capturas, pantalla de la terminal): 768,000 B -> ~99,600-99,900 B (13 %), 25 bloques en lugar de 188, transferencia 0.34-0.42 s (antes 2.9 s), total 1.2-3.2 s. Las 3 verificadas. 27 pruebas del receptor OK. BUILD: RAM 26.2 % (85,748 B), Flash 47.1 % (3,085,108 B).
 - Se probó antes un modo sin ACK por bloque («rápido»): no aceleraba (3.23 s contra 2.92 s) y una captura falló; se eliminó. El límite era la cantidad de bytes, no la espera del ACK.
 
+### Ráfaga de cuadros (2026-12-26)
+- `tools/diag1/diag1_rafaga.py` pide N capturas seguidas (`--cuadros N`, por defecto 6; `--intervalo S` para espaciarlas; `--nombre`), las guarda en memoria sin crear un BMP por cuadro y arma hojas de 6 cuadros (2 columnas x 3 filas) en `capturas_terminal/historial/<fecha>_<nombre>_hojaN.jpg` (PNG si falla la conversión a JPEG). Cierra antes la escucha (`ESCUCHAR_CAPTURAS.bat`) y libera el puerto en toda salida. Imprime el instante de cada cuadro.
+- Uso: `python tools/diag1/diag1_rafaga.py --cuadros 12` (con el Python de PlatformIO); mientras corre, usar la terminal. El receptor tiene ahora `image_sink` en `receive_capture()` y reintenta a los 0.1 s si la terminal contesta BUSY.
+- Medido (6 cuadros, pantalla de bienvenida): ~1.9 s por cuadro (0.84 s el primero); hoja correcta. Antes de reintentar a 0.1 s eran ~2.6 s. Lo que queda por cuadro no está analizado (espera de cierre de la captura anterior en la terminal).
+

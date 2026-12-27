@@ -222,6 +222,8 @@ def wait_for_meta(port, mode: str, timeout: float = 25.0,
             message = frame.payload.decode("ascii", errors="replace")
             if message.startswith("BUSY:"):
                 print("La terminal ya tiene una captura en curso; esperando su respuesta.")
+                # Usually the previous capture is only finishing: ask again soon.
+                next_request = time.monotonic() + 0.1
                 continue
             raise CaptureError(message or "La terminal rechazó la captura")
         if frame.kind == META:
@@ -298,7 +300,7 @@ def write_bmp(path: Path, assembler: ImageAssembler) -> None:
 
 
 def receive_capture(port, mode: str, output_dir: Path, *, timeout: float = 25.0,
-                    metrics: dict | None = None, baud: int = 115200) -> Path:
+                    metrics: dict | None = None, baud: int = 115200, image_sink=None) -> Path | None:
     metrics = metrics if metrics is not None else {}
     if baud not in SUPPORTED_BAUD_RATES:
         raise ValueError(f"Velocidad no soportada: {baud}")
@@ -384,11 +386,16 @@ def receive_capture(port, mode: str, output_dir: Path, *, timeout: float = 25.0,
                     raise CaptureError("Bloque rechazado tras tres reintentos")
 
         conversion_started = time.monotonic()
-        output_dir.mkdir(parents=True, exist_ok=True)
-        path = unique_capture_path(output_dir, assembler.capture_id)
-        write_bmp(path, assembler)
+        if image_sink is not None:
+            # Burst mode: hand over the verified RGB565 image; no BMP is written.
+            image_sink(bytes(assembler.data), assembler.width, assembler.height)
+            path = None
+        else:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            path = unique_capture_path(output_dir, assembler.capture_id)
+            write_bmp(path, assembler)
+            metrics["bmp_bytes"] = path.stat().st_size
         metrics["bmp_conversion_and_save_seconds"] = time.monotonic() - conversion_started
-        metrics["bmp_bytes"] = path.stat().st_size
         send_capture_verified(port, assembler.capture_id, assembler.checksum)
         try:
             status = read_frame(port, 1.5)
@@ -398,7 +405,7 @@ def receive_capture(port, mode: str, output_dir: Path, *, timeout: float = 25.0,
         except TransferTimeout:
             pass
         metrics["result"] = "verified"
-        metrics["output"] = str(path)
+        metrics["output"] = str(path) if path is not None else None
         metrics["requests_sent"] = requests_sent
         return path
     except Exception as error:
