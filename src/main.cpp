@@ -3387,6 +3387,13 @@ void backup_scan()
     snprintf(backup_last_name, sizeof(backup_last_name), "%s", latest.c_str());
     static const char *const months[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
     const int year = atoi(latest.c_str() + 6);
+    {   // con la hora de creación guardada dentro del archivo (si la trae)
+        char created[24];
+        if (!latest_config.isEmpty() && backup_created_time(latest_config.c_str(), created, sizeof(created)))
+            snprintf(backup_last_weekly, sizeof(backup_last_weekly), "%s", created);
+        if (!latest.isEmpty() && backup_created_time(latest.c_str(), created, sizeof(created)))
+            snprintf(backup_last_daily, sizeof(backup_last_daily), "%s", created);
+    }
     const int month = atoi(latest.c_str() + 11);
     const int day = atoi(latest.c_str() + 14);
     if (month >= 1 && month <= 12)
@@ -3395,6 +3402,9 @@ void backup_scan()
 
 banco_ui::SystemDevInfo backup_info()
 {
+    char created_daily[24];
+    if (backup_created_time(latest.c_str(), created_daily, sizeof(created_daily)))
+        snprintf(backup_last_daily, sizeof(backup_last_daily), "%s", created_daily);
     banco_ui::SystemDevInfo info = {};
     info.last_daily = backup_last_daily;
     info.last_result = backup_result_text[0] != '\0' ? backup_result_text
@@ -4429,6 +4439,15 @@ void loop()
                               lv_disp_get_inactive_time(nullptr) >= 30000U;
     storage_manager.deferredService(storage_idle);
     backup_service(storage_idle);  // respaldos automáticos según los horarios de Desarrollo
+    // Indicador real de la microSD: detecta una tarjeta retirada o sin respuesta (CMD13, no lee ni escribe datos).
+    // Poca carga en el bus I²C compartido con el touch: en reposo (pantalla de espera) cada 60 s, en uso cada 15 s,
+    // y si un sondeo falla se repite a los 3 s para confirmar (se necesitan 2 fallos seguidos).
+    static uint32_t next_sd_probe_ms = 0;
+    if (millis() >= next_sd_probe_ms) {
+        const uint32_t normal_ms = pantalla_actual == PANTALLA_ESPERA ? 60000U : 15000U;
+        if (sd_manager.isReady() && !terminal_capture_busy() && !ota_maintenance_active.load()) sd_manager.probeCard();
+        next_sd_probe_ms = millis() + (sd_manager.probeSuspect() ? 3000U : normal_ms);
+    }
     static uint32_t next_directory_try_ms = 0;
     if (!student_directory::ready() && sd_manager.isReady() && !terminal_capture_busy() &&
         !ota_maintenance_active.load() && millis() >= next_directory_try_ms) {

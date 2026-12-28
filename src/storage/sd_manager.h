@@ -156,6 +156,8 @@ public:
     // diagnóstico ni OTA). Si la tarjeta no contesta dos veces seguidas pasa a SD_NOT_PRESENT ("Sin microSD"); la
     // recuperación automática vuelve a montarla cuando se reinserta. No escribe ni lee datos.
     void probeCard();
+    // true si el último sondeo falló una vez: conviene repetirlo pronto para confirmar (se necesitan 2 seguidos).
+    bool probeSuspect() const { return probe_failures_ > 0; }
     bool unmount();
 
     // Board PRE/POST_BOARD_DEL hooks. The owner remains retained until Board
