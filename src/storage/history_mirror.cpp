@@ -307,6 +307,17 @@ bool pending() { return g_dirty.load(std::memory_order_acquire); }
 
 void service()
 {
+    {   // Al volver la microSD (puede ser OTRA tarjeta): olvidar lo recordado y revisar toda la copia.
+        static bool was_ready = false;
+        const bool ready = sd_manager.isReady();
+        if (ready && !was_ready) {
+            g_months.clear();
+            g_dir_ready = false;
+            g_verify_needed = true;
+            g_next_try_ms = 0;
+        }
+        was_ready = ready;
+    }
     if (!g_dirty.load(std::memory_order_acquire)) {
         // Al día: revisar una vez tras arrancar (y tras cualquier fallo de la SD) que la copia sea idéntica.
         if (g_verify_needed && millis() > VERIFY_AFTER_BOOT_MS && millis() >= g_next_try_ms &&

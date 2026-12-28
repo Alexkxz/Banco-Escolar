@@ -1274,6 +1274,14 @@ void StorageManager::deferredService(bool idle_allowed)
         static bool sd_seen_ready = false;
         static bool problem_reported = false;
         static uint32_t not_ready_since_ms = 0;
+        static bool was_ready = false;
+        const bool ready_now = sd_manager.isReady();
+        if (ready_now && !was_ready) {
+            // La microSD apareció o volvió (quizá otra tarjeta): revisar el diario y crear su carpeta de nuevo.
+            journal_checked_ = false;
+            journal_retry_ms_ = 0;
+        }
+        was_ready = ready_now;
         if (sd_manager.isReady()) {
             if (problem_reported) notice_log::add_now(notice_log::Type::SD_RECOVERED);
             sd_seen_ready = true;

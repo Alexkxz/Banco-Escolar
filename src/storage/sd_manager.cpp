@@ -373,8 +373,11 @@ bool SDManager::recoverIfFailed()
     if (recovery_attempts_ < 255) ++recovery_attempts_;
     const char *reason = errorName();
     const bool mounted = remount();
-    Serial.printf("[MicroSD] Recuperación automática %u (%s): %s\n", static_cast<unsigned>(recovery_attempts_),
-                  reason, mounted ? "tarjeta montada de nuevo" : errorName());
+    // Sin tarjeta el intento se repite cada 30 s: tras los 6 primeros solo se registra uno de cada 20 (y el éxito).
+    const bool quiet = recovery_attempts_ > 6 && (recovery_attempts_ % 20) != 0;
+    if (mounted || !quiet)
+        Serial.printf("[MicroSD] Recuperación automática %u (%s): %s\n", static_cast<unsigned>(recovery_attempts_),
+                      reason, mounted ? "tarjeta montada de nuevo" : errorName());
     if (mounted) recovery_attempts_ = 0;
     return mounted;
 }
