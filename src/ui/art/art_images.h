@@ -62,6 +62,8 @@ extern const lv_img_dsc_t icono_eliminar_24; // 24x24
 extern const lv_img_dsc_t marca_banco_28; // 28x28
 extern const lv_img_dsc_t transferencia_error_96; // 96x96
 extern const lv_img_dsc_t transferencia_listo_96; // 96x96
+extern const lv_img_dsc_t icono_evaluacion; // 64x64
+extern const lv_img_dsc_t icono_respaldos; // 64x64
 
 } // namespace art
 } // namespace banco_ui

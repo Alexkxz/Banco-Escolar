@@ -23,8 +23,8 @@ export function ClaimsPage({ service = demoPanelService }: { service?: ClaimQuer
   const clear = () => setFilters(emptyFilters)
 
   return <>
-    <PageHeader eyebrow="GESTIÓN · DEMOSTRACIÓN" title="Cobros" description="Consulta de reclamos y acciones temporales de demostración." />
-    <div className="dashboard-demo-note" role="note">Datos ficticios. Las anulaciones, autorizaciones y nuevos cobros se guardan en este navegador; no se sincronizan ni se envían a la terminal. Fechas en {PANEL_TIME_ZONE}.</div>
+    <PageHeader eyebrow="GESTIÓN" title="Cobros" description="Consulta de reclamos y acciones sobre ellos." />
+    <div className="dashboard-demo-note" role="note">Las anulaciones, autorizaciones y nuevos cobros se guardan en este navegador; no se sincronizan ni se envían a la terminal. Fechas en {PANEL_TIME_ZONE}.</div>
     {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando cobros…</Card>}
     {state.status === 'error' && <Card className="directory-state directory-error" role="alert"><div><strong>No se pudieron consultar los cobros.</strong><p>El error de consulta no se interpreta como una colección vacía.</p></div><button className="button button-primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar</button></Card>}
     {state.status === 'ready' && state.entries.length === 0 && <Card><EmptyState title="Sin cobros registrados" description="La consulta terminó correctamente y no devolvió reclamos." icon={TicketCheck} /></Card>}
@@ -39,7 +39,7 @@ export function ClaimsPage({ service = demoPanelService }: { service?: ClaimQuer
         {dateError && <p className="date-range-error" role="alert">{dateError}</p>}
       </Card>
       {!dateError && results.length === 0 ? <Card><EmptyState title="Sin coincidencias" description="No hay cobros que coincidan con los filtros seleccionados." icon={Search} action={<button className="button button-secondary" onClick={clear}>Limpiar filtros</button>} /></Card>
-        : results.length > 0 && <div className="claim-list" role="list" aria-label="Cobros de demostración">{results.map(({ claim, student, activity }) => <article className="claim-list-row" role="listitem" key={claim.id}>
+        : results.length > 0 && <div className="claim-list" role="list" aria-label="Cobros">{results.map(({ claim, student, activity }) => <article className="claim-list-row" role="listitem" key={claim.id}>
           <div className="claim-list-icon" aria-hidden="true"><TicketCheck size={20} /></div>
           <div className="claim-list-main"><Link to={`/cobros/${claim.id}`}>{student?.name ?? `Alumno ${claim.student_id}`}</Link><span>{activity ? (activity.activity_number_enabled ? `Actividad ${activity.activity_number}` : `Actividad ${activity.id}`) : `Actividad ${claim.activity_id}`} · Cobro {claim.id}</span></div>
           <strong className="claim-list-amount">{claim.reward_amount.toLocaleString('es-MX')} Áureos</strong>

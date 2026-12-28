@@ -3,11 +3,6 @@
 
 #include <string.h>
 
-#if defined(BANCO_UI_PREVIEW)
-LV_FONT_DECLARE(banco_escolar_font_26);
-LV_FONT_DECLARE(banco_escolar_font_32);
-#endif
-
 namespace banco_ui {
 
 namespace {
@@ -194,6 +189,7 @@ lv_obj_t *add_badge_mark(lv_obj_t *badge, const char *code, uint32_t color)
         {"TEM", &art::icono_tema}, {"ALM", &art::icono_almacenamiento},
         {"CFG", &art::icono_configuracion}, {"OTA", &art::icono_actualizaciones}, {"DEV", &art::icono_desarrollo},
         {"TRF", &art::icono_transferir}, {"MOD", &art::icono_modificar_datos},
+        {"EVA", &art::icono_evaluacion}, {"RES", &art::icono_respaldos},
     };
     for (const auto &icon : ICONS)
         if (strcmp(icon.code, code) == 0) return add_art_image(badge, icon.image);

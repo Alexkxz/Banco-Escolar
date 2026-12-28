@@ -1,0 +1,14 @@
+[
+  {
+    "archivo": "png/prioridad_1/icono_evaluacion.png",
+    "tamano": 64,
+    "original": "originales/icono_evaluacion.png",
+    "descripcion": "A small blue gradebook: one upright notebook with gold spiral binding at left, two simple rows of grading cells, and a prominent teal checkmark over the lower-right corner. School evaluation and rubrics. No actual letters, numbers or scores."
+  },
+  {
+    "archivo": "png/prioridad_1/icono_respaldos.png",
+    "tamano": 64,
+    "original": "originales/icono_respaldos.png",
+    "descripcion": "A small blue backup storage disk with a friendly gold shield in front and one clear teal circular arrow wrapping around its upper side. Backup and protection of stored school data. Keep disk, shield and arrow readable as one simple coherent emblem; no holes, blotches or internal dark circular depressions."
+  }
+]

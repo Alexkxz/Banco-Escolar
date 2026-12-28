@@ -26,11 +26,11 @@ export function StudentsDirectoryPage({ dataService = demoPanelService }: { data
   const clearFilters = () => setFilters(emptyFilters)
 
   return <>
-    <PageHeader eyebrow="GESTIÓN · SOLO LECTURA" title="Alumnos" description="Directorio de perfiles ficticios del entorno de demostración." />
-    <div className="dashboard-demo-note" role="note">Datos ficticios. “Sin cuenta” significa que no existe una cuenta asignada; no representa un saldo de cero.</div>
-    {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando directorio de demostración…</Card>}
+    <PageHeader eyebrow="GESTIÓN · SOLO LECTURA" title="Alumnos" description="Directorio de perfiles del grupo." />
+    <div className="dashboard-demo-note" role="note">“Sin cuenta” significa que no existe una cuenta asignada; no representa un saldo de cero.</div>
+    {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando directorio…</Card>}
     {state.status === 'error' && <Card className="directory-state directory-error" role="alert"><div><strong>No se pudo cargar el directorio.</strong><p>La consulta falló; no se interpreta como una colección vacía.</p></div><Button variant="primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar</Button></Card>}
-    {state.status === 'ready' && state.entries.length === 0 && <Card><EmptyState title="No hay alumnos en el conjunto de demostración" description="La consulta terminó correctamente, pero la colección está vacía." icon={Users} /></Card>}
+    {state.status === 'ready' && state.entries.length === 0 && <Card><EmptyState title="No hay alumnos registrados" description="La consulta terminó correctamente, pero la colección está vacía." icon={Users} /></Card>}
     {state.status === 'ready' && state.entries.length > 0 && <>
       <Card className="directory-filters">
         <label className="directory-search"><span>Buscar por nombre</span><span className="input-with-icon"><Search size={17} aria-hidden="true" /><input type="search" value={filters.query} onChange={(event) => setFilters((current) => ({ ...current, query: event.target.value }))} placeholder="Nombre del alumno" /></span></label>
@@ -40,7 +40,7 @@ export function StudentsDirectoryPage({ dataService = demoPanelService }: { data
         <div className="directory-filter-bottom"><span role="status" aria-live="polite">{visible.length} de {state.entries.length} alumnos</span><Button onClick={clearFilters} disabled={JSON.stringify(filters) === JSON.stringify(emptyFilters)}>Limpiar filtros</Button></div>
       </Card>
       {visible.length === 0 ? <Card><EmptyState title="Sin coincidencias" description="No hay alumnos que coincidan con la búsqueda y los filtros seleccionados." icon={Search} action={<Button onClick={clearFilters}>Limpiar filtros</Button>} /></Card> : <div className="student-grid" aria-label="Resultados de alumnos">{visible.map(({ student, hasAccount }) => <Link className="student-card" to={`/alumnos/${student.student_id}`} key={student.student_id}>
-        <StudentAvatar student={student} /><span className="student-card-main"><strong>{student.name}</strong><span>{student.grade}° grado · Grupo {student.group}</span></span><span className={`student-status ${student.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}`}>{student.status === 'ACTIVE' ? 'Activo' : 'Inactivo'}</span><span className={`account-status ${hasAccount ? 'has-account' : ''}`}>{hasAccount ? 'Cuenta asignada' : 'Sin cuenta'}</span>
+        <StudentAvatar student={student} /><span className="student-card-main"><strong>{student.name}</strong><span>{student.grade}° grado{student.group && ` · Grupo ${student.group}`}</span></span><span className={`student-status ${student.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}`}>{student.status === 'ACTIVE' ? 'Activo' : 'Inactivo'}</span><span className={`account-status ${hasAccount ? 'has-account' : ''}`}>{hasAccount ? 'Cuenta asignada' : 'Sin cuenta'}</span>
       </Link>)}</div>}
     </>}
   </>

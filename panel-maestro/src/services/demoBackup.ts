@@ -131,7 +131,7 @@ function validateRows(collections: BackupCollections, schemaVersion: number): vo
   const metaRows = rows(collections, 'meta')
   assertUnique(metaRows, (row) => String(row.key), 'meta')
   const meta = new Map(metaRows.map((row) => [String(row.key), row.value]))
-  if (meta.get('mode') !== 'demo' || meta.get('schemaVersion') !== schemaVersion || meta.get('seedCompleted') !== true || !Number.isSafeInteger(meta.get('seedVersion'))) fail('Los metadatos no identifican un espacio demo inicializado y compatible.')
+  if (meta.get('mode') !== 'demo' || meta.get('schemaVersion') !== schemaVersion || meta.get('seedCompleted') !== true || !Number.isSafeInteger(meta.get('seedVersion'))) fail('Los metadatos no identifican un Panel inicializado y compatible.')
 
   const students = idMap(rows(collections, 'students'), 'student_id', 'Alumnos')
   for (const student of students.values()) {
@@ -194,7 +194,7 @@ function validateRows(collections: BackupCollections, schemaVersion: number): vo
   const images = rows(collections, 'studentImages'); idMap(images, 'student_id', 'Fotos')
   for (const image of images) { requireStudent(students, image.student_id, 'Fotos'); if (!(image.blob instanceof Blob) || !['image/png', 'image/jpeg'].includes(String(image.mimeType)) || image.blob.type !== image.mimeType || image.byteLength !== image.blob.size || image.blob.size <= 0 || image.blob.size > PANEL_BACKUP_MAX_IMAGE_BYTES || !isText(image.fileName, 255) || !image.fileName || !isSafeId(image.width) || !isSafeId(image.height) || image.width * image.height > PANEL_BACKUP_MAX_IMAGE_PIXELS || !Number.isFinite(image.updatedAt)) fail('Una foto no cumple el formato, referencia o límites de tamaño/dimensiones.') }
   const counters = meta.get('counters')
-  if (!isRecord(counters)) fail('Faltan los contadores del espacio demo.')
+  if (!isRecord(counters)) fail('Faltan los contadores del Panel.')
   for (const [counter, key] of [['activity', 'activities'], ['authorization', 'claimAuthorizations'], ['claimEvent', 'claimEvents'], ['schoolRecord', 'all'], ['schoolApplication', 'schoolApplications'], ['movement', 'movements'], ['claim', 'claims']] as const) {
     const value = counters[counter]
     const max = key === 'all' ? Math.max(0, ...academic.map((row) => Number(row.id)), ...attendance.map((row) => Number(row.id))) : Math.max(0, ...rows(collections, key as BackupStoreName).map((row) => Number(row.id)))
@@ -216,7 +216,7 @@ export async function validateBackupText(text: string, expectedWorkspace: string
   if (!isRecord(raw)) fail('El archivo no tiene la estructura de respaldo esperada.')
   if (raw.format !== PANEL_BACKUP_FORMAT) fail('El archivo no es un respaldo del Panel Maestro.')
   if (raw.version !== PANEL_BACKUP_VERSION) fail(`La versión de formato ${String(raw.version)} no es compatible; se admite la versión ${PANEL_BACKUP_VERSION}.`)
-  if (raw.workspace !== expectedWorkspace) fail('El respaldo pertenece a otro espacio. No se mezclaron los espacios demo y real.')
+  if (raw.workspace !== expectedWorkspace) fail('El respaldo pertenece a otro espacio. No se mezclaron los datos.')
   if (raw.schemaVersion !== expectedSchemaVersion) fail(`La versión de datos ${String(raw.schemaVersion)} no es compatible con este Panel.`)
   if (!isText(raw.createdAt, 40) || Number.isNaN(Date.parse(raw.createdAt)) || !isSafeId(raw.revision)) fail('La fecha o revisión del respaldo no es válida.')
   const checksum = raw.checksum

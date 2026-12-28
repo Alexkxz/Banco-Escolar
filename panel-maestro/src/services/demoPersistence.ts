@@ -2,7 +2,8 @@ import type { ActivityClaim, ActivitySession, DemoClaimAuthorization, DemoClaimE
 import type { AcademicRecord, AcademicRules, AttendanceRecord, AttendanceRules, SchoolApplication } from './schoolDomain'
 import { BACKUP_STORE_NAMES, buildBackupText, type BackupCollections, type BackupStoreName, type ValidatedDemoBackup } from './demoBackup'
 
-export const DEMO_DATABASE_NAME = 'banco-escolar-panel-demo'
+// El nombre antiguo queda para las pruebas; la base real es otra y la vieja no se borra.
+export const DEMO_DATABASE_NAME = import.meta.env.MODE === 'test' ? 'banco-escolar-panel-demo' : 'banco-escolar-panel'
 export const DEMO_DATABASE_VERSION = 1
 
 export type DemoPanelSnapshot = {
@@ -105,7 +106,7 @@ export class IndexedDbDemoPersistence {
       })
       if (this.db.version !== DEMO_DATABASE_VERSION || STORE_NAMES.some((name) => !this.db!.objectStoreNames.contains(name))) throw new PanelStorageError('La versión local del Panel no es compatible; conserva los datos y solicita una migración.', 'INCOMPATIBLE')
       this.db.onversionchange = () => { this.db?.close(); this.db = null; window.dispatchEvent(new CustomEvent('panel-storage-versionchange')) }
-      if ('BroadcastChannel' in globalThis) this.channel = new BroadcastChannel('banco-escolar-panel-demo')
+      if ('BroadcastChannel' in globalThis) this.channel = new BroadcastChannel(DEMO_DATABASE_NAME)
       const estimate = await navigator.storage?.estimate?.()
       if (estimate?.quota && estimate.usage && estimate.quota - estimate.usage < 1024 * 1024) throw new PanelStorageError('Queda menos de 1 MiB disponible en el almacenamiento local. Libera espacio antes de guardar.', 'QUOTA')
     } catch (error) {
@@ -126,11 +127,11 @@ export class IndexedDbDemoPersistence {
       const seedMarker = await request(meta.get('seedCompleted')) as { value?: boolean } | undefined
       const revision = await request(meta.get('revision')) as { value?: number } | undefined
       if (seedMarker && seedMarker.value !== true) {
-        tx.abort(); throw new PanelStorageError('El seed demo tiene un marcador incompleto. Se bloqueó la inicialización para conservar los datos.', 'INCOMPATIBLE')
+        tx.abort(); throw new PanelStorageError('La carga inicial tiene un marcador incompleto. Se bloqueó la inicialización para conservar los datos.', 'INCOMPATIBLE')
       }
       if (!seedMarker) {
         if ((await Promise.all(STORE_NAMES.filter((name) => name !== 'meta').map((name) => request(tx.objectStore(name).count())))).some((count) => count > 0)) {
-          tx.abort(); throw new PanelStorageError('El espacio demo contiene datos sin marcador de inicialización. Se bloqueó el seed para preservar la información.', 'INCOMPATIBLE')
+          tx.abort(); throw new PanelStorageError('El almacenamiento contiene datos sin marcador de inicialización. Se bloqueó la carga inicial para preservar la información.', 'INCOMPATIBLE')
         }
         for (const store of STORE_NAMES) if (store !== 'meta' && store !== 'studentImages' && store !== 'operationReceipts') for (const row of objectStoreFor(seed, store)) tx.objectStore(store).put(row)
         meta.put({ key: 'mode', value: 'demo' }); meta.put({ key: 'schemaVersion', value: DEMO_DATABASE_VERSION })
@@ -146,7 +147,7 @@ export class IndexedDbDemoPersistence {
         request(meta.get('counters')) as Promise<{ value?: DemoPanelSnapshot['counters'] } | undefined>,
       ])
       if (mode?.value !== 'demo' || schemaVersion?.value !== DEMO_DATABASE_VERSION || seedVersion?.value !== 1 || !Number.isSafeInteger(revision?.value) || !counters?.value) {
-        tx.abort(); throw new PanelStorageError('Los metadatos del espacio demo están incompletos o no son compatibles. Se conservaron los datos y se bloqueó la escritura.', 'INCOMPATIBLE')
+        tx.abort(); throw new PanelStorageError('Los metadatos del almacenamiento están incompletos o no son compatibles. Se conservaron los datos y se bloqueó la escritura.', 'INCOMPATIBLE')
       }
       const snapshot = await this.readSnapshotInTransaction(tx, seed)
       this.revision = revision?.value ?? 1
@@ -242,7 +243,7 @@ export class IndexedDbDemoPersistence {
     const tx = this.requireDb().transaction(['meta', 'students', 'studentImages'], 'readwrite'); const done = transactionDone(tx)
     try {
       const student = await request(tx.objectStore('students').get(image.student_id))
-      if (!student) { tx.abort(); throw new PanelStorageError('No se guardó la imagen porque el alumno ya no existe en el padrón demo.', 'CONFLICT') }
+      if (!student) { tx.abort(); throw new PanelStorageError('No se guardó la imagen porque el alumno ya no existe en el padrón.', 'CONFLICT') }
       tx.objectStore('studentImages').put(image)
       const meta = tx.objectStore('meta'); const current = await request(meta.get('revision')) as { value?: number } | undefined; const nextRevision = (current?.value ?? this.revision) + 1
       meta.put({ key: 'revision', value: nextRevision })

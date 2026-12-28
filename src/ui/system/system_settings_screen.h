@@ -15,7 +15,8 @@ enum class SystemSettingsAction : uint8_t {
     OPEN_STORAGE,
     LINK_CARD,    // "Vincular tarjeta": la tarjeta del maestro
     CHANGE_CODE,  // "Cambiar clave" del maestro
-    TIMEOUT
+    TIMEOUT,
+    OPEN_BACKUPS  // tarjeta "Respaldos" (2.a pagina; se desliza con el dedo)
 };
 
 struct SystemSettingsActions {
@@ -30,7 +31,8 @@ struct SystemSettingsInfo {
     const char *storage_status; // for example "1,2 GB usados de 8 GB"
 };
 
-// Configuracion: 2x2 menu of large cards (Wi-Fi, Hora y fecha, Tema, Almacenamiento).
+// Configuracion: pagina 1 = 2x2 menu of large cards (Wi-Fi, Hora y fecha, Tema, Almacenamiento);
+// pagina 2 (deslizando a la izquierda) = Respaldos.
 lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsInfo &info,
                                         SystemSettingsActions actions);
 

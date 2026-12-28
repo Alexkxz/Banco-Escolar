@@ -46,7 +46,7 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
     fireEvent.click(within(review).getByRole('button', { name: 'Confirmar aplicación' }))
     expect(await screen.findByText('Aplicación registrada.')).toBeInTheDocument()
     expect((await service.getAccounts()).find(({ student_id }) => student_id === 201)?.balance).toBe(105)
-    expect((await service.getMovements()).at(-1)).toMatchObject({ amount: -20, type: 'EXIT', origin: 'DEMO' })
+    expect((await service.getMovements()).at(-1)).toMatchObject({ amount: -20, type: 'EXIT', origin: 'PANEL' })
   })
 
   it('presenta rangos iniciales y mantiene pesos, resultados generales e importes sin configurar', async () => {

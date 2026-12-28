@@ -24,7 +24,7 @@ describe('PM.7 cobros y operaciones de demostración', () => {
   it('anula el importe original, acepta motivo vacío o texto, y bloquea una segunda anulación', async () => {
     const service = new DemoPanelDataService(() => at('2026-10-07T12:00:00Z'))
     const noReason = await service.voidPaidClaim(9102)
-    expect(noReason).toMatchObject({ balance: -5, claim: { id: 9102, reward_amount: 15, status: 'VOIDED', void_reason: '', voided_by: 'PANEL_MAESTRO_DEMO' }, voidMovement: { student_id: 202, amount: -15, type: 'EXIT', related_claim_id: 9102, related_movement_id: 7107, origin: 'DEMO' } })
+    expect(noReason).toMatchObject({ balance: -5, claim: { id: 9102, reward_amount: 15, status: 'VOIDED', void_reason: '', voided_by: 'PANEL_MAESTRO_DEMO' }, voidMovement: { student_id: 202, amount: -15, type: 'EXIT', related_claim_id: 9102, related_movement_id: 7107, origin: 'PANEL' } })
     expect((await service.getAccounts()).find(({ student_id }) => student_id === 202)?.balance).toBe(-5)
     await expect(service.voidPaidClaim(9102)).rejects.toMatchObject({ code: 'INVALID_STATE' })
 
@@ -108,7 +108,7 @@ describe('PM.7 cobros y operaciones de demostración', () => {
     const internals = service as unknown as { claims: ActivityClaim[]; movements: MovementRecord[] }
     const original: ActivityClaim = { id: 9200, activity_id: 8101, student_id: 206, reward_amount: 10, claimed_at: at('2026-10-07T08:00:00Z') / 1000, movement_id: 9200, status: 'VOIDED', void_movement_id: 9201, voided_at: at('2026-10-07T09:00:00Z') / 1000, voided_by: 'PANEL_MAESTRO_DEMO' }
     internals.claims = [...internals.claims, original]
-    internals.movements = [...internals.movements, { id: 9200, student_id: 206, amount: 10, type: 'ENTRY', reason: 'Fixture inválida para prueba', timestamp: original.claimed_at, origin: 'DEMO', synced: false, schema_version: 1 }, { id: 9201, student_id: 206, amount: -10, type: 'EXIT', reason: 'Movimiento inverso fixture', timestamp: original.voided_at!, origin: 'DEMO', synced: false, schema_version: 1, related_claim_id: 9200, related_movement_id: 9200 }]
+    internals.movements = [...internals.movements, { id: 9200, student_id: 206, amount: 10, type: 'ENTRY', reason: 'Fixture inválida para prueba', timestamp: original.claimed_at, origin: 'PANEL', synced: false, schema_version: 1 }, { id: 9201, student_id: 206, amount: -10, type: 'EXIT', reason: 'Movimiento inverso fixture', timestamp: original.voided_at!, origin: 'PANEL', synced: false, schema_version: 1, related_claim_id: 9200, related_movement_id: 9200 }]
     await expect(service.authorizeRepeatClaim(9200)).rejects.toMatchObject({ code: 'INELIGIBLE', message: 'El alumno no tiene cuenta; no se puede autorizar ni registrar el cobro.' })
     expect((await service.getAccounts()).some(({ student_id }) => student_id === 206)).toBe(false)
 

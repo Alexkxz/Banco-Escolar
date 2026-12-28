@@ -69,7 +69,7 @@ export function ActivityDetailPage({ service = demoPanelService, now = realClock
     try {
       const updated = await service.closeActiveActivity(detail.activity.id, closeIntent)
       setState({ status: 'ready', detail: { ...detail, activity: updated } })
-      setNotice(closeIntent === 'FINISHED' ? 'La actividad se finalizó y se guardó localmente en modo demostración.' : 'La actividad se canceló y se guardó localmente en modo demostración.')
+      setNotice(closeIntent === 'FINISHED' ? 'La actividad se finalizó y se guardó localmente.' : 'La actividad se canceló y se guardó localmente.')
       setCloseIntent(null)
     } catch (error) {
       setOperationError(error instanceof Error ? error.message : 'No se pudo cerrar la actividad. Intenta de nuevo.')
@@ -77,17 +77,17 @@ export function ActivityDetailPage({ service = demoPanelService, now = realClock
   }
 
   return <>
-    <PageHeader eyebrow="GESTIÓN · DEMOSTRACIÓN" title="Detalle de actividad" description={`Consulta de sesión y reclamos existentes · ${ACTIVITY_TIME_ZONE}.`} />
+    <PageHeader eyebrow="GESTIÓN" title="Detalle de actividad" description={`Consulta de sesión y reclamos existentes · ${ACTIVITY_TIME_ZONE}.`} />
     <div className="dashboard-demo-note" role="note">Las actividades creadas, editadas o cerradas se guardan localmente en este navegador y no se envían a la terminal. Cobros sigue en preparación; aquí solo se consultan registros existentes.</div>
     {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando detalle de actividad…</Card>}
     {state.status === 'error' && <Card className="directory-state directory-error" role="alert"><div><strong>No se pudo consultar la actividad.</strong><p>El error no se interpreta como actividad inexistente.</p></div><Button variant="primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar</Button></Card>}
-    {state.status === 'ready' && !detail && <Card><EmptyState title="Actividad inexistente" description="No se encontró una actividad con ese ID en la demostración." action={<Link className="button button-secondary" to="/actividades">Regresar a actividades</Link>} /></Card>}
+    {state.status === 'ready' && !detail && <Card><EmptyState title="Actividad inexistente" description="No se encontró una actividad con ese ID." action={<Link className="button button-secondary" to="/actividades">Regresar a actividades</Link>} /></Card>}
     {detail && <>
       <Link className="back-link" to="/actividades"><ArrowLeft size={16} />Regresar a actividades</Link>
       {notice && <div className="activity-success-note" role="status"><CheckCircle2 size={17} />{notice}</div>}
       {operationError && <div className="activity-form-error" role="alert">No se completó el cierre. {operationError}</div>}
       <Card className="activity-detail-card">
-        <div className="activity-detail-heading"><span className={`activity-detail-icon status-${detail.activity.status.toLowerCase()}`}><Activity size={23} /></span><div><span className="eyebrow">ID de demostración {detail.activity.id}</span><h2>{detail.displayName}</h2><span className={`activity-status status-${detail.activity.status.toLowerCase()}`}>{describeStatus(detail.activity.status)}</span></div></div>
+        <div className="activity-detail-heading"><span className={`activity-detail-icon status-${detail.activity.status.toLowerCase()}`}><Activity size={23} /></span><div><span className="eyebrow">ID {detail.activity.id}</span><h2>{detail.displayName}</h2><span className={`activity-status status-${detail.activity.status.toLowerCase()}`}>{describeStatus(detail.activity.status)}</span></div></div>
         <div className="activity-detail-facts"><div><span>Recompensa por alumno</span><strong>{detail.activity.reward_amount.toLocaleString('es-MX')} Áureos</strong></div><div><span>Participantes</span><strong>{detail.activity.participant_mode === 'ALL' ? `Todos · ${detail.activity.participant_student_ids.length} al iniciar` : detail.activity.participant_mode === 'SELECTED' ? `${detail.activity.participant_student_ids.length} seleccionados` : 'Sin filtro previo'}</strong></div><div><span>Inicio · {ACTIVITY_TIME_ZONE}</span><strong><time dateTime={new Date(detail.activity.started_at * 1000).toISOString()}>{activityDateFormatter.format(detail.activity.started_at * 1000)}</time></strong></div><div><span>Duración</span><strong>{durationLabel(detail.activity.duration_seconds)}</strong></div>
           {detail.activity.closed_at > 0 && <div><span>Cierre · {ACTIVITY_TIME_ZONE}</span><strong><time dateTime={new Date(detail.activity.closed_at * 1000).toISOString()}>{activityDateFormatter.format(detail.activity.closed_at * 1000)}</time></strong></div>}
           <div className="activity-remaining"><span><Clock3 size={15} />Tiempo restante</span><strong>{(() => { const remaining = getActivityRemaining(detail.activity, clockTime); return remaining.state === 'expired' ? 'Tiempo agotado' : remaining.state === 'running' ? formatRemaining(remaining.seconds) : remaining.state === 'untimed' ? 'Sin límite de tiempo' : remaining.state === 'pending' ? 'Pendiente de inicio' : 'Actividad cerrada' })()}</strong></div>
@@ -101,7 +101,7 @@ export function ActivityDetailPage({ service = demoPanelService, now = realClock
         {!detail.participantRosterAvailable && detail.participants.length === 0 && <EmptyState title="Sin reclamos registrados" description="La consulta de reclamos terminó correctamente sin registros para esta actividad." />}
         {detail.participantRosterAvailable && detail.participants.length === 0 && <EmptyState title="Sin participantes en la lista guardada" description="La actividad conserva una selección vacía en los datos consultados." />}
         {detail.participants.length > 0 && <div className="activity-participant-list">{detail.participants.map((entry) => <article className="activity-participant-row" key={entry.studentId}>
-          <div className="activity-participant-name">{entry.student ? <Link to={`/alumnos/${entry.student.student_id}`}>{entry.student.name}</Link> : <span>Alumno {entry.studentId}</span>}<small>{entry.student ? `${entry.student.grade}° grado · Grupo ${entry.student.group}` : `ID ${entry.studentId}`}</small></div>
+          <div className="activity-participant-name">{entry.student ? <Link to={`/alumnos/${entry.student.student_id}`}>{entry.student.name}</Link> : <span>Alumno {entry.studentId}</span>}<small>{entry.student ? `${entry.student.grade}° grado${entry.student.group ? ` · Grupo ${entry.student.group}` : ''}` : `ID ${entry.studentId}`}</small></div>
           <span className={`participant-account-state ${entry.hasAccount ? 'has-account' : 'no-account'}`}>{entry.hasAccount ? 'Cuenta asignada' : 'Sin cuenta'}</span>
           <span className={`participant-claim-state ${entry.claim?.status === 'PAID' ? 'is-paid' : entry.claim?.status === 'VOIDED' ? 'is-voided' : 'is-unpaid'}`}>{entry.claim?.status === 'PAID' ? 'Cobró' : entry.claim?.status === 'VOIDED' ? 'Cobro anulado' : 'No ha cobrado'}</span>
           {entry.claim && <div className="participant-movement-links"><Link to={`/cobros/${entry.claim.id}`}>Cobro {entry.claim.id} · {entry.claim.status === 'PAID' ? 'Pagado' : 'Anulado'}</Link>{entry.movement ? <Link to={`/movimientos/${entry.movement.id}`}>{entry.movement.type === 'ENTRY' ? <ArrowUpRight size={14} /> : <ArrowDownRight size={14} />}Movimiento {entry.movement.id}</Link> : <span>Sin movimiento relacionado disponible</span>}{entry.claim.void_movement_id > 0 && <Link to={`/movimientos/${entry.claim.void_movement_id}`}>Movimiento inverso {entry.claim.void_movement_id}</Link>}</div>}

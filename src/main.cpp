@@ -53,6 +53,7 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "ui/system/system_settings_screen.h"
 #include "ui/system/system_storage_screen.h"
 #include "ui/system/system_dev_screen.h"
+#include "app/teacher_evaluation.h"
 #include "ui/system/system_time_screen.h"
 #include "ui/system/system_wifi_screen.h"
 #include "ui/system/system_ota_screen.h"
@@ -222,7 +223,8 @@ BootProgressState boot_progress_state;
 constexpr uint32_t BOOT_MIN_SPLASH_MS = 8000;  // la barra tarda unos 8 s en llenarse para dar tiempo a verificar todo
 constexpr uint32_t BOOT_FINAL_HOLD_MS = 1000;
 constexpr uint32_t BOOT_PROGRESS_ANIMATION_MS = 350;
-constexpr uint32_t BOOT_NTP_WAIT_MS = 10000;
+constexpr uint32_t BOOT_NTP_WAIT_MS = 15000;  // con Wi-Fi conectado se espera la hora hasta 15 s
+constexpr uint32_t BOOT_WIFI_MAX_WAIT_MS = 25000;  // con red guardada se espera la conexion hasta 25 s
 lv_obj_t *boot_splash_screen = nullptr;
 lv_obj_t *boot_progress_bar = nullptr;
 lv_obj_t *boot_percent_label = nullptr;
@@ -1498,6 +1500,7 @@ void start_teacher_session()
     teacher_view = teacher_host::View::HOME;
     teacher_finance::reset();
     teacher_activities::reset();
+    teacher_evaluation::reset();
     teacher_data::reset();
     banco_ui::reset_teacher_home_page();
 }
@@ -3248,6 +3251,7 @@ void settings_action(banco_ui::SystemSettingsAction action, void *)
         teacher_host::go(teacher_host::View::SETTINGS);
         break;
     case SystemSettingsAction::OPEN_STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
+    case SystemSettingsAction::OPEN_BACKUPS: teacher_host::go(teacher_host::View::DEV); break;
     case SystemSettingsAction::TIMEOUT: teacher_host::exit_session(); break;
     }
 }
@@ -3383,10 +3387,6 @@ void backup_scan()
             snprintf(backup_last_weekly, sizeof(backup_last_weekly), "%d %s %d", atoi(latest_config.c_str() + 15),
                      config_months[month - 1], atoi(latest_config.c_str() + 7));
     }
-    if (latest.isEmpty()) return;
-    snprintf(backup_last_name, sizeof(backup_last_name), "%s", latest.c_str());
-    static const char *const months[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
-    const int year = atoi(latest.c_str() + 6);
     {   // con la hora de creación guardada dentro del archivo (si la trae)
         char created[24];
         if (!latest_config.isEmpty() && backup_created_time(latest_config.c_str(), created, sizeof(created)))
@@ -3394,17 +3394,21 @@ void backup_scan()
         if (!latest.isEmpty() && backup_created_time(latest.c_str(), created, sizeof(created)))
             snprintf(backup_last_daily, sizeof(backup_last_daily), "%s", created);
     }
+    if (latest.isEmpty()) return;
+    snprintf(backup_last_name, sizeof(backup_last_name), "%s", latest.c_str());
+    static const char *const months[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+    const int year = atoi(latest.c_str() + 6);
     const int month = atoi(latest.c_str() + 11);
     const int day = atoi(latest.c_str() + 14);
     if (month >= 1 && month <= 12)
         snprintf(backup_last_daily, sizeof(backup_last_daily), "%d %s %d", day, months[month - 1], year);
+    char created_daily[24];
+    if (backup_created_time(latest.c_str(), created_daily, sizeof(created_daily)))
+        snprintf(backup_last_daily, sizeof(backup_last_daily), "%s", created_daily);
 }
 
 banco_ui::SystemDevInfo backup_info()
 {
-    char created_daily[24];
-    if (backup_created_time(latest.c_str(), created_daily, sizeof(created_daily)))
-        snprintf(backup_last_daily, sizeof(backup_last_daily), "%s", created_daily);
     banco_ui::SystemDevInfo info = {};
     info.last_daily = backup_last_daily;
     info.last_result = backup_result_text[0] != '\0' ? backup_result_text
@@ -3472,7 +3476,7 @@ void dev_action(banco_ui::SystemDevAction action, const banco_ui::SystemBackupSe
 {
     using banco_ui::SystemDevAction;
     switch (action) {
-    case SystemDevAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case SystemDevAction::BACK: teacher_host::go(teacher_host::View::SETTINGS); break;
     case SystemDevAction::BACKUP_DATA_NOW: backup_start(1); break;
     case SystemDevAction::BACKUP_CONFIG_NOW: backup_start(2); break;
     case SystemDevAction::VERIFY_LAST: backup_start(3); break;
@@ -3719,7 +3723,7 @@ void update_system_views()
                 wifi_view_connecting = false;
                 const WiFiFailure failure = wifi_manager.lastFailure();
                 banco_ui::system_wifi_show_result(false,
-                    failure == WiFiFailure::WRONG_PASSWORD ? "Clave incorrecta. Escr\xC3\xADbela de nuevo"
+                    failure == WiFiFailure::WRONG_PASSWORD ? "Clave incorrecta. Escr\xC3\xAD" "bela de nuevo"
                     : failure == WiFiFailure::NO_SIGNAL ? "No se encontr\xC3\xB3 la red o la se\xC3\xB1" "al es d\xC3\xA9" "bil"
                                                         : "Revisa la clave y la se\xC3\xB1" "al de la red");
             }
@@ -3747,6 +3751,7 @@ void teacher_home_action(banco_ui::TeacherHomeAction action, void *)
     case banco_ui::TeacherHomeAction::STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
     case banco_ui::TeacherHomeAction::LOGOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
     case banco_ui::TeacherHomeAction::DEV_TOOLS: teacher_host::go(teacher_host::View::DEV); break;
+    case banco_ui::TeacherHomeAction::EVALUATION: teacher_host::go(teacher_host::View::EVALUATION); break;
     case banco_ui::TeacherHomeAction::EDIT_DATA: teacher_host::go(teacher_host::View::EDIT_DATA); break;
     case banco_ui::TeacherHomeAction::OTA: teacher_host::go(teacher_host::View::OTA); break;
     case banco_ui::TeacherHomeAction::NOTIFICATIONS:
@@ -3772,6 +3777,7 @@ void create_master_menu_screen(lv_obj_t *screen)
     case teacher_host::View::SETTINGS: create_settings_view(screen); break;
     case teacher_host::View::STORAGE: create_storage_view(screen); break;
     case teacher_host::View::DEV: create_dev_view(screen); break;
+    case teacher_host::View::EVALUATION: teacher_evaluation::create(screen); break;
     case teacher_host::View::TIME: create_time_view(screen); break;
     case teacher_host::View::WIFI: create_wifi_view(screen); break;
     case teacher_host::View::OTA: create_ota_view(screen); break;
@@ -4119,9 +4125,12 @@ void startup_progress_timer_cb(lv_timer_t *timer)
     if (!boot_wifi_resolved) {
         const WiFiState wifi_state = wifi_manager.state();
         const uint32_t elapsed = now - boot_wifi_started_ms;
-        const bool disconnected_without_attempt =
-            wifi_state == WiFiState::DISCONNECTED && elapsed >= 800;
-        const bool connection_timeout = elapsed >= 13000;
+        // Sin red guardada no hay nada que esperar: se continua enseguida. Con red guardada se espera
+        // a que conecte (y luego a la hora) y solo se sigue si el intento falla o pasa demasiado tiempo.
+        const bool no_saved_network = !wifi_manager.hasSavedCredentials() && elapsed >= 800 &&
+                                      wifi_state != WiFiState::CONNECTED;
+        const bool attempt_failed = wifi_state == WiFiState::ERROR && elapsed >= 800;
+        const bool connection_timeout = elapsed >= BOOT_WIFI_MAX_WAIT_MS;
         if (wifi_state == WiFiState::CONNECTED) {
             if (!boot_wifi_connection_seen) {
                 boot_wifi_connection_seen = true;
@@ -4140,9 +4149,8 @@ void startup_progress_timer_cb(lv_timer_t *timer)
             } else {
                 set_boot_progress(82, "Sincronizando hora...");
             }
-        } else if (wifi_state == WiFiState::ERROR || disconnected_without_attempt ||
-                   connection_timeout) {
-            set_boot_progress(76, "Wi-Fi no disponible; continuando");
+        } else if (no_saved_network || attempt_failed || connection_timeout) {
+            set_boot_progress(76, no_saved_network ? "Sin red guardada; continuando" : "Wi-Fi no disponible; continuando");
             set_boot_progress(82, "Hora: pendiente; continuando");
             set_boot_progress(85, sd_boot_status_text());
             boot_wifi_resolved = true;
@@ -4431,14 +4439,6 @@ void loop()
         if (sd_manager.needsRecovery() && !terminal_capture_busy() && !ota_maintenance_active.load())
             sd_manager.recoverIfFailed();
     }
-    // Espejo del historial en la microSD (docs/PLAN_ALMACENAMIENTO.md, etapa 2): solo con la terminal sin
-    // diagnóstico; trabaja de a pocos movimientos y nunca interviene en guardar un movimiento.
-    if (!terminal_capture_busy()) history_mirror::service();
-    // Etapa 4: pasa a la flash lo guardado en el diario de la microSD cuando la terminal lleva 30 s en reposo.
-    const bool storage_idle = pantalla_actual == PANTALLA_ESPERA && !terminal_capture_busy() &&
-                              lv_disp_get_inactive_time(nullptr) >= 30000U;
-    storage_manager.deferredService(storage_idle);
-    backup_service(storage_idle);  // respaldos automáticos según los horarios de Desarrollo
     // Indicador real de la microSD: detecta una tarjeta retirada o sin respuesta (CMD13, no lee ni escribe datos).
     // Poca carga en el bus I²C compartido con el touch: en reposo (pantalla de espera) cada 60 s, en uso cada 15 s,
     // y si un sondeo falla se repite a los 3 s para confirmar (se necesitan 2 fallos seguidos).
@@ -4448,6 +4448,14 @@ void loop()
         if (sd_manager.isReady() && !terminal_capture_busy() && !ota_maintenance_active.load()) sd_manager.probeCard();
         next_sd_probe_ms = millis() + (sd_manager.probeSuspect() ? 3000U : normal_ms);
     }
+    // Espejo del historial en la microSD (docs/PLAN_ALMACENAMIENTO.md, etapa 2): solo con la terminal sin
+    // diagnóstico; trabaja de a pocos movimientos y nunca interviene en guardar un movimiento.
+    if (!terminal_capture_busy()) history_mirror::service();
+    // Etapa 4: pasa a la flash lo guardado en el diario de la microSD cuando la terminal lleva 30 s en reposo.
+    const bool storage_idle = pantalla_actual == PANTALLA_ESPERA && !terminal_capture_busy() &&
+                              lv_disp_get_inactive_time(nullptr) >= 30000U;
+    storage_manager.deferredService(storage_idle);
+    backup_service(storage_idle);  // respaldos automáticos según los horarios de Desarrollo
     static uint32_t next_directory_try_ms = 0;
     if (!student_directory::ready() && sd_manager.isReady() && !terminal_capture_busy() &&
         !ota_maintenance_active.load() && millis() >= next_directory_try_ms) {

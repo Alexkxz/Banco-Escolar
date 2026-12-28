@@ -17,6 +17,7 @@ import { ClaimDetailPage } from '../pages/ClaimDetailPage'
 import { AcademicProgressPage } from '../pages/AcademicProgressPage'
 import { AttendancePage } from '../pages/AttendancePage'
 import { appRoutes } from './navigation'
+import { EvaluationPage } from '../evaluation/EvaluationPage'
 import { initializeDemoPanelService } from '../services/demoPanelService'
 import { PanelStorageError } from '../services/demoPersistence'
 import { StudentPhotoProvider } from '../students/StudentPhotoContext'
@@ -48,7 +49,7 @@ export function App() {
 }
 
 function StorageStatus({ title, detail }: { title: string; detail: string }) { return <main className="storage-gate" role="status"><h1>{title}</h1><p>{detail}</p></main> }
-function StorageFailure({ error, retry }: { error: PanelStorageError; retry: () => void }) { return <main className="storage-gate" role="alert"><h1>{error.code === 'INCOMPATIBLE' ? 'Versión de almacenamiento incompatible' : 'Almacenamiento local no disponible'}</h1><p>{error.message}</p><p>No se cargaron datos de demostración en memoria. Los cambios no se confirmarán mientras IndexedDB no esté disponible.</p><button onClick={retry}>Reintentar conexión</button></main> }
+function StorageFailure({ error, retry }: { error: PanelStorageError; retry: () => void }) { return <main className="storage-gate" role="alert"><h1>{error.code === 'INCOMPATIBLE' ? 'Versión de almacenamiento incompatible' : 'Almacenamiento local no disponible'}</h1><p>{error.message}</p><p>No se cargaron datos en memoria. Los cambios no se confirmarán mientras IndexedDB no esté disponible.</p><button onClick={retry}>Reintentar conexión</button></main> }
 
 export function AppRoutes() {
   return <Routes><Route element={<AppLayout />}>
@@ -66,10 +67,11 @@ export function AppRoutes() {
     <Route path="/actividades/:activityId" element={<ActivityDetailPage />} />
     <Route path="/cobros" element={<ClaimsPage />} />
     <Route path="/cobros/:claimId" element={<ClaimDetailPage />} />
+    <Route path="/evaluacion" element={<EvaluationPage />} />
     <Route path="/progreso" element={<AcademicProgressPage />} />
     <Route path="/asistencia" element={<AttendancePage />} />
     <Route path="/configuracion" element={<Suspense fallback={<StorageStatus title="Cargando configuración" detail="Preparando las opciones locales del Panel." />}><SchoolConfigurationPage /></Suspense>} />
-    {appRoutes.filter((route) => !['/dashboard', '/alumnos', '/cuentas', '/movimientos', '/actividades', '/cobros', '/progreso', '/asistencia', '/configuracion'].includes(route.path)).map((route) => <Route key={route.path} path={route.path} element={<PlaceholderPage />} />)}
+    {appRoutes.filter((route) => !['/dashboard', '/alumnos', '/cuentas', '/movimientos', '/actividades', '/cobros', '/progreso', '/evaluacion', '/asistencia', '/configuracion'].includes(route.path)).map((route) => <Route key={route.path} path={route.path} element={<PlaceholderPage />} />)}
     <Route path="*" element={<PlaceholderPage />} />
   </Route></Routes>
 }

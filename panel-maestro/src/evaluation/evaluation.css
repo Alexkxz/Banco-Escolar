@@ -1,0 +1,84 @@
+.eval-select { display: grid; justify-items: start; gap: 4px; color: var(--muted); font-size: var(--type-secondary); }
+.eval-select select { min-height: var(--control-height); max-width: 100%; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.eval-note { margin: 8px 0; color: var(--muted); font-size: var(--type-secondary); }
+.eval-warning, .eval-error { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--gold-500); border-radius: 8px; background: var(--warning-soft); font-size: var(--type-secondary); }
+.eval-error { border-color: #c4574f; }
+.eval-subtitle { margin: 18px 0 8px; font-size: var(--type-section); }
+.eval-table-scroll { max-width: 100%; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.eval-table { border-collapse: separate; border-spacing: 0; font-size: var(--type-secondary); }
+.eval-table th, .eval-table td { padding: 6px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: center; vertical-align: middle; }
+.eval-table thead th { background: var(--surface-soft); min-width: 3.6rem; }
+.eval-table thead th small { display: block; color: var(--muted); font-weight: 500; }
+.eval-table .eval-long { min-width: 9rem; max-width: 12rem; font-weight: 600; }
+.eval-table .eval-name { position: sticky; left: 0; z-index: 1; min-width: 12rem; max-width: 16rem; background: var(--surface); text-align: left; }
+.eval-table thead .eval-name { z-index: 2; background: var(--surface-soft); }
+.eval-name span { display: inline-block; min-width: 1.7em; color: var(--muted); }
+.eval-name button { width: 100%; min-height: var(--control-height); padding: 0; border: 0; background: none; font-weight: 700; text-align: left; cursor: pointer; }
+.eval-table tr.eval-selected > * { background: var(--accent-soft); }
+.eval-result { min-width: 4rem; background: var(--surface-soft); white-space: nowrap; }
+.eval-cell { display: grid; justify-items: center; gap: 3px; }
+.eval-cell input { width: 4rem; min-height: 2.25rem; padding: 2px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; text-align: center; }
+.eval-cell input:focus-visible { outline: 3px solid var(--cyan-500); outline-offset: 1px; }
+.eval-cell input[aria-invalid="true"] { border-color: #c4574f; }
+.eval-cell small { max-width: 9rem; color: #c4574f; }
+.eval-level { padding: 3px 8px; border-radius: 12px; white-space: nowrap; }
+.level-RA { background: rgb(196 87 79 / 22%); }
+.level-CE { background: rgb(216 165 61 / 25%); }
+.level-E { background: rgb(69 167 127 / 22%); }
+.level-AV { background: rgb(36 127 202 / 24%); }
+.eval-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 12px; align-items: start; }
+.eval-field { padding: 14px; }
+.eval-field header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.eval-field h3 { margin: 0; font-size: var(--type-body); }
+.eval-field header strong { font-size: var(--type-value); }
+.eval-field table { width: 100%; margin: 8px 0; border-collapse: collapse; font-size: var(--type-secondary); }
+.eval-field th, .eval-field td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+.eval-field label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-top: 4px; font-weight: 500; }
+.eval-extra { font-size: var(--type-secondary); }
+.eval-average { float: right; min-width: 2.4rem; margin-left: 8px; padding: 1px 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); text-align: center; }
+.eval-nodata { width: 100%; min-height: 2.25rem; border: 1px dashed var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--muted); font: inherit; cursor: pointer; }
+.eval-title { min-height: var(--control-height); width: min(100%, 22rem); padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.eval-head { padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.eval-head:hover { color: var(--accent); text-decoration: underline; }
+.eval-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.eval-top.card { display: grid; gap: 0; margin-bottom: 12px; padding: 0; }
+.eval-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 14px; }
+.eval-bar-tabs { align-items: end; justify-content: space-between; padding-top: 0; padding-bottom: 0; border-top: 1px solid var(--line); }
+.eval-segment { display: inline-flex; gap: 2px; padding: 3px; border-radius: 11px; background: var(--surface-soft); border: 1px solid var(--line); }
+.eval-segment button { min-height: 2.25rem; padding: 0 14px; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: var(--type-secondary); font-weight: 650; cursor: pointer; }
+.eval-segment button[aria-pressed="true"] { background: var(--accent); color: var(--surface); }
+.eval-downloads { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.eval-downloads .button { display: inline-flex; align-items: center; gap: 6px; }
+.eval-tabs { display: flex; flex-wrap: wrap; gap: 2px; }
+.eval-tabs button { min-height: 3rem; padding: 0 14px; border: 0; border-bottom: 3px solid transparent; background: none; color: var(--muted); font-size: var(--type-secondary); font-weight: 650; cursor: pointer; }
+.eval-tabs button[aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent); }
+.eval-add { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; padding: 6px 0; }
+.eval-add .button { display: inline-flex; align-items: center; gap: 6px; }
+.eval-done { color: var(--muted); font-size: var(--type-secondary); }
+.eval-overlay { position: fixed; inset: 0; z-index: 30; display: grid; place-items: center; padding: 16px; background: rgb(8 19 34 / 45%); }
+.eval-dialog { width: min(100%, 30rem); max-height: 100%; overflow: auto; padding: 22px; text-align: left; }
+.eval-dialog h2 { margin: 0; font-size: var(--type-section); }
+.eval-dialog header p { margin: 4px 0 16px; color: var(--muted); font-size: var(--type-secondary); }
+.eval-dialog-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.eval-dialog .eval-select { justify-items: stretch; }
+.eval-dialog .eval-title { width: 100%; }
+.eval-wide { grid-column: 1 / -1; }
+.eval-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.eval-dialog footer .eval-remove { margin-right: auto; color: #c4574f; }
+.eval-foot { margin-top: 14px; }
+@media (max-width: 600px) { .eval-downloads { margin-left: 0; width: 100%; } .eval-downloads .button { flex: 1 1 100%; justify-content: center; } .eval-segment { width: 100%; } .eval-segment button { flex: 1; padding: 0 6px; } .eval-add { width: 100%; } .eval-dialog-fields { grid-template-columns: 1fr; } .eval-table .eval-name { min-width: 8.5rem; max-width: 9.5rem; } }
+@media (max-width: 600px) { .eval-bar-tabs { padding-left: 8px; padding-right: 8px; } .eval-tabs { flex-wrap: nowrap; width: 100%; overflow-x: auto; } .eval-tabs button { white-space: nowrap; padding: 0 10px; } .eval-downloads .button { flex: 1 1 0; } }
+.eval-grade-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+.eval-grade-bar .button { display: inline-flex; align-items: center; gap: 6px; }
+.eval-views { flex-wrap: wrap; }
+.eval-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: var(--type-secondary); }
+.eval-table .eval-group-start { border-left: 2px solid var(--line); }
+.eval-field-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.eval-total { color: var(--muted); font-weight: 500; }
+.eval-total-off { padding: 2px 8px; border-radius: 10px; background: var(--warning-soft); color: var(--ink); }
+.eval-mini { padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent); font: inherit; cursor: pointer; }
+.eval-wrap { white-space: normal; }
+.eval-weight { display: flex; justify-content: center; align-items: center; gap: 4px; font-weight: 500; }
+.eval-weight .eval-cell input { width: 3.4rem; min-height: 1.9rem; }
+.eval-final { font-weight: 700; }
+.eval-dialog select { width: 100%; }

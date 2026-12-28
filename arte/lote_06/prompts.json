@@ -1,0 +1,12 @@
+{
+  "icono_evaluacion": {
+    "herramienta": "image_gen integrado",
+    "referencia": "arte/lote_02/originales/icono_configuracion.png",
+    "prompt": "Use case: stylized-concept. Generate one standalone 64x64 final PNG menu icon for Banco Escolar primary-school banking terminal. Subject: A small blue gradebook: one upright notebook with gold spiral binding at left, two simple rows of grading cells, and a prominent teal checkmark over the lower-right corner. School evaluation and rubrics. No actual letters, numbers or scores. Attached image is STYLE REFERENCE ONLY: replace its gear subject entirely, match bold dark navy #142B49 rounded outlines, electric blue #2389E8 main shapes, gold #F5BE3D and restrained teal #11CBB9 accents. Friendly polished flat illustration, slight bevel and one simple highlight, few large shapes, legible at 64 pixels over pale and navy backgrounds. Square centered composition with 8 percent transparent padding. Actual alpha transparent background. No surrounding circle, labels, text, watermark, extra objects, texture, external shadow or scenery. Only one complete icon."
+  },
+  "icono_respaldos": {
+    "herramienta": "image_gen integrado",
+    "referencia": "arte/lote_02/originales/icono_configuracion.png",
+    "prompt": "Use case: stylized-concept. Generate one standalone 64x64 final PNG menu icon for Banco Escolar primary-school banking terminal. Subject: A small blue backup storage disk with a friendly gold shield in front and one clear teal circular arrow wrapping around its upper side. Backup and protection of stored school data. Keep disk, shield and arrow readable as one simple coherent emblem; no holes, blotches or internal dark circular depressions. Attached image is STYLE REFERENCE ONLY: replace its gear subject entirely, match bold dark navy #142B49 rounded outlines, electric blue #2389E8 main shapes, gold #F5BE3D and restrained teal #11CBB9 accents. Friendly polished flat illustration, slight bevel and one simple highlight, few large shapes, legible at 64 pixels over pale and navy backgrounds. Square centered composition with 8 percent transparent padding. Actual alpha transparent background. No surrounding circle, labels, text, watermark, extra objects, texture, external shadow or scenery. Only one complete icon."
+  }
+}

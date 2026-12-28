@@ -38,7 +38,8 @@ struct Activity {
     Kind kind;
     Status status;
     uint8_t count;  // participants in use
-    uint8_t reserved[3];
+    uint8_t field;  // campo formativo: numero 1-based de activity_fields (0: ninguno); antes reserved
+    uint8_t reserved[2];
     char name[NAME_BYTES];
     Participant participants[MAX_PARTICIPANTS];
     uint32_t checksum;  // set by save()

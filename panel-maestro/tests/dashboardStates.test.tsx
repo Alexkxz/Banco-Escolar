@@ -27,8 +27,8 @@ describe('Dashboard query states', () => {
     }
     renderDashboard(pendingService)
 
-    expect(screen.getByRole('status')).toHaveTextContent('Consultando el conjunto local de demostración')
-    expect(screen.queryByText('No hay movimientos de demostración')).not.toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('Consultando los datos locales')
+    expect(screen.queryByText('No hay movimientos')).not.toBeInTheDocument()
   })
 
   it('shows zero counts and a distinct empty state for a successful empty collection', async () => {
@@ -38,7 +38,7 @@ describe('Dashboard query states', () => {
     expect(screen.getByTestId('metric-aureos')).toHaveTextContent('0')
     expect(screen.getByTestId('metric-active-activities')).toHaveTextContent('0')
     expect(screen.getByTestId('metric-movements')).toHaveTextContent('0')
-    expect(screen.getByText('No hay movimientos de demostración')).toBeInTheDocument()
+    expect(screen.getByText('No hay movimientos')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 
@@ -53,11 +53,11 @@ describe('Dashboard query states', () => {
     }
     renderDashboard(recoveringService)
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar los datos de demostración')
-    expect(screen.queryByText('No hay movimientos de demostración')).not.toBeInTheDocument()
+    expect(await screen.findByRole('alert')).toHaveTextContent('No se pudieron cargar los datos')
+    expect(screen.queryByText('No hay movimientos')).not.toBeInTheDocument()
     shouldFail = false
     fireEvent.click(screen.getByRole('button', { name: 'Reintentar consulta' }))
-    expect(await screen.findByText('No hay movimientos de demostración')).toBeInTheDocument()
+    expect(await screen.findByText('No hay movimientos')).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
 })

@@ -69,7 +69,7 @@ describe('PM.8 reglas y registros académicos de demostración', () => {
     const request = { ...staleRequest, expectedRecordVersion: current.record.version, expectedAcademicRulesVersion: current.academicRulesVersion, expectedAttendanceRulesVersion: current.attendanceRulesVersion, expectedBalance: current.account!.balance, expectedAmount: current.amount, expectedSignature: current.signature, confirmationId: 'apply-once' }
     const before = await withAccount.getMovements()
     const applied = await withAccount.applySchoolAureos(request)
-    expect(applied).toMatchObject({ application: { record_version: 2, movement_id: expect.any(Number) }, account: { balance: 129 }, movement: { amount: 4, origin: 'DEMO' } })
+    expect(applied).toMatchObject({ application: { record_version: 2, movement_id: expect.any(Number) }, account: { balance: 129 }, movement: { amount: 4, origin: 'PANEL' } })
     await expect(withAccount.applySchoolAureos({ ...request, confirmationId: 'second' })).rejects.toMatchObject({ code: 'DUPLICATE' })
     expect(await withAccount.getMovements()).toHaveLength(before.length + 1)
     expect((await withAccount.getClaims())).toHaveLength(3)
@@ -123,7 +123,7 @@ describe('PM.8 reglas y registros académicos de demostración', () => {
   })
 })
 
-describe('PM.8 asistencia de demostración', () => {
+describe('PM.8 asistencia', () => {
   it('usa fecha local Mexico City, empata por segundo y clasifica 08:00, 08:10 y después', async () => {
     expect(schoolDateAt(utc('2026-10-07T14:00:00Z'))).toBe('2026-10-07')
     const exact = new DemoPanelDataService(() => utc('2026-10-07T14:00:00Z'))
@@ -157,7 +157,7 @@ describe('PM.8 asistencia de demostración', () => {
     const preview = await service.previewSchoolApplication('ACADEMIC', record.id, 'READING')
     await service.adjustDemoAccount({ studentId: 201, operation: 'ADD', amount: 2, reason: 'Ajuste de prueba', expectedBalance: 125, confirmationId: 'concurrent-balance', relatedSchoolRecordId: record.id })
     await expect(service.applySchoolAureos({ recordType: 'ACADEMIC', recordId: record.id, indicator: 'READING', expectedRecordVersion: preview.record.version, expectedAcademicRulesVersion: preview.academicRulesVersion, expectedAttendanceRulesVersion: preview.attendanceRulesVersion, expectedBalance: preview.account!.balance, expectedAmount: preview.amount, expectedSignature: preview.signature, confirmationId: 'stale-balance' })).rejects.toMatchObject({ code: 'STALE_REVIEW', currentBalance: 127 })
-    expect((await service.getMovements()).at(-1)).toMatchObject({ related_school_record_id: record.id, origin: 'DEMO' })
+    expect((await service.getMovements()).at(-1)).toMatchObject({ related_school_record_id: record.id, origin: 'PANEL' })
     expect(await service.getSchoolApplications()).toHaveLength(0)
   })
 

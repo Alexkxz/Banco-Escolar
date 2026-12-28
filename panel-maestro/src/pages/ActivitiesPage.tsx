@@ -30,11 +30,11 @@ export function ActivitiesPage({ service = demoPanelService }: { service?: DemoS
   const filtersDirty = Boolean(query) || status !== 'all' || sort !== 'started'
 
   return <>
-    <PageHeader eyebrow="GESTIÓN · DEMOSTRACIÓN" title="Actividades" description="Consulta y administra sesiones temporales de demostración." />
-    <div className="dashboard-demo-note" role="note">Los cambios demo se guardan localmente en este navegador; no se sincronizan con otras computadoras ni se envían a la terminal.</div>
+    <PageHeader eyebrow="GESTIÓN" title="Actividades" description="Consulta y administra sesiones temporales." />
+    <div className="dashboard-demo-note" role="note">Los cambios se guardan localmente en este navegador; no se sincronizan con otras computadoras ni se envían a la terminal.</div>
     {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando actividades…</Card>}
     {state.status === 'error' && <Card className="directory-state directory-error" role="alert"><div><strong>No se pudieron consultar las actividades.</strong><p>El error de consulta no se presenta como una colección vacía.</p></div><button className="button button-primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar</button></Card>}
-    {state.status === 'ready' && state.activities.length === 0 && <Card><EmptyState title="No hay actividades de demostración" description="La consulta terminó correctamente y no devolvió actividades." icon={Activity} /></Card>}
+    {state.status === 'ready' && state.activities.length === 0 && <Card><EmptyState title="No hay actividades" description="La consulta terminó correctamente y no devolvió actividades." icon={Activity} /></Card>}
     {state.status === 'ready' && state.activities.length > 0 && <>
       <Card className="activity-filters">
         <label>Buscar por nombre<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Actividad 1" /></label>

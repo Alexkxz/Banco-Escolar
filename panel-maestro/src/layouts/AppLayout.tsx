@@ -52,7 +52,7 @@ function AppLayoutFrame() {
           </NavLink>)}
         </div>)}
       </nav>
-      <div className="sidebar-footer"><span className="footer-mark" aria-hidden="true">BE</span><div className="footer-copy"><strong>Modo demostración</strong><span>Sin conexión a datos</span></div></div>
+      <div className="sidebar-footer"><span className="footer-mark" aria-hidden="true">BE</span><div className="footer-copy"><strong>Datos locales</strong><span>Sin conexión a la terminal</span></div></div>
     </aside>
     {menuOpen && <button className="mobile-scrim" aria-label="Cerrar menú" onClick={closeMenu} />}
     <div className="main-column">
@@ -60,10 +60,10 @@ function AppLayoutFrame() {
         <button className="icon-button menu-toggle" aria-label={menuOpen ? 'Cerrar menú' : 'Abrir menú'} aria-expanded={menuOpen} aria-controls="primary-sidebar" onClick={() => setMenuOpen((value) => !value)}>{menuOpen ? <X size={20} /> : <Menu size={20} />}</button>
         <button className="icon-button collapse-toggle" aria-label={collapsed ? 'Expandir menú lateral' : 'Contraer menú lateral'} aria-expanded={!collapsed} onClick={toggleCollapsed}><ChevronLeft size={18} /></button>
         <div className="topbar-context"><span>Panel Maestro</span><span className="crumb-separator" aria-hidden="true">/</span><strong>{current?.label ?? 'Página no encontrada'}</strong><small>{current?.description ?? 'La dirección solicitada no está disponible'}</small></div>
-        <div className="top-actions"><span className="demo-indicator"><i /><span className="demo-label-full">MODO DEMOSTRACIÓN</span><span className="demo-label-compact" aria-hidden="true">DEMO</span></span><span className="version-label">DESARROLLO</span><button className="icon-button reserved-action" aria-label="Notificaciones, próximamente" title="Área reservada para futuras notificaciones" disabled><Bell size={18} /></button><button className="theme-toggle" onClick={() => setTheme((value) => value === 'light' ? 'dark' : 'light')} aria-label={`Cambiar a tema ${theme === 'light' ? 'oscuro' : 'claro'}`} title={`Tema ${theme === 'light' ? 'oscuro' : 'claro'}`}>{theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}<span>{theme === 'light' ? 'Oscuro' : 'Claro'}</span></button><span className="session-placeholder">Sesión sin iniciar</span></div>
+        <div className="top-actions"><span className="demo-indicator"><i /><span className="demo-label-full">DATOS LOCALES</span><span className="demo-label-compact" aria-hidden="true">LOCAL</span></span><span className="version-label">DESARROLLO</span><button className="icon-button reserved-action" aria-label="Notificaciones, próximamente" title="Área reservada para futuras notificaciones" disabled><Bell size={18} /></button><button className="theme-toggle" onClick={() => setTheme((value) => value === 'light' ? 'dark' : 'light')} aria-label={`Cambiar a tema ${theme === 'light' ? 'oscuro' : 'claro'}`} title={`Tema ${theme === 'light' ? 'oscuro' : 'claro'}`}>{theme === 'light' ? <Moon size={17} /> : <Sun size={17} />}<span>{theme === 'light' ? 'Oscuro' : 'Claro'}</span></button><span className="session-placeholder">Sesión sin iniciar</span></div>
       </header>
       <main className="page-content"><Outlet /></main>
-      <footer className="page-footer"><span>Banco Escolar · Panel Maestro</span><DevelopmentBadge /><span>Interfaz de demostración · sin datos reales</span></footer>
+      <footer className="page-footer"><span>Banco Escolar · Panel Maestro</span><DevelopmentBadge /><span>Panel local</span></footer>
     </div>
   </div>
 }

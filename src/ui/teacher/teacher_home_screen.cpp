@@ -44,7 +44,7 @@ const MenuItem PAGE_ONE[BUTTONS_PER_PAGE] = {
 const MenuItem PAGE_TWO[BUTTONS_PER_PAGE] = {
     {"CFG", "Configuración", "Wi-Fi, hora, almacenamiento", TeacherHomeAction::SETTINGS, COLOR_RED_PALE},
     {"OTA", "Actualizaciones", "Versión del firmware", TeacherHomeAction::OTA, COLOR_GOLD_PALE},
-    {"DEV", "Desarrollo", "Capturar pantalla por USB", TeacherHomeAction::DEV_TOOLS, COLOR_GREEN_PALE},
+    {"EVA", "Evaluación", "Asignaturas y rubros", TeacherHomeAction::EVALUATION, COLOR_GREEN_PALE},
     {"MOD", "Modificar datos", "Corregir fluidez, dictado y lectura", TeacherHomeAction::EDIT_DATA, COLOR_BLUE_PALE},
 };
 

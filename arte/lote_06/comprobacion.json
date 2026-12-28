@@ -1,0 +1,16 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/icono_evaluacion.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1871,
+        "bytes":  6451
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_respaldos.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2231,
+        "bytes":  5987
+    }
+]

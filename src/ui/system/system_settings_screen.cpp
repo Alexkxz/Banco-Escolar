@@ -13,7 +13,7 @@ constexpr lv_coord_t CARD_H = 110;
 constexpr lv_coord_t SWITCH_W = 64;
 constexpr lv_coord_t SWITCH_H = 32;
 
-enum CardId : intptr_t { CARD_WIFI = 0, CARD_TIME = 1, CARD_THEME = 2, CARD_STORAGE = 3 };
+enum CardId : intptr_t { CARD_WIFI = 0, CARD_TIME = 1, CARD_THEME = 2, CARD_STORAGE = 3, CARD_BACKUPS = 4 };
 
 struct SettingsState {
     SystemSettingsInfo info{};
@@ -22,6 +22,8 @@ struct SettingsState {
     lv_obj_t *theme_value = nullptr;
     lv_obj_t *track = nullptr;
     lv_obj_t *knob = nullptr;
+    lv_obj_t *pager = nullptr;
+    lv_obj_t *dot[2] = {nullptr, nullptr};
 };
 
 void send_action(SettingsState *state, SystemSettingsAction action)
@@ -54,8 +56,27 @@ void card_event(lv_event_t *event)
         send_action(state, SystemSettingsAction::TOGGLE_THEME);
         break;
     case CARD_STORAGE: send_action(state, SystemSettingsAction::OPEN_STORAGE); break;
+    case CARD_BACKUPS: send_action(state, SystemSettingsAction::OPEN_BACKUPS); break;
     default: break;
     }
+}
+
+void refresh_dots(SettingsState *state)
+{
+    if (state == nullptr || state->pager == nullptr) return;
+    const bool second = lv_obj_get_scroll_x(state->pager) > 400;
+    for (uint8_t i = 0; i < 2; ++i) {
+        if (state->dot[i] == nullptr) continue;
+        const bool on = (i == 1) == second;
+        lv_obj_set_style_bg_color(state->dot[i], lv_color_hex(on ? COLOR_BLUE : COLOR_BORDER), 0);
+        lv_obj_set_size(state->dot[i], on ? 22 : 12, 12);
+    }
+}
+
+void pager_scroll_event(lv_event_t *event)
+{
+    if (event == nullptr) return;
+    refresh_dots(static_cast<SettingsState *>(lv_event_get_user_data(event)));
 }
 
 void back_event(lv_event_t *event)
@@ -163,23 +184,66 @@ lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsIn
     state->dark = info.dark_theme;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, state);
 
+    // Paginas que se deslizan a los lados: pagina 1 (cuatro tarjetas) y pagina 2 (Respaldos).
+    lv_obj_t *pager = lv_obj_create(screen);
+    lv_obj_remove_style_all(pager);
+    lv_obj_set_size(pager, 800, 262);
+    lv_obj_set_pos(pager, 0, 116);
+    lv_obj_set_scroll_dir(pager, LV_DIR_HOR);
+    lv_obj_set_scroll_snap_x(pager, LV_SCROLL_SNAP_START);
+    lv_obj_set_scrollbar_mode(pager, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_clear_flag(pager, LV_OBJ_FLAG_SCROLL_ELASTIC);
+    lv_obj_add_flag(pager, LV_OBJ_FLAG_SCROLL_ONE);
+    state->pager = pager;
+    // Una "pagina" invisible de 800 px por cada pagina: el deslizador se ajusta a ellas (no a las tarjetas)
+    // y el contenido mide exactamente 2 paginas.
+    for (uint8_t i = 0; i < 2; ++i) {
+        lv_obj_t *anchor = lv_obj_create(pager);
+        lv_obj_remove_style_all(anchor);
+        lv_obj_set_size(anchor, 800, 262);
+        lv_obj_set_pos(anchor, static_cast<lv_coord_t>(i * 800), 0);
+        lv_obj_clear_flag(anchor, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+        lv_obj_add_flag(anchor, LV_OBJ_FLAG_SNAPPABLE);
+    }
+    lv_obj_add_event_cb(pager, pager_scroll_event, LV_EVENT_SCROLL, state);
+    lv_obj_add_event_cb(pager, pager_scroll_event, LV_EVENT_SCROLL_END, state);
+
     const lv_coord_t left = 24;
     const lv_coord_t right = 408;
-    const lv_coord_t top = 128;
-    const lv_coord_t bottom = 252;
+    const lv_coord_t top = 12;      // dentro del deslizador (y 116 en pantalla)
+    const lv_coord_t bottom = 136;
 
-    add_card(screen, state, CARD_WIFI, left, top, COLOR_BLUE, COLOR_BLUE_PALE, "WIF", "Wi-Fi",
+    add_card(pager, state, CARD_WIFI, left, top, COLOR_BLUE, COLOR_BLUE_PALE, "WIF", "Wi-Fi",
              info.wifi_status, 296);
-    add_card(screen, state, CARD_TIME, right, top, COLOR_GOLD, COLOR_GOLD_PALE, "HOR",
+    add_card(pager, state, CARD_TIME, right, top, COLOR_GOLD, COLOR_GOLD_PALE, "HOR",
              "Hora y fecha", info.time_status, 296);
 
-    state->theme_value = add_card(screen, state, CARD_THEME, left, bottom, COLOR_GREEN,
+    state->theme_value = add_card(pager, state, CARD_THEME, left, bottom, COLOR_GREEN,
                                   COLOR_GREEN_PALE, "TEM", "Tema", "", 184);
     add_switch(lv_obj_get_parent(state->theme_value), state);
     refresh_theme(state);
 
-    add_card(screen, state, CARD_STORAGE, right, bottom, COLOR_RED, COLOR_RED_PALE, "ALM",
+    add_card(pager, state, CARD_STORAGE, right, bottom, COLOR_RED, COLOR_RED_PALE, "ALM",
              "Almacenamiento", info.storage_status, 296);
+    add_card(pager, state, CARD_BACKUPS, 800 + left, top, COLOR_BLUE, COLOR_BLUE_PALE, "RES",
+             "Respaldos", "Copias de seguridad y horarios", 296);
+
+    // LVGL marca los objetos como "snappable" por omision: solo los dos anclajes (hijos 0 y 1) deben serlo,
+    // para que el deslizador se acomode en la pagina completa y no en cada tarjeta.
+    for (uint32_t i = 2; i < lv_obj_get_child_cnt(pager); ++i)
+        lv_obj_clear_flag(lv_obj_get_child(pager, static_cast<int32_t>(i)), LV_OBJ_FLAG_SNAPPABLE);
+
+    // Indicador de pagina (se actualiza al deslizar).
+    for (uint8_t i = 0; i < 2; ++i) {
+        lv_obj_t *dot = lv_obj_create(screen);
+        lv_obj_remove_style_all(dot);
+        lv_obj_set_style_radius(dot, 6, 0);
+        lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(dot, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+        lv_obj_set_pos(dot, static_cast<lv_coord_t>(384 + i * 24), 372);
+        state->dot[i] = dot;
+    }
+    refresh_dots(state);
 
     lv_obj_t *back = create_button(screen, "Regresar");
     lv_obj_set_size(back, 160, 44);

@@ -7,6 +7,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "../services/activity_fields.h"
 #include "../services/student_directory.h"
 #include "../storage/storage_manager.h"
 #include "../storage/teacher_activity_store.h"
@@ -14,6 +15,8 @@
 #include "../ui/teacher/teacher_activity_charge_screen.h"
 #include "../ui/teacher/teacher_activity_list_screen.h"
 #include "../ui/teacher/teacher_activity_wizard_screen.h"
+#include "../ui/teacher/evaluation_model.h"
+#include "teacher_evaluation.h"
 #include "teacher_host.h"
 
 // Money rule: a student is paid or charged at most once per activity.
@@ -58,6 +61,7 @@ struct Data {
     char wizard_names[MAX_PEOPLE][64];
     char wizard_initials[MAX_PEOPLE][12];
     uint8_t wizard_count;
+    banco_ui::TeacherActivityWizardSubject wiz_subjects[banco_ui::EVAL_MAX_SUBJECTS];
     // students of one activity
     banco_ui::TeacherActivityChargeStudent rows[MAX_PEOPLE];
     char row_names[MAX_PEOPLE][64];
@@ -395,6 +399,39 @@ void list_action(TeacherActivityListAction action, uint16_t index, void *)
     }
 }
 
+// Numero de la proxima actividad de una asignatura: el mayor que exista + 1 (si se borra la ultima, se reutiliza).
+// El nombre guardado es "<Asignatura> <numero>" o "<Asignatura> <numero> · <nombre>".
+uint16_t next_number_for(const char *subject)
+{
+    const size_t length = strlen(subject);
+    uint16_t highest = 0;
+    for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+        const Activity *activity = activity_store::slot(slot);
+        if (activity == nullptr) continue;
+        const char *name = activity->name;
+        if (strncmp(name, subject, length) != 0 || name[length] != ' ') continue;
+        const char *p = name + length + 1;
+        if (*p < '0' || *p > '9') continue;
+        unsigned number = 0;
+        while (*p >= '0' && *p <= '9' && number < 60000) number = number * 10 + static_cast<unsigned>(*p++ - '0');
+        if (*p != '\0' && *p != ' ') continue;
+        if (number > highest) highest = static_cast<uint16_t>(number);
+    }
+    return static_cast<uint16_t>(highest + 1);
+}
+
+// snprintf puede cortar a la mitad de una letra con acento: quita el pedazo.
+void trim_utf8(char *text)
+{
+    size_t n = strlen(text);
+    size_t i = n;
+    while (i > 0 && (static_cast<unsigned char>(text[i - 1]) & 0xC0) == 0x80) --i;
+    if (i == 0) return;
+    const unsigned char lead = static_cast<unsigned char>(text[i - 1]);
+    const size_t need = lead < 0x80 ? 1 : ((lead >> 5) == 6 ? 2 : ((lead >> 4) == 14 ? 3 : 4));
+    if (n - (i - 1) < need) text[i - 1] = '\0';
+}
+
 bool save_activity(const banco_ui::TeacherActivityWizardDraft &draft, void *)
 {
     int64_t now = 0;
@@ -419,7 +456,18 @@ bool save_activity(const banco_ui::TeacherActivityWizardDraft &draft, void *)
     activity.duration_minutes = draft.minutes;
     activity.kind = draft.reward ? Kind::REWARD : Kind::CHARGE;
     activity.status = Status::ACTIVE;
-    snprintf(activity.name, sizeof(activity.name), "%s", draft.name != nullptr ? draft.name : "Actividad");
+    activity.field = draft.field <= activity_fields::count() ? draft.field : 0;
+    const char *subject = teacher_evaluation::subject_name(draft.subject);
+    if (subject == nullptr) {
+        teacher_host::note("No se guard\xC3\xB3: la asignatura ya no existe");
+        return false;
+    }
+    const uint16_t number = next_number_for(subject);
+    if (draft.name != nullptr && draft.name[0] != '\0')
+        snprintf(activity.name, sizeof(activity.name), "%s %u \xC2\xB7 %s", subject, static_cast<unsigned>(number), draft.name);
+    else
+        snprintf(activity.name, sizeof(activity.name), "%s %u", subject, static_cast<unsigned>(number));
+    trim_utf8(activity.name);
     for (uint8_t i = 0; i < s_data->wizard_count; ++i)
         if ((draft.selected >> i) & 1) activity.participants[activity.count++].student_id = s_data->wizard_ids[i];
     if (activity.count == 0 || !activity_store::save(static_cast<uint8_t>(slot), activity)) {
@@ -545,12 +593,20 @@ bool create_wizard(lv_obj_t *screen)
         s_data->wizard_ids[n] = student->id;
         snprintf(s_data->wizard_names[n], sizeof(s_data->wizard_names[n]), "%s", student->name);
         make_initials(student->name, s_data->wizard_initials[n], sizeof(s_data->wizard_initials[n]));
-        s_data->wizard[n] = {s_data->wizard_names[n], s_data->wizard_initials[n]};
+        s_data->wizard[n] = {s_data->wizard_names[n], s_data->wizard_initials[n], student->grade};
     }
     if (s_data->wizard_count == 0) return false;
-    const banco_ui::TeacherActivityWizardInfo info = {"Actividad en clase", s_data->wizard,
-                                                      s_data->wizard_count, DEFAULT_MINUTES};
-    banco_ui::create_teacher_activity_wizard_screen(screen, info, {wizard_action, nullptr, save_activity});
+    uint8_t subjects = teacher_evaluation::subject_count();
+    if (subjects > banco_ui::EVAL_MAX_SUBJECTS) subjects = banco_ui::EVAL_MAX_SUBJECTS;
+    for (uint8_t i = 0; i < subjects; ++i) {
+        const char *name = teacher_evaluation::subject_name(i);
+        s_data->wiz_subjects[i] = {name != nullptr ? name : "", teacher_evaluation::subject_color(i),
+                                   next_number_for(name != nullptr ? name : ""), teacher_evaluation::subject_field(i)};
+    }
+    banco_ui::TeacherActivityWizardInfo info = {s_data->wiz_subjects, subjects, s_data->wizard,
+                                                s_data->wizard_count, DEFAULT_MINUTES};
+    banco_ui::TeacherActivityWizardActions actions = {wizard_action, nullptr, save_activity};
+    banco_ui::create_teacher_activity_wizard_screen(screen, info, actions);
     return true;
 }
 

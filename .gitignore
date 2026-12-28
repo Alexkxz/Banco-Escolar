@@ -28,3 +28,10 @@ datos_sd/
 # Archivos locales y pesados
 __pycache__/
 arte/*/originales/
+
+# Excel con datos reales de alumnos
+panel-maestro/*.xlsx
+panel-maestro/src/data/*.local.json
+
+# Fotos de alumnos (menores): no subir
+Imagenes/Alumnos/

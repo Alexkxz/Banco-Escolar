@@ -18,7 +18,7 @@ describe('PM.5 consultas de cuentas y movimientos', () => {
 
   it('mantiene el saldo directo aunque cambie el total del historial consultado', async () => {
     const demo = new DemoPanelDataService()
-    const changedHistory = Object.assign(demo, { getMovements: async () => [{ id: 8801, student_id: 201, amount: 7, type: 'ENTRY' as const, reason: 'Muestra independiente', timestamp: 1791378900, origin: 'DEMO' as const, synced: false, schema_version: 1 }] })
+    const changedHistory = Object.assign(demo, { getMovements: async () => [{ id: 8801, student_id: 201, amount: 7, type: 'ENTRY' as const, reason: 'Muestra independiente', timestamp: 1791378900, origin: 'PANEL' as const, synced: false, schema_version: 1 }] })
     const detail = await loadAccountDetail(changedHistory, 201)
     expect(detail?.account.balance).toBe(125)
     expect(summarizeMovementHistory(detail!.movements)).toEqual({ entries: 7, exits: 0 })

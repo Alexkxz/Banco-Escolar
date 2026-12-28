@@ -27,8 +27,8 @@ export function MovementsPage({ dataService = demoPanelService }: { dataService?
   const clear = () => setFilters(cleanFilters)
 
   return <>
-    <PageHeader eyebrow="GESTIÓN · SOLO LECTURA" title="Movimientos" description="Entradas y salidas ficticias ordenadas por fecha." />
-    <div className="dashboard-demo-note" role="note">Datos ficticios de solo lectura. Fechas mostradas en {PANEL_TIME_ZONE}.</div>
+    <PageHeader eyebrow="GESTIÓN · SOLO LECTURA" title="Movimientos" description="Entradas y salidas ordenadas por fecha." />
+    <div className="dashboard-demo-note" role="note">Solo lectura. Fechas mostradas en {PANEL_TIME_ZONE}.</div>
     {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando movimientos…</Card>}
     {state.status === 'error' && <Card className="directory-state directory-error" role="alert"><div><strong>No se pudieron cargar los movimientos.</strong><p>La consulta falló; no se trata como un historial vacío.</p></div><button className="button button-primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar</button></Card>}
     {state.status === 'ready' && state.entries.length === 0 && <Card><EmptyState title="Historial sin movimientos" description="La consulta terminó correctamente y no devolvió movimientos." /></Card>}

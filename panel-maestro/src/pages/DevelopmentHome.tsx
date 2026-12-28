@@ -37,13 +37,13 @@ export function DevelopmentHome({ dataService = demoPanelService }: { dataServic
   }, [dataService, attempt])
 
   return <>
-    <PageHeader eyebrow="VISTA GENERAL" title="Dashboard" description="Resumen del entorno ficticio de demostración. No se muestran datos escolares reales." />
-    <div className="dashboard-demo-note" role="note">Datos ficticios de solo lectura. La terminal y la fuente de datos reales no están conectadas.</div>
+    <PageHeader eyebrow="VISTA GENERAL" title="Dashboard" description="Resumen del grupo." />
+    <div className="dashboard-demo-note" role="note">Datos guardados en este navegador. La terminal no está conectada.</div>
 
-    {loadState.status === 'loading' && <Card className="dashboard-query-state" role="status"><span className="status-dot" />Consultando el conjunto local de demostración…</Card>}
+    {loadState.status === 'loading' && <Card className="dashboard-query-state" role="status"><span className="status-dot" />Consultando los datos locales…</Card>}
 
     {loadState.status === 'error' && <Card className="dashboard-query-state dashboard-query-error" role="alert">
-      <div><strong>No se pudieron cargar los datos de demostración.</strong><p>El resultado de la consulta no está disponible. Intenta de nuevo.</p></div>
+      <div><strong>No se pudieron cargar los datos.</strong><p>El resultado de la consulta no está disponible. Intenta de nuevo.</p></div>
       <button className="button button-primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar consulta</button>
     </Card>}
 
@@ -54,17 +54,17 @@ export function DevelopmentHome({ dataService = demoPanelService }: { dataServic
 function DashboardContent({ snapshot }: { snapshot: DashboardSnapshot }) {
   const accountlessCount = snapshot.studentsWithoutAccount.length
   const accountlessMessage = accountlessCount === 1
-    ? '1 alumno ficticio no tiene cuenta; no se le asigna saldo.'
-    : `${accountlessCount} alumnos ficticios no tienen cuenta; no se les asigna saldo.`
+    ? '1 alumno no tiene cuenta; no se le asigna saldo.'
+    : `${accountlessCount} alumnos no tienen cuenta; no se les asigna saldo.`
   const metrics = [
     { id: 'students', label: 'Alumnos registrados', value: snapshot.studentCount.toLocaleString('es-MX'), note: 'Incluye alumnos sin cuenta', icon: Users, path: '/alumnos' },
-    { id: 'aureos', label: 'Áureos en cuentas demo', value: snapshot.accountAureos.toLocaleString('es-MX'), note: `${snapshot.accountCount} cuentas · saldo directo`, icon: WalletCards, path: '/cuentas' },
+    { id: 'aureos', label: 'Áureos en cuentas', value: snapshot.accountAureos.toLocaleString('es-MX'), note: `${snapshot.accountCount} cuentas · saldo directo`, icon: WalletCards, path: '/cuentas' },
     { id: 'active-activities', label: 'Actividades activas', value: snapshot.activeActivityCount.toLocaleString('es-MX'), note: 'Vencimiento no significa finalización', icon: Activity, path: '/actividades' },
     { id: 'movements', label: 'Movimientos del conjunto', value: snapshot.movementCount.toLocaleString('es-MX'), note: 'Conteo total · no solo los recientes', icon: Coins, path: '/movimientos' },
   ]
 
   return <>
-    <section className="metrics-grid" aria-label="Indicadores del conjunto de demostración">
+    <section className="metrics-grid" aria-label="Indicadores del grupo">
       {metrics.map(({ id, label, value, note, icon: Icon, path }) => <Link className="metric-card" to={path} key={label}>
         <span className="metric-icon"><Icon size={19} /></span><span className="metric-label">{label}</span><strong data-testid={`metric-${id}`}>{value}</strong><span className="metric-note">{note}</span><ArrowRight className="metric-arrow" size={16} />
       </Link>)}
@@ -74,7 +74,7 @@ function DashboardContent({ snapshot }: { snapshot: DashboardSnapshot }) {
       <Card className="dashboard-activity">
         <SectionHeader title="Últimos movimientos" description={`Los cinco más recientes del conjunto · ${PANEL_TIME_ZONE}`} />
         {snapshot.recentMovements.length === 0
-          ? <EmptyState title="No hay movimientos de demostración" description="La consulta terminó correctamente, pero el conjunto está vacío." />
+          ? <EmptyState title="No hay movimientos" description="La consulta terminó correctamente, pero el conjunto está vacío." />
           : <div className="movement-list" role="list" aria-label="Movimientos recientes">
             {snapshot.recentMovements.map((movement) => {
               const Arrow = movement.amount < 0 ? ArrowDownRight : ArrowUpRight
@@ -90,11 +90,11 @@ function DashboardContent({ snapshot }: { snapshot: DashboardSnapshot }) {
 
       <Card className="system-card">
         <SectionHeader title="Estado del sistema" />
-        <div className="system-row"><span>Modo actual</span><strong>Demostración</strong></div>
+        <div className="system-row"><span>Modo actual</span><strong>Local</strong></div>
         <div className="system-row"><span>Terminal</span><strong>No conectada</strong></div>
         <div className="system-row"><span>Fuente de datos real</span><strong>No conectada</strong></div>
         <div className="system-row"><span>Sesión del maestro</span><strong>Sin iniciar</strong></div>
-        <div className="system-row"><span>Cuentas demo</span><strong>{snapshot.accountCount}</strong></div>
+        <div className="system-row"><span>Cuentas</span><strong>{snapshot.accountCount}</strong></div>
         <div className="system-note"><MonitorCog size={17} /><span>{accountlessMessage}</span></div>
         <div className="system-note"><Activity size={17} /><span>Una actividad puede conservar estado activa aunque su duración haya vencido.</span></div>
       </Card>

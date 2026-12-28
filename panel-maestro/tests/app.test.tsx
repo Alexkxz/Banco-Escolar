@@ -20,18 +20,18 @@ describe('Panel Maestro PM.2', () => {
   it('renders the demo dashboard indicators and all ten navigation routes', async () => {
     renderAt('/dashboard')
     expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument()
-    expect(screen.getByText('MODO DEMOSTRACIÓN')).toBeInTheDocument()
+    expect(screen.getByText('DATOS LOCALES')).toBeInTheDocument()
     const nav = screen.getByRole('navigation', { name: 'Navegación principal' })
     for (const route of appRoutes) expect(within(nav).getByRole('link', { name: route.label })).toBeInTheDocument()
     expect(await screen.findByTestId('metric-students')).toHaveTextContent('6')
     expect(screen.getByTestId('metric-aureos')).toHaveTextContent('260')
     expect(screen.getByTestId('metric-active-activities')).toHaveTextContent('2')
     expect(screen.getByTestId('metric-movements')).toHaveTextContent('10')
-    expect(screen.getByText(/Datos ficticios de solo lectura/)).toBeInTheDocument()
+    expect(screen.getByText(/Datos guardados en este navegador/)).toBeInTheDocument()
     const areas = screen.getByRole('heading', { name: 'Áreas del panel' }).closest('.overview-card') as HTMLElement
     expect(within(areas).getAllByRole('link', { name: 'Asistencia' })).toHaveLength(1)
     for (const route of appRoutes.slice(4)) expect(within(areas).getAllByRole('link', { name: route.label })).toHaveLength(1)
-    expect(within(areas).getAllByRole('link')).toHaveLength(6)
+    expect(within(areas).getAllByRole('link')).toHaveLength(7)
   })
 
   it('navigates between modules from the persistent sidebar', () => {
@@ -39,7 +39,7 @@ describe('Panel Maestro PM.2', () => {
     const nav = screen.getByRole('navigation', { name: 'Navegación principal' })
     fireEvent.click(within(nav).getByRole('link', { name: 'Alumnos' }))
     expect(screen.getByRole('heading', { name: 'Alumnos' })).toBeInTheDocument()
-    expect(screen.getByText('Directorio de perfiles ficticios del entorno de demostración.')).toBeInTheDocument()
+    expect(screen.getByText('Directorio de perfiles del grupo.')).toBeInTheDocument()
     expect(within(nav).getByRole('link', { name: 'Alumnos' })).toHaveAttribute('aria-current', 'page')
   })
   it('marks the selected route active and renders the student directory', async () => {

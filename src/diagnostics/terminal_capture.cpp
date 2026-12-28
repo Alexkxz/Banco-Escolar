@@ -25,7 +25,9 @@
 #include "../storage/bank_littlefs.h"
 #include "sd_file_test.h"
 #include "sd_push.h"
+#include "storage_bench.h"
 #include "../storage/backup_manager.h"
+#include "../storage/history_mirror.h"
 #include "diag_capture_protocol.h"
 
 
@@ -465,8 +467,61 @@ static void flash_write_probe_run()
     Serial.println("[FLASH-PROBE] FIN: archivo de prueba eliminado.");
 }
 
+// Igual que FLASH DIAG PROBE pero escribe en la microSD (bus SPI aparte de la flash interna).
+// Sirve para ver si guardar en la tarjeta evita el parpadeo. Usa banco_escolar/diag_sd.dat y lo borra.
+static void sd_write_probe_run()
+{
+    if (!sd_manager.isReady()) {
+        Serial.println("[SD-PROBE] ABORTADO: la microSD no esta lista.");
+        return;
+    }
+    static const char PATH[] = "banco_escolar/diag_sd.dat";
+    static const size_t SIZES[] = {512U, 4096U, 16384U};
+    static uint8_t block[16384];
+    memset(block, 0x5A, sizeof(block));
+    Serial.println("[SD-PROBE] INICIO: mira la pantalla durante cada escritura.");
+    for (size_t s = 0; s < sizeof(SIZES) / sizeof(SIZES[0]); ++s) {
+        delay(1500);
+        const uint32_t t0 = micros();
+        const SdFileResult result = sd_manager.writeFile(PATH, block, SIZES[s], true);
+        const uint32_t t1 = micros();
+        if (!result.ok()) { Serial.println("[SD-PROBE] ABORTADO: no se pudo escribir en la microSD."); return; }
+        Serial.printf("[SD-PROBE] %u bytes: total=%u us\n", static_cast<unsigned>(SIZES[s]),
+                      static_cast<unsigned>(t1 - t0));
+    }
+    delay(1500);
+    const uint32_t r0 = micros();
+    sd_manager.removeFile(PATH);
+    Serial.printf("[SD-PROBE] borrar archivo: %u us\n", static_cast<unsigned>(micros() - r0));
+    Serial.println("[SD-PROBE] FIN: archivo de prueba eliminado.");
+}
+
 void parse_line(const char *line)
 {
+    if (strcmp(line, "STORAGE INFO") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[INFO] ABORTADO: termina primero el diagnostico activo.");
+            return;
+        }
+        storage_info_run();
+        return;
+    }
+    if (strcmp(line, "STORAGE BENCH") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[BENCH] ABORTADO: termina primero el diagnostico activo.");
+            return;
+        }
+        storage_bench_run();
+        return;
+    }
+    if (strcmp(line, "SD DIAG PROBE") == 0) {
+        if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
+            Serial.println("[SD-PROBE] ABORTADO: termina primero el diagnostico activo.");
+            return;
+        }
+        sd_write_probe_run();
+        return;
+    }
     if (strcmp(line, "FLASH DIAG PROBE") == 0) {
         if (get_state() != State::IDLE || s_sd_diagnostic_task_active.load(std::memory_order_acquire)) {
             Serial.println("[FLASH-PROBE] ABORTADO: termina primero el diagnostico activo.");
@@ -521,6 +576,18 @@ void parse_line(const char *line)
 
     if (strcmp(line, "BACKUP NOW") == 0) { backup_run_now(true); return; }
     if (strcmp(line, "BACKUP LIST") == 0) { backup_list(); return; }
+    if (strcmp(line, "BACKUP CONFIG") == 0) { backup_config_now(true); return; }
+    if (strcmp(line, "HISTORY CHECK") == 0) { history_mirror::verify_all(true); return; }
+    if (strcmp(line, "HISTORY DAMAGE TEST") == 0) {
+        Serial.println(history_mirror::damage_current_month_for_test() ? "[Historial] PRUEBA: copia del mes dañada a propósito"
+                                                                       : "[Historial] PRUEBA: no se pudo dañar");
+        return;
+    }
+    constexpr char BACKUP_DELETE_PREFIX[] = "BACKUP DELETE ";
+    if (strncmp(line, BACKUP_DELETE_PREFIX, sizeof(BACKUP_DELETE_PREFIX) - 1U) == 0) {
+        backup_delete(line + sizeof(BACKUP_DELETE_PREFIX) - 1U);
+        return;
+    }
     constexpr char BACKUP_VERIFY_PREFIX[] = "BACKUP VERIFY ";
     if (strncmp(line, BACKUP_VERIFY_PREFIX, sizeof(BACKUP_VERIFY_PREFIX) - 1U) == 0) {
         backup_verify(line + sizeof(BACKUP_VERIFY_PREFIX) - 1U);

@@ -14,7 +14,7 @@ function downloadText(text: string, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function backupFileName() { return `banco-escolar-demo-respaldo-${new Date().toISOString().replace(/[:.]/g, '-')}.json` }
+function backupFileName() { return `banco-escolar-respaldo-${new Date().toISOString().replace(/[:.]/g, '-')}.json` }
 
 export function DemoBackupPanel() {
   const fileInput = useRef<HTMLInputElement>(null)
@@ -33,7 +33,7 @@ export function DemoBackupPanel() {
     try {
       const text = await createDemoBackupText()
       downloadText(text, backupFileName())
-      setNotice('El navegador inició la descarga del respaldo del espacio demo. Comprueba que el archivo se haya descargado y consérvalo fuera de este navegador.')
+      setNotice('El navegador inició la descarga del respaldo de tus datos. Comprueba que el archivo se haya descargado y consérvalo fuera de este navegador.')
     } catch (reason) { setError(reason instanceof Error ? reason.message : 'No se pudo generar el respaldo; no se descargó ningún archivo.') }
     finally { setBusy(false) }
   }
@@ -80,8 +80,8 @@ export function DemoBackupPanel() {
   const counts = candidate ? visibleCollections.map((store) => ({ store, count: candidate.backup.collections[store].length })) : []
 
   return <Card className="demo-backup-panel" aria-labelledby="demo-backup-title">
-    <div className="demo-backup-heading"><div><p className="eyebrow">COPIA LOCAL · ESPACIO DEMO</p><h2 id="demo-backup-title">Respaldos y restauración</h2><p>El archivo incluye las colecciones persistidas, metadatos y fotos. Formato {PANEL_BACKUP_VERSION}; máximo 100 MiB.</p></div><span className="demo-backup-format">JSON · v{PANEL_BACKUP_VERSION}</span></div>
-    <p className="demo-backup-warning">Antes de restaurar se descargará un respaldo actualizado. El navegador inicia la descarga, pero no puede garantizar que hayas conservado el archivo. La restauración reemplaza todo el espacio demo; no mezcla datos, crea movimientos ni recalcula saldos o resultados. El espacio real no está habilitado.</p>
+    <div className="demo-backup-heading"><div><p className="eyebrow">COPIA LOCAL</p><h2 id="demo-backup-title">Respaldos y restauración</h2><p>El archivo incluye las colecciones persistidas, metadatos y fotos. Formato {PANEL_BACKUP_VERSION}; máximo 100 MiB.</p></div><span className="demo-backup-format">JSON · v{PANEL_BACKUP_VERSION}</span></div>
+    <p className="demo-backup-warning">Antes de restaurar se descargará un respaldo actualizado. El navegador inicia la descarga, pero no puede garantizar que hayas conservado el archivo. La restauración reemplaza todos los datos del Panel; no mezcla datos, crea movimientos ni recalcula saldos o resultados.</p>
     <div className="demo-backup-actions">
       <Button variant="primary" disabled={busy} onClick={() => void downloadCurrent()}>{busy ? 'Preparando…' : 'Descargar respaldo'}</Button>
       <Button disabled={busy} onClick={() => fileInput.current?.click()}>Restaurar respaldo</Button>
@@ -92,11 +92,11 @@ export function DemoBackupPanel() {
     {busy && <p role="status">Procesando el archivo; todavía no se ha modificado el almacenamiento.</p>}
     {candidate && <section className="demo-backup-preview" aria-label="Vista previa del respaldo" aria-live="polite">
       <h3>Vista previa antes de reemplazar</h3>
-      <dl><div><dt>Archivo</dt><dd>{candidate.sourceName}</dd></div><div><dt>Fecha del respaldo</dt><dd><time dateTime={candidate.backup.createdAt}>{new Date(candidate.backup.createdAt).toLocaleString('es-MX')}</time></dd></div><div><dt>Espacio</dt><dd>{candidate.backup.workspace === DEMO_DATABASE_NAME ? 'Demostración' : candidate.backup.workspace}</dd></div><div><dt>Tamaño</dt><dd>{(candidate.backup.bytes / 1024 / 1024).toFixed(2)} MiB</dd></div></dl>
+      <dl><div><dt>Archivo</dt><dd>{candidate.sourceName}</dd></div><div><dt>Fecha del respaldo</dt><dd><time dateTime={candidate.backup.createdAt}>{new Date(candidate.backup.createdAt).toLocaleString('es-MX')}</time></dd></div><div><dt>Espacio</dt><dd>{candidate.backup.workspace === DEMO_DATABASE_NAME ? 'Panel Maestro' : candidate.backup.workspace}</dd></div><div><dt>Tamaño</dt><dd>{(candidate.backup.bytes / 1024 / 1024).toFixed(2)} MiB</dd></div></dl>
       <ul className="demo-backup-counts">{counts.map(({ store, count }) => <li key={store}><span>{store === 'studentImages' ? 'Fotos' : store}</span><strong>{count}</strong></li>)}</ul>
       <p>La estructura, referencias, valores, reglas y bytes de las fotos se validaron. No se aplican reglas monetarias ni se recalculan saldos, movimientos o resultados históricos.</p>
       <label className="demo-backup-confirm"><input type="checkbox" checked={confirmKeepBackup} onChange={(event) => setConfirmKeepBackup(event.target.checked)} />Comprobé que la descarga de seguridad se inició y conservaré el archivo fuera de este navegador.</label>
-      <label className="demo-backup-confirm"><input type="checkbox" checked={confirmReplace} onChange={(event) => setConfirmReplace(event.target.checked)} />Confirmo reemplazar todos los datos y fotos actuales del espacio demo por este respaldo.</label>
+      <label className="demo-backup-confirm"><input type="checkbox" checked={confirmReplace} onChange={(event) => setConfirmReplace(event.target.checked)} />Confirmo reemplazar todos los datos y fotos actuales del Panel por este respaldo.</label>
       <div className="school-actions"><Button variant="primary" disabled={busy || !confirmKeepBackup || !confirmReplace} onClick={() => void confirmRestore()}>{busy ? 'Restaurando…' : 'Confirmar restauración'}</Button><Button disabled={busy} onClick={() => { resetCandidate(); setError(''); setNotice('Restauración cancelada; no se cambió ningún dato.') }}>Cancelar</Button></div>
     </section>}
   </Card>

@@ -2,37 +2,7 @@ import type { ActivityClaim, ActivitySession, DemoClaimAuthorization, DemoClaimE
 import type { PanelDataService } from './PanelDataService'
 import type { DemoPanelSnapshot } from './demoPersistence'
 import { academicResult, type AcademicRecord, type AcademicDraft, type AcademicRules, type AttendanceRecord, type AttendanceRules, type SchoolApplication, aspectLevel, academicLevelLabels, aspectLabels, schoolDateAt, schoolClockSeconds, validateAcademicDraft, validateAcademicRules, validateAttendanceRules, validateSchoolDate, createDefaultAcademicRules, createDefaultAttendanceRules, cloneAcademicRules, cloneAttendanceRules, attendanceAmount, type AcademicIndicator, type ComprehensionAspect } from './schoolDomain'
-
-/**
- * Conjunto local, determinista y completamente ficticio de PM.3.
- * No lee firmware, archivos, red ni almacenamiento; sus métodos son de solo lectura.
- */
-const demoStudents: readonly Student[] = [
-  { student_id: 201, nfc_uid: null, name: 'Ximena Sol', preferred_name: 'Ximena', grade: 3, group: 'A', roster_number: 1, avatar_asset: null, level: null, status: 'ACTIVE' },
-  { student_id: 202, nfc_uid: null, name: 'Bruno Vega', preferred_name: 'Bruno', grade: 3, group: 'A', roster_number: 2, avatar_asset: null, level: null, status: 'ACTIVE' },
-  { student_id: 203, nfc_uid: null, name: 'Lía Robles', preferred_name: 'Lía', grade: 3, group: 'A', roster_number: 3, avatar_asset: null, level: null, status: 'ACTIVE' },
-  { student_id: 204, nfc_uid: null, name: 'Gael Luna', preferred_name: 'Gael', grade: 4, group: 'B', roster_number: 1, avatar_asset: null, level: null, status: 'INACTIVE' },
-  { student_id: 205, nfc_uid: null, name: 'Mara Ríos', preferred_name: 'Mara', grade: 4, group: 'B', roster_number: 2, avatar_asset: null, level: null, status: 'ACTIVE' },
-  { student_id: 206, nfc_uid: null, name: 'Teo Nube', preferred_name: 'Teo', grade: 4, group: 'B', roster_number: 3, avatar_asset: null, level: null, status: 'ACTIVE' },
-]
-
-// Saldo directo de cada cuenta demo; el Dashboard nunca lo reconstruye desde movimientos.
-const demoAccounts: readonly StudentAccount[] = [
-  { student_id: 201, balance: 125, schema_version: 1 },
-  // Saldo reducido para ilustrar una anulación cuyo inverso permite saldo negativo.
-  { student_id: 202, balance: 10, schema_version: 1 },
-  { student_id: 203, balance: 45, schema_version: 1 },
-  { student_id: 204, balance: 45, schema_version: 1 },
-  { student_id: 205, balance: 35, schema_version: 1 },
-  // Teo (206) ilustra un alumno registrado sin cuenta y sin saldo asignado.
-]
-
-const demoActivities: readonly ActivitySession[] = [
-  { id: 8101, activity_number_enabled: true, activity_number: 1, reward_amount: 10, duration_seconds: 3600, participant_mode: 'ALL', participant_student_ids: [201, 202, 203, 204, 205, 206], started_at: Date.parse('2026-10-01T08:00:00Z') / 1000, status: 'ACTIVE', closed_at: 0 },
-  { id: 8102, activity_number_enabled: true, activity_number: 2, reward_amount: 15, duration_seconds: 1800, participant_mode: 'SELECTED', participant_student_ids: [201, 202, 203], started_at: Date.parse('2026-10-06T12:30:00Z') / 1000, status: 'FINISHED', closed_at: Date.parse('2026-10-06T14:30:00Z') / 1000 },
-  { id: 8103, activity_number_enabled: true, activity_number: 3, reward_amount: 20, duration_seconds: 1200, participant_mode: 'ALL', participant_student_ids: [201, 202, 203, 204, 205, 206], started_at: Date.parse('2026-10-04T09:00:00Z') / 1000, status: 'CANCELLED', closed_at: Date.parse('2026-10-04T09:20:00Z') / 1000 },
-  { id: 8104, activity_number_enabled: true, activity_number: 4, reward_amount: 10, duration_seconds: 86400, participant_mode: 'SELECTED', participant_student_ids: [201], started_at: Date.parse('2026-10-07T08:00:00Z') / 1000, status: 'ACTIVE', closed_at: 0 },
-]
+import { initialData } from './initialData'
 
 export type ActivityConfiguration = {
   activity_number_enabled: boolean
@@ -85,25 +55,6 @@ function cloneActivity(activity: ActivitySession): ActivitySession {
   return { ...activity, participant_student_ids: [...activity.participant_student_ids] }
 }
 
-const demoMovements: readonly MovementRecord[] = [
-  { id: 7101, student_id: 201, amount: 120, type: 'ENTRY', reason: 'Reconocimiento de inicio', timestamp: Date.parse('2026-10-02T08:00:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7102, student_id: 202, amount: 65, type: 'ENTRY', reason: 'Participación en clase', timestamp: Date.parse('2026-10-03T10:30:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7103, student_id: 204, amount: 45, type: 'ENTRY', reason: 'Reto semanal', timestamp: Date.parse('2026-10-04T09:00:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7104, student_id: 203, amount: 45, type: 'ENTRY', reason: 'Reconocimiento de lectura', timestamp: Date.parse('2026-10-05T12:00:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7105, student_id: 205, amount: 35, type: 'ENTRY', reason: 'Saldo inicial de demostración', timestamp: Date.parse('2026-10-05T13:00:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7106, student_id: 201, amount: 15, type: 'ENTRY', reason: 'Actividad 2 · lectura', timestamp: Date.parse('2026-10-06T13:00:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7107, student_id: 202, amount: 15, type: 'ENTRY', reason: 'Actividad 2 · lectura', timestamp: Date.parse('2026-10-06T14:00:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7108, student_id: 201, amount: 10, type: 'ENTRY', reason: 'Actividad 4 · lectura', timestamp: Date.parse('2026-10-07T08:40:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7109, student_id: 201, amount: -20, type: 'EXIT', reason: 'Material de aula', timestamp: Date.parse('2026-10-07T09:15:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-  { id: 7110, student_id: 202, amount: -70, type: 'EXIT', reason: 'Compra previa ficticia para probar una anulación', timestamp: Date.parse('2026-10-07T09:30:00Z') / 1000, origin: 'DEMO', synced: false, schema_version: 1 },
-]
-
-const demoClaims: readonly ActivityClaim[] = [
-  { id: 9101, activity_id: 8102, student_id: 201, reward_amount: 15, claimed_at: Date.parse('2026-10-06T13:00:00Z') / 1000, movement_id: 7106, status: 'PAID', void_movement_id: 0 },
-  { id: 9102, activity_id: 8102, student_id: 202, reward_amount: 15, claimed_at: Date.parse('2026-10-06T14:00:00Z') / 1000, movement_id: 7107, status: 'PAID', void_movement_id: 0 },
-  { id: 9103, activity_id: 8104, student_id: 201, reward_amount: 10, claimed_at: Date.parse('2026-10-07T08:40:00Z') / 1000, movement_id: 7108, status: 'PAID', void_movement_id: 0 },
-]
-
 export type DemoClaimOperations = {
   voidPaidClaim(claimId: number, reason?: string): Promise<{ claim: ActivityClaim; voidMovement: MovementRecord; balance: number }>
   authorizeRepeatClaim(claimId: number): Promise<DemoClaimAuthorization>
@@ -142,14 +93,14 @@ export type SchoolApplicationRequest = { recordType: 'ACADEMIC' | 'ATTENDANCE'; 
 export type SchoolApplicationPreview = { record: AcademicRecord | AttendanceRecord; student: Student; account: StudentAccount | null; resultingBalance: number | null; indicator: AcademicIndicator | 'ATTENDANCE'; amount: number; resultLabel: string; signature: string; recordType: 'ACADEMIC' | 'ATTENDANCE'; academicRulesVersion: number; attendanceRulesVersion: number }
 
 export class DemoPanelDataService implements PanelDataService, DemoActivityOperations, DemoClaimOperations {
-  private students: Student[] = demoStudents.map((student) => ({ ...student }))
-  private activities = demoActivities.map(cloneActivity)
-  private accounts = demoAccounts.map((account) => ({ ...account }))
-  private movements = demoMovements.map((movement) => ({ ...movement }))
-  private claims = demoClaims.map((claim) => ({ ...claim }))
+  private students: Student[] = initialData.students.map((student) => ({ ...student }))
+  private activities = initialData.activities.map(cloneActivity)
+  private accounts = initialData.accounts.map((account) => ({ ...account }))
+  private movements = initialData.movements.map((movement) => ({ ...movement }))
+  private claims = initialData.claims.map((claim) => ({ ...claim }))
   private authorizations: DemoClaimAuthorization[] = []
   private claimEvents: DemoClaimEvent[] = []
-  private nextActivityId = Math.max(...this.activities.map(({ id }) => id)) + 1
+  private nextActivityId = Math.max(0, ...this.activities.map(({ id }) => id)) + 1
   private nextAuthorizationId = 1
   private nextClaimEventId = 1
   private readonly usedAdjustmentConfirmations = new Set<string>()
@@ -318,13 +269,13 @@ export class DemoPanelDataService implements PanelDataService, DemoActivityOpera
     if (record.version !== request.expectedRecordVersion || preview.academicRulesVersion !== request.expectedAcademicRulesVersion || preview.attendanceRulesVersion !== request.expectedAttendanceRulesVersion || preview.account.balance !== request.expectedBalance || preview.amount !== request.expectedAmount || preview.signature !== request.expectedSignature) throw new DemoSchoolError('El registro, la regla o el saldo cambiaron. Vuelve a revisar la propuesta actualizada.', 'STALE_REVIEW', preview.account.balance)
     if (!request.confirmationId) throw new DemoSchoolError('La confirmación no tiene identificador válido.', 'INVALID')
     const balanceAfter = preview.account.balance + preview.amount
-    if (!Number.isSafeInteger(balanceAfter) || Math.abs(balanceAfter) > MAX_DEMO_ACCOUNT_BALANCE) throw new DemoSchoolError('El saldo resultante excede el límite de la cuenta de demostración.', 'INVALID')
+    if (!Number.isSafeInteger(balanceAfter) || Math.abs(balanceAfter) > MAX_DEMO_ACCOUNT_BALANCE) throw new DemoSchoolError('El saldo resultante excede el límite de la cuenta.', 'INVALID')
     const timestamp = Math.floor(this.clock() / 1000)
     if (!Number.isSafeInteger(timestamp)) throw new DemoSchoolError('La hora de la computadora no es válida.', 'INVALID')
     const duplicate = this.schoolApplications.find((entry) => entry.record_type === request.recordType && entry.record_id === request.recordId && entry.indicator === request.indicator)
     if (duplicate) throw new DemoSchoolError('Este registro ya se aplicó y no se permite duplicarlo.', 'DUPLICATE')
     const movementId = preview.amount === 0 ? null : Math.max(0, ...this.movements.map(({ id }) => id)) + 1
-    const movement: MovementRecord | null = movementId === null ? null : { id: movementId, student_id: record.student_id, amount: preview.amount, type: preview.amount > 0 ? 'ENTRY' : 'EXIT', reason: `Aplicación académica demo · ${preview.resultLabel}`, timestamp, origin: 'DEMO', synced: false, schema_version: 1 }
+    const movement: MovementRecord | null = movementId === null ? null : { id: movementId, student_id: record.student_id, amount: preview.amount, type: preview.amount > 0 ? 'ENTRY' : 'EXIT', reason: `Aplicación académica · ${preview.resultLabel}`, timestamp, origin: 'PANEL', synced: false, schema_version: 1 }
     const application: SchoolApplication = { id: this.nextSchoolApplicationId, student_id: record.student_id, record_type: request.recordType, record_id: record.id, indicator: request.indicator, record_version: record.version, academic_rules_version: this.academicRules.version, attendance_rules_version: this.attendanceRules.version, result_label: preview.resultLabel, signature: preview.signature, amount: preview.amount, balance_before: preview.account.balance, balance_after: balanceAfter, movement_id: movementId, created_at: timestamp }
     const updatedAccount = { ...preview.account, balance: balanceAfter }
     try { await this.commit('APPLY_SCHOOL_AUREOS', { accounts: preview.amount !== 0 ? this.accounts.map((entry) => entry.student_id === record.student_id ? updatedAccount : entry) : this.accounts, movements: movement ? [...this.movements, movement] : this.movements, schoolApplications: [...this.schoolApplications, application], counters: { ...this.snapshot().counters, schoolApplication: this.nextSchoolApplicationId + 1 } }) } catch { throw new DemoSchoolError('No se aplicó el ajuste; saldo e historial siguen sin cambios. Revisa el almacenamiento local.', 'OPERATION_FAILED') }
@@ -351,8 +302,8 @@ export class DemoPanelDataService implements PanelDataService, DemoActivityOpera
     const cleanReason = input.reason.trim() || 'Sin motivo'
     const movement: MovementRecord = {
       id: movementId, student_id: input.studentId, amount: delta, type: delta > 0 ? 'ENTRY' : 'EXIT',
-      reason: `Ajuste manual de demostración · ${input.operation === 'ADD' ? 'Agregar Áureos' : 'Retirar Áureos'} · ${cleanReason}`,
-      timestamp, origin: 'DEMO', synced: false, schema_version: 1,
+      reason: `Ajuste manual · ${input.operation === 'ADD' ? 'Agregar Áureos' : 'Retirar Áureos'} · ${cleanReason}`,
+      timestamp, origin: 'PANEL', synced: false, schema_version: 1,
       ...(input.relatedSchoolRecordId ? { related_school_record_id: input.relatedSchoolRecordId } : {}),
     }
     const updatedAccount = { ...account, balance: nextBalance }
@@ -415,7 +366,7 @@ export class DemoPanelDataService implements PanelDataService, DemoActivityOpera
     if (!Number.isSafeInteger(movementId) || this.movements.some((movement) => movement.id === movementId)) throw new DemoClaimOperationError('No se pudo reservar un ID único para el movimiento inverso.', 'INVALID_STATE')
     const voidMovement: MovementRecord = {
       id: movementId, student_id: current.student_id, amount: -current.reward_amount, type: 'EXIT',
-      reason: `Anulación de demostración del cobro ${current.id}`, timestamp: occurredAt, origin: 'DEMO', synced: false, schema_version: 1,
+      reason: `Anulación del cobro ${current.id}`, timestamp: occurredAt, origin: 'PANEL', synced: false, schema_version: 1,
       related_claim_id: current.id, related_movement_id: originalMovement.id,
     }
     const updatedClaim: ActivityClaim = { ...current, status: 'VOIDED', void_movement_id: movementId, voided_at: occurredAt, void_reason: reasonText, voided_by: 'PANEL_MAESTRO_DEMO' }
@@ -465,7 +416,7 @@ export class DemoPanelDataService implements PanelDataService, DemoActivityOpera
     const movementId = Math.max(0, ...this.movements.map(({ id }) => id)) + 1
     if (!Number.isSafeInteger(claimId) || this.claims.some((claim) => claim.id === claimId) || !Number.isSafeInteger(movementId) || this.movements.some((movement) => movement.id === movementId)) throw new DemoClaimOperationError('No se pudo reservar un ID único para el nuevo cobro.', 'INVALID_STATE')
     const claim: ActivityClaim = { id: claimId, activity_id: activity.id, student_id: authorization.student_id, reward_amount: activity.reward_amount, claimed_at: claimedAt, movement_id: movementId, status: 'PAID', void_movement_id: 0, authorized_by_claim_id: source.id }
-    const movement: MovementRecord = { id: movementId, student_id: authorization.student_id, amount: activity.reward_amount, type: 'ENTRY', reason: `Nuevo cobro autorizado · Actividad ${activity.id}`, timestamp: claimedAt, origin: 'DEMO', synced: false, schema_version: 1, related_claim_id: claim.id, authorized_by_claim_id: source.id }
+    const movement: MovementRecord = { id: movementId, student_id: authorization.student_id, amount: activity.reward_amount, type: 'ENTRY', reason: `Nuevo cobro autorizado · Actividad ${activity.id}`, timestamp: claimedAt, origin: 'PANEL', synced: false, schema_version: 1, related_claim_id: claim.id, authorized_by_claim_id: source.id }
     const consumed: DemoClaimAuthorization = { ...authorization, status: 'CONSUMED', consumed_at: claimedAt, consumed_claim_id: claim.id }
     const event: DemoClaimEvent = { id: this.nextClaimEventId, claim_id: claim.id, activity_id: activity.id, student_id: authorization.student_id, type: 'NEW_CLAIM', occurred_at: claimedAt, actor: 'PANEL_MAESTRO_DEMO', authorization_id: authorization.id, related_claim_id: source.id }
     const nextAccounts = this.accounts.map((entry) => entry.student_id === authorization.student_id ? { ...entry, balance: nextBalance } : entry)

@@ -1,0 +1,94 @@
+import { useState, type ComponentType } from 'react'
+import { Download } from 'lucide-react'
+import { Button, Card, EmptyState, PageHeader } from '../components/ui'
+import { useEvaluation } from './store'
+import { eventFiles, terminalFiles } from './terminal'
+import type { TabProps } from './tabs/shared'
+import { Lecturas } from './tabs/Lecturas'
+import { Velocidad } from './tabs/Velocidad'
+import { Dictados } from './tabs/Dictados'
+import { Matematicas } from './tabs/Matematicas'
+import { Aprendizajes } from './tabs/Aprendizajes'
+import { Calificaciones } from './tabs/Calificaciones'
+import { AddColumn, type AddKind } from './AddColumn'
+import './evaluation.css'
+
+/** `perGrade`: la tabla cambia según el grado, así que cada grado activo va en su propio bloque. */
+const tabs: { key: string; label: string; view: ComponentType<TabProps>; perGrade: boolean }[] = [
+  { key: 'lecturas', label: 'Lecturas', view: Lecturas, perGrade: false },
+  { key: 'velocidad', label: 'Velocidad', view: Velocidad, perGrade: true },
+  { key: 'dictados', label: 'Dictados', view: Dictados, perGrade: false },
+  { key: 'matematicas', label: 'Matemáticas', view: Matematicas, perGrade: false },
+  { key: 'aprendizajes', label: 'Aprendizajes', view: Aprendizajes, perGrade: true },
+  { key: 'calificaciones', label: 'Calificaciones', view: Calificaciones, perGrade: false },
+]
+
+function download(name: string, content: unknown) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(content)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(url)
+}
+
+export function EvaluationPage() {
+  const data = useEvaluation()
+  const [tabKey, setTabKey] = useState('lecturas')
+  const [inactive, setInactive] = useState<number[]>([])
+  const [trimester, setTrimester] = useState(0)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [error, setError] = useState('')
+  const header = <PageHeader eyebrow="GESTIÓN" title="Evaluación" description="Lecturas, dictados, matemáticas y calificaciones por trimestre." />
+  if (!data) return <>{header}<Card><EmptyState title="Todavía no hay datos de evaluación" description="Falta el archivo local de la escuela (src/data/escuela.local.json). Sin él no hay alumnos que mostrar." /></Card></>
+
+  const tab = tabs.find((t) => t.key === tabKey)!
+  const View = tab.view
+  const grades = [...new Set(data.students.map((s) => s.grade))].sort()
+  const active = grades.filter((g) => !inactive.includes(g))
+  // Siempre queda al menos un grado activo.
+  const toggleGrade = (grade: number) => setInactive((list) => list.includes(grade) ? list.filter((g) => g !== grade) : active.length > 1 ? [...list, grade] : list)
+  const studentsOf = (list: number[]) => data.students.filter((s) => list.includes(s.grade))
+  const save = (action: () => void) => {
+    try { action(); setError(''); return true }
+    catch { setError('No se pudo guardar el cambio en este navegador. El valor anterior se conservó.'); return false }
+  }
+  const today = new Date().toISOString().slice(0, 10)
+
+  const addable = ['lecturas', 'velocidad', 'dictados'].includes(tab.key)
+
+  return <>
+    <h1 className="eval-hidden">Evaluación</h1>
+    <div className="eval-top card">
+      <div className="eval-bar">
+        <div className="eval-segment" role="group" aria-label="Trimestre">
+          {[0, 1, 2].map((t) => <button key={t} type="button" aria-pressed={t === trimester} onClick={() => { setTrimester(t); setEditing(null) }}>{t + 1}.º trimestre</button>)}
+        </div>
+        <div className="eval-segment" role="group" aria-label="Grados activos">
+          {grades.map((g) => <button key={g} type="button" aria-pressed={active.includes(g)} onClick={() => toggleGrade(g)}>{g}.º grado</button>)}
+        </div>
+        <div className="eval-downloads">
+          <Button onClick={() => download(`evaluacion-${today}.json`, data)} title="Descarga una copia de todos los datos de evaluación"><Download size={15} />Descargar copia</Button>
+          <Button onClick={() => download(`terminal-${today}.json`, { archivos: { ...terminalFiles(data), ...eventFiles(data) } })} title="Archivos para la terminal"><Download size={15} />Para la terminal</Button>
+        </div>
+      </div>
+      <div className="eval-bar eval-bar-tabs">
+        <div className="eval-tabs" role="tablist" aria-label="Secciones de evaluación">
+          {tabs.map((t) => <button key={t.key} type="button" role="tab" id={`eval-tab-${t.key}`} aria-controls="eval-panel" aria-selected={t.key === tabKey} onClick={() => { setTabKey(t.key); setEditing(null) }}>{t.label}</button>)}
+        </div>
+        {addable && <AddColumn key={`add-${tab.key}-${trimester}`} kind={tab.key as AddKind} data={data} trimester={trimester} save={save} editing={editing} onClose={() => setEditing(null)} />}
+      </div>
+    </div>
+    {trimester > 0 && <p className="eval-warning" role="note">{trimester + 1}.º trimestre: las calificaciones y los aprendizajes empiezan vacíos; del Excel se tomó solo la organización.</p>}
+    {error && <p className="eval-error" role="alert">{error}</p>}
+    <div id="eval-panel" role="tabpanel" aria-labelledby={`eval-tab-${tab.key}`}>
+      {tab.key === 'matematicas' && <p className="eval-note">Matemáticas se lleva por fechas del ciclo; no cambia con el trimestre.</p>}
+      {!tab.perGrade ? <View key={`${tab.key}-${trimester}`} data={data} grade={active[0]} trimester={trimester} students={studentsOf(active)} grades={active} save={save} onEdit={setEditing} />
+        : active.map((grade) => <section key={`${tab.key}-${grade}-${trimester}`} aria-label={`${grade}.º grado`}>
+          {active.length > 1 && <h2 className="eval-subtitle">{grade}.º grado</h2>}
+          <View data={data} grade={grade} trimester={trimester} students={studentsOf([grade])} grades={[grade]} save={save} onEdit={setEditing} />
+        </section>)}
+    </div>
+    <p className="eval-note eval-foot">Los cambios se guardan solo en este navegador y no se envían a la terminal. Cambios anotados: {data.events.length}.</p>
+  </>
+}

@@ -7,6 +7,7 @@
 #include "../shared/text_keyboard.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
+#include "evaluation_model.h"
 
 namespace banco_ui {
 namespace {
@@ -27,13 +28,24 @@ constexpr uint32_t SLATE_PRESSED = 0x334155;
 // El nombre cabe en el registro de la actividad (40 bytes con el fin de cadena).
 constexpr size_t NAME_MAX_CHARS = 30;
 constexpr size_t NAME_MAX_BYTES = 39;
+constexpr uint8_t SUBJECTS_PER_PAGE = 3;
+constexpr lv_coord_t SUBJECT_PAGE_W = 752;
+constexpr uint8_t MAX_GRADES = 6;
 
 enum class Kind : uint8_t { NONE, REWARD, CHARGE };
+
+// Diseno elegido: tarjetas rellenas, barra de progreso arriba; el paso Monto usa el teclado a la izquierda.
+constexpr bool g_style = true;
 
 struct WizState {
     TeacherActivityWizardInfo info{};
     TeacherActivityWizardActions actions{nullptr, nullptr};
-    uint8_t step = 1; // 1..3
+    uint8_t step = 1; // 1..4
+    int16_t subject = -1;     // posicion en info.subjects; -1 = ninguna
+    uint8_t subject_page = 0;
+    bool by_grade = true;     // paso 3: por grado (true) o personalizado
+    uint8_t grades[MAX_GRADES] = {0};  // grados que existen entre los alumnos (1..6), en orden
+    uint8_t grade_total = 0;
     uint8_t student_total = 0;
     uint8_t selected[MAX_STUDENTS] = {0};
     bool timed = false;
@@ -48,13 +60,14 @@ struct WizState {
     lv_obj_t *overlay = nullptr;
     lv_obj_t *warning = nullptr;
     bool saved = false;
-    char name[NAME_MAX_BYTES + 1] = {0};  // typed with "Cambiar"; empty: default name
-    Kind kind = Kind::NONE;      // the teacher must choose it
+    char name[NAME_MAX_BYTES + 1] = {0};  // nombre opcional, escrito con "Cambiar"
+    Kind kind = Kind::REWARD;    // todas las actividades nuevas son premio (el alumno gana)
 
-    // step 1
+    // paso 1 (asignatura)
+    lv_obj_t *subj_scroll = nullptr;
+    // paso 2 (detalles)
     lv_obj_t *name_label = nullptr;
-    lv_obj_t *chip_reward = nullptr;
-    lv_obj_t *chip_charge = nullptr;
+    lv_obj_t *name_clear = nullptr;
     lv_obj_t *chip_untimed = nullptr;
     lv_obj_t *chip_timed = nullptr;
     lv_obj_t *minus = nullptr;
@@ -63,7 +76,9 @@ struct WizState {
     lv_obj_t *plus_jump = nullptr;
     lv_obj_t *minutes_panel = nullptr;
     lv_obj_t *minutes_number = nullptr;
-    // step 2
+    // paso 3 (alumnos)
+    lv_obj_t *mode_grade = nullptr;
+    lv_obj_t *mode_custom = nullptr;
     lv_obj_t *grid = nullptr;
     lv_obj_t *counter = nullptr;
     lv_obj_t *page_label = nullptr;
@@ -71,16 +86,27 @@ struct WizState {
     lv_obj_t *page_next = nullptr;
     lv_obj_t *cell[CELLS_PER_PAGE] = {nullptr};
     lv_obj_t *mark[CELLS_PER_PAGE] = {nullptr};
-    // step 3
+    // paso 4 (monto)
     lv_obj_t *pad_display = nullptr;
     lv_obj_t *sum_amount = nullptr;
     lv_obj_t *sum_total = nullptr;
 };
 
-const char *activity_name(const WizState *s)
+void show_step(WizState *s);
+void refresh_name(WizState *s);
+
+const EvalColor &subject_color(const WizState *s, int index)
 {
-    if (s->name[0] != '\0') return s->name;
-    return s->info.default_name != nullptr ? s->info.default_name : "Actividad de ejemplo";
+    const uint8_t color = s->info.subjects[index].color;
+    return eval_color(color < EVAL_COLOR_COUNT ? color : 0);
+}
+
+// "Espanol 3": asignatura y numero de la actividad.
+void title_text(const WizState *s, char *out, size_t size)
+{
+    if (s->subject < 0 || s->subject >= s->info.subject_count) { snprintf(out, size, "Actividad"); return; }
+    const TeacherActivityWizardSubject &subject = s->info.subjects[s->subject];
+    snprintf(out, size, "%s %u", subject.name != nullptr ? subject.name : "", static_cast<unsigned>(subject.next_number));
 }
 
 uint16_t selected_count(const WizState *s)
@@ -154,27 +180,55 @@ lv_obj_t *add_circle(lv_obj_t *parent, lv_coord_t size, uint32_t fill, uint32_t 
 void update_nav(WizState *s)
 {
     set_button_text(s->back_button, s->step == 1 ? "Regresar" : "Atr\xC3\xA1s");
-    set_button_text(s->next_button, s->step == 3 ? "Guardar" : "Siguiente");
+    set_button_text(s->next_button, s->step == 4 ? "Guardar" : "Siguiente");
     lv_obj_set_style_bg_color(s->next_button,
-        lv_color_hex(s->step == 3 ? GREEN_SOLID : BLUE_SOLID), LV_PART_MAIN);
+        lv_color_hex(s->step == 4 ? GREEN_SOLID : BLUE_SOLID), LV_PART_MAIN);
     lv_obj_set_style_bg_color(s->next_button,
-        lv_color_hex(s->step == 3 ? GREEN_PRESSED : BLUE_PRESSED), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_color_hex(s->step == 4 ? GREEN_PRESSED : BLUE_PRESSED), LV_PART_MAIN | LV_STATE_PRESSED);
     bool ok = true;
-    if (s->step == 1) ok = s->kind != Kind::NONE;
-    else if (s->step == 2) ok = selected_count(s) > 0;
-    else if (s->step == 3) ok = amount_of(s) > 0;
+    if (s->step == 1) ok = s->subject >= 0 && s->subject < s->info.subject_count;
+    else if (s->step == 3) ok = selected_count(s) > 0;
+    else if (s->step == 4) ok = amount_of(s) > 0;
     set_enabled(s->next_button, ok);
 }
 
 void build_indicator(WizState *s)
 {
-    static const char *const TITLES[3] = {"Datos y tiempo", "Alumnos", "Monto y resumen"};
+    static const char *const TITLES[4] = {"Asignatura", "Detalles", "Alumnos", "Monto"};
     lv_obj_clean(s->indicator);
-    for (uint8_t i = 0; i < 3; ++i) {
+    if (g_style) {  // Diseno B: "Paso N de 4", titulo y barra de progreso
+        char text[24];
+        lv_snprintf(text, sizeof(text), "Paso %u de 4", static_cast<unsigned>(s->step));
+        lv_obj_t *step_label = create_label(s->indicator, text, COLOR_MUTED);
+        set_single_line_label(step_label, 120);
+        lv_obj_set_pos(step_label, 0, 6);
+        lv_obj_t *title = create_label(s->indicator, TITLES[s->step - 1], COLOR_TEXT);
+        lv_obj_set_style_text_font(title, ui_title_font(), 0);
+        set_single_line_label(title, 400);
+        lv_obj_set_pos(title, 130, 0);
+        lv_obj_t *track = lv_obj_create(s->indicator);
+        lv_obj_remove_style_all(track);
+        lv_obj_set_size(track, 752, 8);
+        lv_obj_set_pos(track, 0, 31);
+        lv_obj_set_style_radius(track, 4, 0);
+        lv_obj_set_style_bg_color(track, lv_color_hex(COLOR_BUTTON_SECONDARY), 0);
+        lv_obj_set_style_bg_opa(track, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(track, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_t *fill = lv_obj_create(track);
+        lv_obj_remove_style_all(fill);
+        lv_obj_set_size(fill, static_cast<lv_coord_t>(752 * s->step / 4), 8);
+        lv_obj_set_pos(fill, 0, 0);
+        lv_obj_set_style_radius(fill, 4, 0);
+        lv_obj_set_style_bg_color(fill, lv_color_hex(BLUE_SOLID), 0);
+        lv_obj_set_style_bg_opa(fill, LV_OPA_COVER, 0);
+        lv_obj_clear_flag(fill, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        return;
+    }
+    for (uint8_t i = 0; i < 4; ++i) {
         const uint8_t number = static_cast<uint8_t>(i + 1);
         const bool current = number == s->step;
         const bool done = number < s->step;
-        const lv_coord_t x = static_cast<lv_coord_t>(i * 256);
+        const lv_coord_t x = static_cast<lv_coord_t>(i * 188);
         lv_obj_t *circle = add_circle(s->indicator, 36,
             current ? BLUE_SOLID : (done ? COLOR_GREEN_PALE : COLOR_SURFACE),
             current ? COLOR_BLUE : (done ? COLOR_GREEN : COLOR_BORDER));
@@ -192,8 +246,8 @@ void build_indicator(WizState *s)
         }
         lv_obj_t *label = create_label(s->indicator, TITLES[i],
                                        current ? COLOR_TEXT : COLOR_MUTED);
-        set_single_line_label(label, 190);
-        lv_obj_set_pos(label, static_cast<lv_coord_t>(x + 46), 11);
+        set_single_line_label(label, 136);
+        lv_obj_set_pos(label, static_cast<lv_coord_t>(x + 44), 11);
     }
 }
 
@@ -255,7 +309,7 @@ void name_accepted(const char *text, void *context)
     auto *s = static_cast<WizState *>(context);
     lv_snprintf(s->name, sizeof(s->name), "%s", text);
     s->overlay = nullptr;  // the keyboard deletes itself
-    if (s->name_label != nullptr) lv_label_set_text(s->name_label, s->name);
+    refresh_name(s);
 }
 
 void name_cancelled(void *context) { static_cast<WizState *>(context)->overlay = nullptr; }
@@ -272,67 +326,77 @@ void change_name_event(lv_event_t *event)
     if (s->warning != nullptr) lv_obj_move_foreground(s->warning);
 }
 
-void refresh_kind(WizState *s)
+void refresh_name(WizState *s)
 {
-    lv_obj_t *const chips[] = {s->chip_reward, s->chip_charge};
-    for (uint8_t i = 0; i < 2; ++i) {
-        const bool active = static_cast<uint8_t>(s->kind) == i + 1;
-        lv_obj_set_style_bg_color(chips[i], lv_color_hex(active ? BLUE_SOLID : COLOR_BUTTON_SECONDARY),
-                                  LV_PART_MAIN);
-        lv_obj_set_style_border_color(chips[i], lv_color_hex(active ? COLOR_BLUE : COLOR_BORDER),
-                                      LV_PART_MAIN);
-    }
-    update_nav(s);
+    if (s->name_label == nullptr) return;
+    const bool has = s->name[0] != '\0';
+    lv_label_set_text(s->name_label, has ? s->name : "Sin nombre");
+    lv_obj_set_style_text_color(s->name_label, lv_color_hex(has ? COLOR_TEXT : COLOR_MUTED), 0);
+    set_enabled(s->name_clear, has);
 }
 
-void kind_event(lv_event_t *event)
+void clear_name_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
-    auto *s = static_cast<WizState *>(lv_obj_get_user_data(
-        static_cast<lv_obj_t *>(lv_event_get_target(event))));
-    if (s == nullptr) return;
-    s->kind = static_cast<Kind>(reinterpret_cast<intptr_t>(lv_event_get_user_data(event)));
-    refresh_kind(s);
+    auto *s = static_cast<WizState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->overlay != nullptr) return;
+    s->name[0] = '\0';
+    refresh_name(s);
 }
 
-void build_step1(WizState *s)
+void build_step_details(WizState *s)
 {
-    lv_obj_t *caption = create_label(s->body, "Nombre de la actividad", COLOR_MUTED);
+    const EvalColor &color = subject_color(s, s->subject);
+    lv_obj_t *caption = create_label(s->body, "Actividad (n\xC3\xBAmero autom\xC3\xA1tico)", COLOR_MUTED);
     lv_obj_set_pos(caption, 0, 0);
+    lv_obj_t *panel = create_panel(s->body, 752, 64);
+    lv_obj_set_pos(panel, 0, 22);
+    lv_obj_set_style_pad_all(panel, 0, 0);
+    lv_obj_set_style_radius(panel, 16, 0);
+    lv_obj_set_style_border_color(panel, lv_color_hex(color.vivid), 0);
+    lv_obj_set_style_border_width(panel, 2, 0);
+    if (g_style) {  // Diseno B: panel relleno con el color de la asignatura
+        lv_obj_set_style_bg_color(panel, lv_color_hex(color.vivid), 0);
+        lv_obj_set_style_bg_opa(panel, LV_OPA_COVER, 0);
+    }
+    lv_obj_t *bar = lv_obj_create(panel);
+    lv_obj_remove_style_all(bar);
+    lv_obj_set_size(bar, 10, 40);
+    lv_obj_set_pos(bar, 16, 12);
+    lv_obj_set_style_radius(bar, 5, 0);
+    lv_obj_set_style_bg_color(bar, lv_color_hex(g_style ? color.on_vivid : color.vivid), 0);
+    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(bar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+    char title[64];
+    title_text(s, title, sizeof(title));
+    lv_obj_t *title_label = create_label(panel, title, g_style ? color.on_vivid : COLOR_TEXT);
+    lv_obj_set_style_text_font(title_label, ui_large_font(), 0);
+    set_single_line_label(title_label, 690);
+    lv_obj_align(title_label, LV_ALIGN_LEFT_MID, 40, 0);
 
+    lv_obj_t *name_caption = create_label(s->body, "Nombre (opcional)", COLOR_MUTED);
+    lv_obj_set_pos(name_caption, 0, 98);
     lv_obj_t *field = create_panel(s->body, 752, 48);
-    lv_obj_set_pos(field, 0, 22);
+    lv_obj_set_pos(field, 0, 120);
     lv_obj_set_style_pad_all(field, 0, 0);
     lv_obj_set_style_radius(field, 14, 0);
     lv_obj_set_style_border_color(field, lv_color_hex(COLOR_BLUE), 0);
     lv_obj_set_style_border_width(field, 2, 0);
-    s->name_label = create_label(field, activity_name(s), COLOR_TEXT);
+    s->name_label = create_label(field, "", COLOR_TEXT);
     lv_obj_set_style_text_font(s->name_label, ui_title_font(), 0);
-    set_single_line_label(s->name_label, 560);
+    set_single_line_label(s->name_label, 470);
     lv_obj_align(s->name_label, LV_ALIGN_LEFT_MID, 18, 0);
-    lv_obj_t *change = add_button(field, "Cambiar", 596, 4, 140, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    s->name_clear = add_button(field, "Quitar", 508, 4, 100, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_add_event_cb(s->name_clear, clear_name_event, LV_EVENT_CLICKED, s);
+    lv_obj_t *change = add_button(field, "Cambiar", 616, 4, 124, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_add_event_cb(change, change_name_event, LV_EVENT_CLICKED, s);
-
-    lv_obj_t *kind_caption = create_label(s->body, "Tipo de actividad (elige uno)", COLOR_MUTED);
-    lv_obj_set_pos(kind_caption, 0, 78);
-    s->chip_reward = add_button(s->body, "Premio: el alumno gana", 0, 100, 370, 52,
-                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    s->chip_charge = add_button(s->body, "Cobro: el alumno paga", 382, 100, 370, 52,
-                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    lv_obj_t *const kind_chips[] = {s->chip_reward, s->chip_charge};
-    for (uint8_t i = 0; i < 2; ++i) {
-        lv_obj_set_style_border_width(kind_chips[i], 2, LV_PART_MAIN);
-        set_button_font(kind_chips[i], ui_title_font());
-        lv_obj_set_user_data(kind_chips[i], s);
-        lv_obj_add_event_cb(kind_chips[i], kind_event, LV_EVENT_CLICKED,
-                            reinterpret_cast<void *>(static_cast<intptr_t>(i + 1)));
-    }
+    refresh_name(s);
 
     lv_obj_t *time_caption = create_label(s->body, "Tiempo de la actividad", COLOR_MUTED);
-    lv_obj_set_pos(time_caption, 0, 162);
-    s->chip_untimed = add_button(s->body, "Sin tiempo", 0, 184, 160, 52,
+    lv_obj_set_pos(time_caption, 0, 180);
+    s->chip_untimed = add_button(s->body, "Sin tiempo", 0, 202, 160, 52,
                                  COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    s->chip_timed = add_button(s->body, "Con tiempo", 168, 184, 160, 52,
+    s->chip_timed = add_button(s->body, "Con tiempo", 168, 202, 160, 52,
                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
     lv_obj_set_style_border_width(s->chip_untimed, 2, LV_PART_MAIN);
     lv_obj_set_style_border_width(s->chip_timed, 2, LV_PART_MAIN);
@@ -348,7 +412,7 @@ void build_step1(WizState *s)
     const Step steps[] = {{&s->minus_jump, "-5", 344, -MINUTE_JUMP}, {&s->minus, "-1", 414, -1},
                           {&s->plus, "+1", 614, 1}, {&s->plus_jump, "+5", 684, MINUTE_JUMP}};
     for (const Step &step : steps) {
-        lv_obj_t *button = add_button(s->body, step.text, step.x, 184, 64, 52,
+        lv_obj_t *button = add_button(s->body, step.text, step.x, 202, 64, 52,
                                       COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
         set_button_font(button, ui_title_font());
         lv_obj_set_style_border_width(button, 1, LV_PART_MAIN);
@@ -359,7 +423,7 @@ void build_step1(WizState *s)
     }
 
     s->minutes_panel = create_panel(s->body, 124, 52);
-    lv_obj_set_pos(s->minutes_panel, 484, 184);
+    lv_obj_set_pos(s->minutes_panel, 484, 202);
     lv_obj_set_style_pad_all(s->minutes_panel, 0, 0);
     lv_obj_set_style_radius(s->minutes_panel, 14, 0);
     s->minutes_number = create_label(s->minutes_panel, "20 min", COLOR_GOLD);
@@ -367,13 +431,174 @@ void build_step1(WizState *s)
     lv_obj_center(s->minutes_number);
     lv_obj_t *hint = create_label(s->body,
         "Al terminar el tiempo recibes un aviso; t\xC3\xBA decides cu\xC3\xA1ndo finalizarla.", COLOR_MUTED);
-    lv_obj_set_pos(hint, 0, 248);
+    lv_obj_set_pos(hint, 0, 264);
 
     refresh_time(s);
-    refresh_kind(s);
 }
 
-// ---- Step 2 ----
+// ---- Paso 1: asignatura (3 por pagina; se desliza o se usan las flechas) ----
+uint8_t subject_pages(const WizState *s)
+{
+    const uint8_t pages = static_cast<uint8_t>((s->info.subject_count + SUBJECTS_PER_PAGE - 1) / SUBJECTS_PER_PAGE);
+    return pages == 0 ? 1 : pages;
+}
+
+void refresh_subject_pager(WizState *s)
+{
+    const uint8_t pages = subject_pages(s);
+    char text[16];
+    lv_snprintf(text, sizeof(text), "%u / %u", static_cast<unsigned>(s->subject_page + 1), static_cast<unsigned>(pages));
+    lv_label_set_text(s->page_label, text);
+    set_enabled(s->page_prev, s->subject_page > 0);
+    set_enabled(s->page_next, s->subject_page + 1 < pages);
+}
+
+void subject_scroll_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_SCROLL_END) return;
+    auto *s = static_cast<WizState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->subj_scroll == nullptr || s->page_label == nullptr) return;
+    int page = (lv_obj_get_scroll_x(s->subj_scroll) + SUBJECT_PAGE_W / 2) / SUBJECT_PAGE_W;
+    if (page < 0) page = 0;
+    if (page >= subject_pages(s)) page = subject_pages(s) - 1;
+    s->subject_page = static_cast<uint8_t>(page);
+    refresh_subject_pager(s);
+}
+
+void subject_arrow_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_obj_get_user_data(static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    if (s == nullptr || s->subj_scroll == nullptr) return;
+    const intptr_t delta = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    int page = static_cast<int>(s->subject_page) + static_cast<int>(delta);
+    if (page < 0 || page >= subject_pages(s)) return;
+    s->subject_page = static_cast<uint8_t>(page);
+    lv_obj_scroll_to_x(s->subj_scroll, static_cast<lv_coord_t>(page * SUBJECT_PAGE_W), LV_ANIM_ON);
+    refresh_subject_pager(s);
+}
+
+void subject_card_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_obj_get_user_data(static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    if (s == nullptr || s->overlay != nullptr) return;
+    const intptr_t index = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    if (index < 0 || index >= s->info.subject_count) return;
+    // Solo se marca (o se desmarca al tocarla otra vez); se avanza con "Siguiente".
+    s->subject = s->subject == static_cast<int16_t>(index) ? static_cast<int16_t>(-1) : static_cast<int16_t>(index);
+    show_step(s);  // vuelve a dibujar con la marca y conserva la pagina
+}
+
+void first_letter(const char *name, char (&out)[5])
+{
+    out[0] = '\0';
+    if (name == nullptr || name[0] == '\0') return;
+    const unsigned char c = static_cast<unsigned char>(name[0]);
+    size_t length = c < 0x80 ? 1 : ((c >> 5) == 6 ? 2 : ((c >> 4) == 14 ? 3 : 4));
+    size_t i = 0;
+    for (; i < length && name[i] != '\0'; ++i) out[i] = name[i];
+    out[i] = '\0';
+    if (out[0] >= 'a' && out[0] <= 'z') out[0] = static_cast<char>(out[0] - 'a' + 'A');
+}
+
+void build_step_subject(WizState *s)
+{
+    if (s->info.subject_count == 0) {
+        lv_obj_t *empty = create_label(s->body, "A\xC3\xBAn no hay asignaturas. Cr\xC3\xA9" "alas primero en Evaluaci\xC3\xB3n.",
+                                       COLOR_MUTED);
+        lv_obj_set_width(empty, 740);
+        lv_obj_set_style_text_font(empty, ui_title_font(), 0);
+        lv_obj_set_pos(empty, 0, 90);
+        return;
+    }
+    const uint8_t pages = subject_pages(s);
+    s->subj_scroll = lv_obj_create(s->body);
+    lv_obj_remove_style_all(s->subj_scroll);
+    lv_obj_set_size(s->subj_scroll, SUBJECT_PAGE_W, 226);
+    lv_obj_set_pos(s->subj_scroll, 0, 0);
+    lv_obj_set_scroll_dir(s->subj_scroll, LV_DIR_HOR);
+    lv_obj_set_scrollbar_mode(s->subj_scroll, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_scroll_snap_x(s->subj_scroll, LV_SCROLL_SNAP_START);
+    for (uint8_t p = 0; p < pages; ++p) {
+        lv_obj_t *page = lv_obj_create(s->subj_scroll);
+        lv_obj_remove_style_all(page);
+        lv_obj_set_size(page, SUBJECT_PAGE_W, 226);
+        lv_obj_set_pos(page, static_cast<lv_coord_t>(p * SUBJECT_PAGE_W), 0);
+        lv_obj_clear_flag(page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_flag(page, LV_OBJ_FLAG_SNAPPABLE);
+        for (uint8_t slot = 0; slot < SUBJECTS_PER_PAGE; ++slot) {
+            const uint16_t index = static_cast<uint16_t>(p * SUBJECTS_PER_PAGE + slot);
+            if (index >= s->info.subject_count) break;
+            const TeacherActivityWizardSubject &subject = s->info.subjects[index];
+            const EvalColor &color = subject_color(s, index);
+            const bool on = s->subject == static_cast<int16_t>(index);
+            lv_obj_t *card = create_panel(page, 240, 214);
+            lv_obj_set_pos(card, static_cast<lv_coord_t>(slot * 256), 6);
+            lv_obj_set_style_pad_all(card, 0, 0);
+            lv_obj_set_style_radius(card, 20, 0);
+            const bool filled = g_style;  // Diseno B: tarjeta rellena con el color de la asignatura
+            lv_obj_set_style_border_width(card, on ? 4 : (filled ? 0 : 1), 0);
+            lv_obj_set_style_border_color(card, lv_color_hex(filled ? (on ? 0xFFFFFFU : color.vivid)
+                                                                   : (on ? color.vivid : static_cast<uint32_t>(COLOR_BORDER))), 0);
+            if (filled) {
+                lv_obj_set_style_bg_color(card, lv_color_hex(color.vivid), 0);
+                lv_obj_set_style_bg_opa(card, LV_OPA_COVER, 0);
+            }
+            lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+            lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+            lv_obj_set_user_data(card, s);
+            lv_obj_add_event_cb(card, subject_card_event, LV_EVENT_CLICKED,
+                                reinterpret_cast<void *>(static_cast<intptr_t>(index)));
+            lv_obj_t *badge = add_circle(card, 68, filled ? color.on_vivid : color.vivid, filled ? color.on_vivid : color.vivid);
+            lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 18);
+            char letter[5];
+            first_letter(subject.name, letter);
+            lv_obj_t *mark = create_label(badge, letter, filled ? color.vivid : color.on_vivid);
+            lv_obj_set_style_text_font(mark, ui_large_font(), 0);
+            lv_obj_center(mark);
+            lv_obj_t *name = create_label(card, subject.name != nullptr ? subject.name : "", filled ? color.on_vivid : COLOR_TEXT);
+            lv_obj_set_style_text_font(name, ui_title_font(), 0);
+            lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
+            lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+            lv_obj_set_size(name, 208, 64);
+            lv_obj_align(name, LV_ALIGN_TOP_MID, 0, 96);
+            char next[40];
+            lv_snprintf(next, sizeof(next), "Siguiente: actividad %u", static_cast<unsigned>(subject.next_number));
+            lv_obj_t *sub = create_label(card, next, filled ? color.on_vivid : COLOR_MUTED);
+            set_single_line_label(sub, 216);
+            lv_obj_set_style_text_align(sub, LV_TEXT_ALIGN_CENTER, 0);
+            lv_obj_align(sub, LV_ALIGN_BOTTOM_MID, 0, -14);
+            if (on) {
+                lv_obj_t *tick = create_label(card, LV_SYMBOL_OK, filled ? color.on_vivid : color.vivid);
+                lv_obj_set_style_text_font(tick, &lv_font_montserrat_26, 0);
+                lv_obj_align(tick, LV_ALIGN_TOP_RIGHT, -12, 8);
+            }
+        }
+    }
+    lv_obj_add_event_cb(s->subj_scroll, subject_scroll_event, LV_EVENT_SCROLL_END, s);
+
+    s->page_prev = add_button(s->body, LV_SYMBOL_LEFT, 296, 240, 56, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    style_pager_button(s->page_prev);
+    set_button_font(s->page_prev, &lv_font_montserrat_26);
+    s->page_label = create_label(s->body, "1 / 1", COLOR_MUTED);
+    set_single_line_label(s->page_label, 64);
+    lv_obj_set_style_text_align(s->page_label, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_pos(s->page_label, 360, 250);
+    s->page_next = add_button(s->body, LV_SYMBOL_RIGHT, 432, 240, 56, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    style_pager_button(s->page_next);
+    set_button_font(s->page_next, &lv_font_montserrat_26);
+    lv_obj_set_user_data(s->page_prev, s);
+    lv_obj_set_user_data(s->page_next, s);
+    lv_obj_add_event_cb(s->page_prev, subject_arrow_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(-1));
+    lv_obj_add_event_cb(s->page_next, subject_arrow_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
+    if (s->subject_page >= pages) s->subject_page = static_cast<uint8_t>(pages - 1);
+    lv_obj_update_layout(s->subj_scroll);
+    lv_obj_scroll_to_x(s->subj_scroll, static_cast<lv_coord_t>(s->subject_page * SUBJECT_PAGE_W), LV_ANIM_OFF);
+    refresh_subject_pager(s);
+}
+
+// ---- Paso 3: alumnos (por grado o personalizado) ----
 void style_cell(WizState *s, uint8_t slot, bool on)
 {
     lv_obj_set_style_bg_color(s->cell[slot], lv_color_hex(on ? COLOR_GREEN_PALE : COLOR_SURFACE), 0);
@@ -405,9 +630,9 @@ void build_grid(WizState *s)
         if (index >= s->student_total) break;
         const TeacherActivityWizardStudent &student = s->info.students[index];
 
-        lv_obj_t *cell = create_panel(s->grid, 176, 112);
+        lv_obj_t *cell = create_panel(s->grid, 176, 100);
         lv_obj_set_pos(cell, static_cast<lv_coord_t>((slot % 4) * 192),
-                       static_cast<lv_coord_t>((slot / 4) * 124));
+                       static_cast<lv_coord_t>((slot / 4) * 112));
         lv_obj_set_style_pad_all(cell, 0, 0);
         lv_obj_set_style_radius(cell, 16, 0);
         lv_obj_add_flag(cell, LV_OBJ_FLAG_CLICKABLE);
@@ -416,22 +641,22 @@ void build_grid(WizState *s)
                             reinterpret_cast<void *>(static_cast<intptr_t>(slot)));
         s->cell[slot] = cell;
 
-        lv_obj_t *avatar = add_circle(cell, 52, COLOR_BLUE_PALE, COLOR_BLUE);
-        lv_obj_align(avatar, LV_ALIGN_TOP_MID, 0, 10);
+        lv_obj_t *avatar = add_circle(cell, 44, COLOR_BLUE_PALE, COLOR_BLUE);
+        lv_obj_align(avatar, LV_ALIGN_TOP_MID, 0, 6);
         lv_obj_t *initials = create_label(avatar, student.initials != nullptr ? student.initials : "", COLOR_TEXT);
-        lv_obj_set_style_text_font(initials, ui_title_font(), 0);
+        lv_obj_set_style_text_font(initials, ui_body_font(), 0);
         lv_obj_center(initials);
 
         lv_obj_t *name = create_label(cell, student.name != nullptr ? student.name : "", COLOR_TEXT);
         lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);
         set_name_label(name, student.name, 160, 40);
-        lv_obj_align(name, LV_ALIGN_BOTTOM_MID, 0, -6);
+        lv_obj_align(name, LV_ALIGN_BOTTOM_MID, 0, -4);
 
         // Casilla en la esquina superior derecha.
         lv_obj_t *box = lv_obj_create(cell);
         lv_obj_remove_style_all(box);
-        lv_obj_set_size(box, 28, 28);
-        lv_obj_align(box, LV_ALIGN_TOP_RIGHT, -8, 8);
+        lv_obj_set_size(box, 26, 26);
+        lv_obj_align(box, LV_ALIGN_TOP_RIGHT, -8, 6);
         lv_obj_set_style_radius(box, 8, 0);
         lv_obj_set_style_bg_color(box, lv_color_hex(COLOR_BACKGROUND), 0);
         lv_obj_set_style_bg_opa(box, LV_OPA_COVER, 0);
@@ -493,48 +718,149 @@ void wizard_page_event(lv_event_t *event)
     build_grid(s);
 }
 
-void build_step2(WizState *s)
+// Por grado: una tarjeta por grado que selecciona o quita a todo el grupo.
+void count_grade(const WizState *s, uint8_t grade, uint16_t &total, uint16_t &chosen)
 {
-    s->counter = create_label(s->body, "", COLOR_TEXT);
-    lv_obj_set_style_text_font(s->counter, ui_title_font(), 0);
-    set_single_line_label(s->counter, 330);
-    lv_obj_set_pos(s->counter, 0, 6);
+    total = chosen = 0;
+    for (uint8_t i = 0; i < s->student_total; ++i) {
+        if (s->info.students[i].grade != grade) continue;
+        ++total;
+        if (s->selected[i] != 0) ++chosen;
+    }
+}
 
-    s->page_prev = add_button(s->body, LV_SYMBOL_LEFT, 336, 0, 56, 40,
-                              COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    style_pager_button(s->page_prev);
-    set_button_font(s->page_prev, &lv_font_montserrat_26);
-    s->page_label = create_label(s->body, "1 / 1", COLOR_MUTED);
-    set_single_line_label(s->page_label, 64);
-    lv_obj_set_style_text_align(s->page_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(s->page_label, 396, 10);
-    s->page_next = add_button(s->body, LV_SYMBOL_RIGHT, 464, 0, 56, 40,
-                              COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    style_pager_button(s->page_next);
-    set_button_font(s->page_next, &lv_font_montserrat_26);
-    lv_obj_set_user_data(s->page_prev, s);
-    lv_obj_set_user_data(s->page_next, s);
-    lv_obj_add_event_cb(s->page_prev, wizard_page_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(-1));
-    lv_obj_add_event_cb(s->page_next, wizard_page_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
+void grade_card_event(lv_event_t *event);
 
-    lv_obj_t *all = add_button(s->body, "Todos", 532, 0, 104, 40, BLUE_SOLID, BLUE_PRESSED);
-    lv_obj_t *none = add_button(s->body, "Ninguno", 648, 0, 104, 40, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
-    lv_obj_set_user_data(all, s);
-    lv_obj_set_user_data(none, s);
-    lv_obj_add_event_cb(all, select_all_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
-    lv_obj_add_event_cb(none, select_all_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(0));
+void build_grade_cards(WizState *s)
+{
+    lv_obj_clean(s->grid);
+    for (uint8_t i = 0; i < s->grade_total; ++i) {
+        uint16_t total = 0, chosen = 0;
+        count_grade(s, s->grades[i], total, chosen);
+        const bool all = total > 0 && chosen == total;
+        const bool part = chosen > 0 && !all;
+        lv_obj_t *card = create_panel(s->grid, 240, 100);
+        lv_obj_set_pos(card, static_cast<lv_coord_t>((i % 3) * 256), static_cast<lv_coord_t>((i / 3) * 112));
+        lv_obj_set_style_pad_all(card, 0, 0);
+        lv_obj_set_style_radius(card, 18, 0);
+        const bool solid = g_style && all;  // Diseno B: el grado completo se rellena de verde
+        lv_obj_set_style_bg_color(card, lv_color_hex(solid ? 0x15803DU : (all ? COLOR_GREEN_PALE : COLOR_SURFACE)), 0);
+        lv_obj_set_style_border_width(card, all || part ? 3 : 1, 0);
+        lv_obj_set_style_border_color(card, lv_color_hex(all ? COLOR_GREEN : (part ? COLOR_GOLD : COLOR_BORDER)), 0);
+        lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_set_user_data(card, s);
+        lv_obj_add_event_cb(card, grade_card_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(i)));
+        char text[48];
+        lv_snprintf(text, sizeof(text), "%u.\xC2\xBA grado", static_cast<unsigned>(s->grades[i]));
+        lv_obj_t *title = create_label(card, text, solid ? 0xFFFFFFU : COLOR_TEXT);
+        lv_obj_set_style_text_font(title, ui_title_font(), 0);
+        set_single_line_label(title, 170);
+        lv_obj_set_pos(title, 18, 14);
+        if (part) lv_snprintf(text, sizeof(text), "%u de %u alumnos", static_cast<unsigned>(chosen), static_cast<unsigned>(total));
+        else lv_snprintf(text, sizeof(text), "%u alumnos", static_cast<unsigned>(total));
+        lv_obj_t *detail = create_label(card, text, solid ? 0xFFFFFFU : (part ? COLOR_GOLD : COLOR_MUTED));
+        set_single_line_label(detail, 210);
+        lv_obj_set_pos(detail, 18, 58);
+        if (all) {
+            lv_obj_t *tick = create_label(card, LV_SYMBOL_OK, solid ? 0xFFFFFFU : COLOR_GREEN);
+            lv_obj_set_style_text_font(tick, &lv_font_montserrat_26, 0);
+            lv_obj_align(tick, LV_ALIGN_TOP_RIGHT, -14, 12);
+        }
+    }
+}
 
-    s->grid = lv_obj_create(s->body);
-    lv_obj_remove_style_all(s->grid);
-    lv_obj_set_size(s->grid, 752, 236);
-    lv_obj_set_pos(s->grid, 0, 52);
-    lv_obj_clear_flag(s->grid, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
-
-    build_grid(s);
+void grade_card_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_obj_get_user_data(static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    if (s == nullptr) return;
+    const intptr_t index = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
+    if (index < 0 || index >= s->grade_total) return;
+    const uint8_t grade = s->grades[index];
+    uint16_t total = 0, chosen = 0;
+    count_grade(s, grade, total, chosen);
+    const uint8_t value = (total > 0 && chosen == total) ? 0 : 1;  // completo: quitar; si no: seleccionar todo el grado
+    for (uint8_t i = 0; i < s->student_total; ++i)
+        if (s->info.students[i].grade == grade) s->selected[i] = value;
+    build_grade_cards(s);
     refresh_counter(s);
 }
 
-// ---- Step 3 ----
+void refresh_mode(WizState *s)
+{
+    lv_obj_t *const chips[] = {s->mode_grade, s->mode_custom};
+    for (uint8_t i = 0; i < 2; ++i) {
+        const bool active = (i == 0) == s->by_grade;
+        lv_obj_set_style_bg_color(chips[i], lv_color_hex(active ? BLUE_SOLID : COLOR_BUTTON_SECONDARY), LV_PART_MAIN);
+        lv_obj_set_style_border_color(chips[i], lv_color_hex(active ? COLOR_BLUE : COLOR_BORDER), LV_PART_MAIN);
+    }
+}
+
+void mode_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_obj_get_user_data(static_cast<lv_obj_t *>(lv_event_get_target(event))));
+    if (s == nullptr) return;
+    const bool by_grade = reinterpret_cast<intptr_t>(lv_event_get_user_data(event)) != 0;
+    if (by_grade == s->by_grade || (by_grade && s->grade_total == 0)) return;
+    s->by_grade = by_grade;
+    show_step(s);
+}
+
+void build_step_students(WizState *s)
+{
+    if (s->grade_total == 0) s->by_grade = false;  // sin grados en los datos solo se puede personalizar
+    s->mode_grade = add_button(s->body, "Por grado", 0, 0, 130, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    s->mode_custom = add_button(s->body, "Personalizado", 138, 0, 172, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    lv_obj_t *const chips[] = {s->mode_grade, s->mode_custom};
+    for (uint8_t i = 0; i < 2; ++i) {
+        lv_obj_set_style_border_width(chips[i], 2, LV_PART_MAIN);
+        lv_obj_set_user_data(chips[i], s);
+        lv_obj_add_event_cb(chips[i], mode_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(static_cast<intptr_t>(i == 0)));
+    }
+    set_enabled(s->mode_grade, s->grade_total > 0);
+    refresh_mode(s);
+
+    s->grid = lv_obj_create(s->body);
+    lv_obj_remove_style_all(s->grid);
+    lv_obj_set_size(s->grid, 752, 212);
+    lv_obj_set_pos(s->grid, 0, 52);
+    lv_obj_clear_flag(s->grid, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+
+    s->counter = create_label(s->body, "", COLOR_TEXT);
+    set_single_line_label(s->counter, 500);
+    lv_obj_set_pos(s->counter, 0, 270);
+
+    if (s->by_grade) {
+        build_grade_cards(s);
+    } else {
+        s->page_prev = add_button(s->body, LV_SYMBOL_LEFT, 320, 0, 56, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+        style_pager_button(s->page_prev);
+        set_button_font(s->page_prev, &lv_font_montserrat_26);
+        s->page_label = create_label(s->body, "1 / 1", COLOR_MUTED);
+        set_single_line_label(s->page_label, 64);
+        lv_obj_set_style_text_align(s->page_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_set_pos(s->page_label, 380, 10);
+        s->page_next = add_button(s->body, LV_SYMBOL_RIGHT, 448, 0, 56, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+        style_pager_button(s->page_next);
+        set_button_font(s->page_next, &lv_font_montserrat_26);
+        lv_obj_set_user_data(s->page_prev, s);
+        lv_obj_set_user_data(s->page_next, s);
+        lv_obj_add_event_cb(s->page_prev, wizard_page_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(-1));
+        lv_obj_add_event_cb(s->page_next, wizard_page_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
+        lv_obj_t *all = add_button(s->body, "Todos", 516, 0, 112, 40, BLUE_SOLID, BLUE_PRESSED);
+        lv_obj_t *none = add_button(s->body, "Ninguno", 636, 0, 116, 40, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+        lv_obj_set_user_data(all, s);
+        lv_obj_set_user_data(none, s);
+        lv_obj_add_event_cb(all, select_all_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(1));
+        lv_obj_add_event_cb(none, select_all_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(0));
+        build_grid(s);
+    }
+    refresh_counter(s);
+}
+
+// ---- Step 4: monto ----
 void refresh_amount(WizState *s)
 {
     const uint32_t amount = amount_of(s);
@@ -542,11 +868,11 @@ void refresh_amount(WizState *s)
     lv_label_set_text(s->pad_display, s->digits[0] == '\0' ? "0" : s->digits);
     lv_obj_set_style_text_color(s->pad_display,
         lv_color_hex(s->digits[0] == '\0' ? COLOR_MUTED : COLOR_TEXT), 0);
-    char text[40];
+    char text[96];
     lv_snprintf(text, sizeof(text), "%u \xC3\x81" "ureos", static_cast<unsigned>(amount));
-    lv_label_set_text(s->sum_amount, text);
+    if (s->sum_amount != nullptr) lv_label_set_text(s->sum_amount, text);
     lv_snprintf(text, sizeof(text), "%u \xC3\x81" "ureos", static_cast<unsigned>(amount * count));
-    lv_label_set_text(s->sum_total, text);
+    if (s->sum_total != nullptr) lv_label_set_text(s->sum_total, text);
     update_nav(s);
 }
 
@@ -570,35 +896,37 @@ void pad_key_event(lv_event_t *event)
 lv_obj_t *add_summary_row(lv_obj_t *panel, const char *caption, const char *value,
                           uint8_t row, uint32_t value_color)
 {
+    lv_obj_update_layout(panel);  // el ancho aun no esta calculado al crear el panel
+    const lv_coord_t width = lv_obj_get_width(panel) > 130 ? lv_obj_get_width(panel) : 272;
     lv_obj_t *left = create_label(panel, caption, COLOR_MUTED);
-    set_single_line_label(left, 110);
-    lv_obj_set_pos(left, 14, static_cast<lv_coord_t>(10 + row * 30));
+    set_single_line_label(left, 100);
+    lv_obj_set_pos(left, 12, static_cast<lv_coord_t>(8 + row * 25));
     lv_obj_t *right = create_label(panel, value, value_color);
-    set_single_line_label(right, 206);
+    set_single_line_label(right, static_cast<lv_coord_t>(width - 124));
     lv_obj_set_style_text_align(right, LV_TEXT_ALIGN_RIGHT, 0);
-    lv_obj_set_pos(right, 132, static_cast<lv_coord_t>(10 + row * 30));
+    lv_obj_set_pos(right, 112, static_cast<lv_coord_t>(8 + row * 25));
     return right;
 }
 
-void build_step3(WizState *s)
+void build_step_amount(WizState *s)
 {
     static const char *const KEY_TEXT[12] = {"1", "2", "3", "4", "5", "6", "7", "8", "9",
                                              "Borrar", "0", "Limpiar"};
     static const intptr_t KEY_CODE[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 0, 11};
     for (int i = 0; i < 12; ++i) {
         lv_obj_t *key = add_button(s->body, KEY_TEXT[i],
-                                   static_cast<lv_coord_t>((i % 3) * 128),
-                                   static_cast<lv_coord_t>((i / 3) * 62), 120, 56,
+                                   static_cast<lv_coord_t>((i % 3) * 156),
+                                   static_cast<lv_coord_t>((i / 3) * 70), 148, 64,
                                    COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+        set_button_font(key, ui_title_font());
         lv_obj_set_user_data(key, s);
         lv_obj_add_event_cb(key, pad_key_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(KEY_CODE[i]));
     }
-
-    lv_obj_t *caption = create_label(s->body, s->kind == Kind::REWARD ? "Cada alumno gana"
-                                                                      : "Cada alumno paga", COLOR_MUTED);
-    lv_obj_set_pos(caption, 400, 0);
-    lv_obj_t *display = create_panel(s->body, 352, 70);
-    lv_obj_set_pos(display, 400, 22);
+    lv_obj_t *caption = create_label(s->body, "Cada alumno gana", COLOR_MUTED);
+    set_single_line_label(caption, 272);
+    lv_obj_set_pos(caption, 484, 0);
+    lv_obj_t *display = create_panel(s->body, 272, 80);
+    lv_obj_set_pos(display, 480, 22);
     lv_obj_set_style_pad_all(display, 0, 0);
     lv_obj_set_style_radius(display, 14, 0);
     lv_obj_set_style_border_color(display, lv_color_hex(COLOR_GOLD), 0);
@@ -607,13 +935,13 @@ void build_step3(WizState *s)
     lv_obj_set_style_text_font(s->pad_display, &lv_font_montserrat_48, 0);
     lv_obj_center(s->pad_display);
 
-    lv_obj_t *summary = create_panel(s->body, 352, 166);
-    lv_obj_set_pos(summary, 400, 104);
+    lv_obj_t *summary = create_panel(s->body, 272, 150);
+    lv_obj_set_pos(summary, 480, 112);
     lv_obj_set_style_pad_all(summary, 0, 0);
     lv_obj_set_style_radius(summary, 14, 0);
-
-    char text[40];
-    add_summary_row(summary, "Actividad", activity_name(s), 0, COLOR_TEXT);
+    char text[64];
+    title_text(s, text, sizeof(text));
+    add_summary_row(summary, "Actividad", text, 0, COLOR_TEXT);
     lv_snprintf(text, sizeof(text), "%u", static_cast<unsigned>(selected_count(s)));
     add_summary_row(summary, "Alumnos", text, 1, COLOR_TEXT);
     if (s->timed) lv_snprintf(text, sizeof(text), "%u min", static_cast<unsigned>(s->minutes));
@@ -621,7 +949,6 @@ void build_step3(WizState *s)
     add_summary_row(summary, "Tiempo", text, 2, COLOR_TEXT);
     s->sum_amount = add_summary_row(summary, "Por alumno", "0", 3, COLOR_GOLD);
     s->sum_total = add_summary_row(summary, "Total", "0", 4, COLOR_GREEN);
-
     refresh_amount(s);
 }
 
@@ -629,17 +956,20 @@ void build_step3(WizState *s)
 void show_step(WizState *s)
 {
     lv_obj_clean(s->body);
+    s->subj_scroll = nullptr;
     s->chip_untimed = s->chip_timed = s->minus = s->plus = nullptr;
     s->minus_jump = s->plus_jump = nullptr;
-    s->name_label = s->chip_reward = s->chip_charge = nullptr;
+    s->name_label = s->name_clear = nullptr;
     s->minutes_panel = s->minutes_number = nullptr;
+    s->mode_grade = s->mode_custom = nullptr;
     s->grid = s->counter = s->page_label = s->page_prev = s->page_next = nullptr;
     s->pad_display = s->sum_amount = s->sum_total = nullptr;
     for (uint8_t i = 0; i < CELLS_PER_PAGE; ++i) { s->cell[i] = nullptr; s->mark[i] = nullptr; }
     build_indicator(s);
-    if (s->step == 1) build_step1(s);
-    else if (s->step == 2) build_step2(s);
-    else build_step3(s);
+    if (s->step == 1) build_step_subject(s);
+    else if (s->step == 2) build_step_details(s);
+    else if (s->step == 3) build_step_students(s);
+    else build_step_amount(s);
     update_nav(s);
 }
 
@@ -699,14 +1029,22 @@ void next_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<WizState *>(lv_event_get_user_data(event));
     if (s == nullptr || s->overlay != nullptr) return;
-    if (s->step < 3) {
+    if (s->step < 4) {
+        if (s->step == 1 && (s->subject < 0 || s->subject >= s->info.subject_count)) return;
         ++s->step;
         show_step(s);
-    } else if (amount_of(s) > 0 && selected_count(s) > 0 && s->kind != Kind::NONE) {
+    } else if (amount_of(s) > 0 && selected_count(s) > 0 && s->kind != Kind::NONE
+               && s->subject >= 0 && s->subject < s->info.subject_count) {
         if (s->actions.save != nullptr) {
-            TeacherActivityWizardDraft draft = {activity_name(s), s->kind == Kind::REWARD,
-                                                static_cast<uint16_t>(s->timed ? s->minutes : 0),
-                                                amount_of(s), 0};
+            const TeacherActivityWizardSubject &subject = s->info.subjects[s->subject];
+            TeacherActivityWizardDraft draft = {};
+            draft.name = s->name;
+            draft.subject = static_cast<uint8_t>(s->subject);
+            draft.number = subject.next_number;
+            draft.reward = s->kind == Kind::REWARD;
+            draft.minutes = static_cast<uint16_t>(s->timed ? s->minutes : 0);
+            draft.amount = amount_of(s);
+            draft.field = subject.field;
             for (uint8_t i = 0; i < s->student_total; ++i)
                 if (s->selected[i] != 0) draft.selected |= 1ULL << i;
             if (!s->actions.save(draft, s->actions.context)) return;
@@ -755,9 +1093,16 @@ lv_obj_t *create_teacher_activity_wizard_screen(lv_obj_t *screen,
     if (memory == nullptr) return screen;
     auto *s = new (memory) WizState();
     s->info = info;
+    if (s->info.subjects == nullptr) s->info.subject_count = 0;
     s->actions = actions;
     s->student_total = info.students == nullptr ? 0
         : static_cast<uint8_t>(info.student_count > MAX_STUDENTS ? MAX_STUDENTS : info.student_count);
+    bool present[MAX_GRADES + 1] = {false};
+    for (uint8_t i = 0; i < s->student_total; ++i)
+        if (info.students[i].grade >= 1 && info.students[i].grade <= MAX_GRADES) present[info.students[i].grade] = true;
+    for (uint8_t g = 1; g <= MAX_GRADES; ++g)
+        if (present[g]) s->grades[s->grade_total++] = g;
+    s->by_grade = s->grade_total > 0;
     s->minutes = info.default_minutes < MIN_MINUTES ? 20
         : (info.default_minutes > MAX_MINUTES ? MAX_MINUTES : info.default_minutes);
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);

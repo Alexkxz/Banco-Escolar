@@ -15,6 +15,7 @@ enum class TeacherHomeAction : uint8_t {
     SETTINGS,
     NOTIFICATIONS,
     DEV_TOOLS,
+    EVALUATION,
     EDIT_DATA,
     LOGOUT
 };

@@ -79,7 +79,7 @@ export function StudentProfilePage({ dataService = demoPanelService, decoder }: 
   const confirmAdjustment = async () => {
     if (!draft || !preview || balance.status !== 'ready' || !balance.account || busy) return
     const operation = dataService as PanelDataService & { adjustDemoAccount?: (input: DemoAccountAdjustment) => Promise<{ account: StudentAccount; movement: { timestamp: number } }> }
-    if (!operation.adjustDemoAccount) { setOperationError('Los ajustes están disponibles solo en el servicio de demostración.'); return }
+    if (!operation.adjustDemoAccount) { setOperationError('Los ajustes están disponibles solo en el servicio local.'); return }
     setBusy(true); setOperationError(''); setNotice('')
     try {
       const value = await operation.adjustDemoAccount({ studentId: id, operation: draft.operation, amount: Number(draft.amount), reason: draft.reason, expectedBalance: preview.expectedBalance, confirmationId: preview.confirmationId, relatedSchoolRecordId: schoolRecordReference })
@@ -96,28 +96,28 @@ export function StudentProfilePage({ dataService = demoPanelService, decoder }: 
   const cancelAdjustment = () => { setDraft(null); setPreview(null); setAmountError(''); setOperationError(''); setNotice('') }
 
   return <>
-    <PageHeader eyebrow="GESTIÓN · SOLO LECTURA" title="Perfil del alumno" description="Perfil individual ficticio del entorno de demostración." />
+    <PageHeader eyebrow="GESTIÓN · SOLO LECTURA" title="Perfil del alumno" description="Perfil individual." />
     {state.status === 'loading' && <Card className="directory-state" role="status"><span className="status-dot" />Cargando perfil…</Card>}
     {state.status === 'error' && <Card className="directory-state directory-error" role="alert"><div><strong>No se pudo consultar el perfil.</strong><p>La consulta falló; el alumno no se considera inexistente.</p></div><Button variant="primary" onClick={() => setAttempt((value) => value + 1)}>Reintentar</Button></Card>}
-    {state.status === 'ready' && state.empty && <Card><EmptyState title="No hay alumnos en el conjunto de demostración" description="La consulta terminó correctamente, pero la colección está vacía." action={<Link className="button button-secondary" to="/alumnos">Regresar al directorio</Link>} /></Card>}
-    {state.status === 'ready' && !state.empty && !state.entry && <Card className="profile-missing"><EmptyState title="Alumno inexistente" description="No se encontró un perfil con ese ID en el conjunto de demostración." action={<Link className="button button-secondary" to="/alumnos"><ArrowLeft size={15} />Regresar al directorio</Link>} /></Card>}
+    {state.status === 'ready' && state.empty && <Card><EmptyState title="No hay alumnos registrados" description="La consulta terminó correctamente, pero la colección está vacía." action={<Link className="button button-secondary" to="/alumnos">Regresar al directorio</Link>} /></Card>}
+    {state.status === 'ready' && !state.empty && !state.entry && <Card className="profile-missing"><EmptyState title="Alumno inexistente" description="No se encontró un perfil con ese ID." action={<Link className="button button-secondary" to="/alumnos"><ArrowLeft size={15} />Regresar al directorio</Link>} /></Card>}
     {state.status === 'ready' && state.entry && <>
       <Link className="back-link" to="/alumnos"><ArrowLeft size={16} />Regresar al directorio</Link>
-      <Card className="student-profile-card"><div className="profile-identity"><StudentAvatar student={state.entry.student} size="large" /><div><span className="eyebrow">ID de demostración {state.entry.student.student_id}</span><h2>{state.entry.student.name}</h2><p>{state.entry.student.grade}° grado · Grupo {state.entry.student.group}</p><span className={`student-status ${state.entry.student.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}`}>{state.entry.student.status === 'ACTIVE' ? 'Activo' : 'Inactivo'}</span></div></div><div className="profile-details"><div><span>Situación de cuenta</span><strong>{state.entry.hasAccount ? 'Cuenta asignada' : 'Sin cuenta'}</strong></div><div><span>Fuente de datos</span><strong>Modo demostración</strong></div></div></Card>
+      <Card className="student-profile-card"><div className="profile-identity"><StudentAvatar student={state.entry.student} size="large" /><div><span className="eyebrow">ID {state.entry.student.student_id}</span><h2>{state.entry.student.name}</h2><p>{state.entry.student.grade}° grado{state.entry.student.group && ` · Grupo ${state.entry.student.group}`}</p><span className={`student-status ${state.entry.student.status === 'ACTIVE' ? 'is-active' : 'is-inactive'}`}>{state.entry.student.status === 'ACTIVE' ? 'Activo' : 'Inactivo'}</span></div></div><div className="profile-details"><div><span>Situación de cuenta</span><strong>{state.entry.hasAccount ? 'Cuenta asignada' : 'Sin cuenta'}</strong></div><div><span>Fuente de datos</span><strong>Datos locales</strong></div></div></Card>
       <div className="profile-sidecards-grid">
         <Card className="profile-image-card"><div className="section-header"><div><h2>Imagen del perfil</h2><p>La selección se asocia al ID del alumno, no al nombre ni a una tarjeta.</p></div><ImagePlus size={19} aria-hidden="true" /></div>
           <p className="image-memory-note">Imagen guardada localmente en este navegador y vinculada al ID del alumno. No se sincroniza con otras computadoras ni se envía a la terminal.</p>
           <div className="image-controls"><label className="button button-primary image-picker"><ImagePlus size={16} />Cargar imagen<input type="file" accept="image/png,image/jpeg" onChange={chooseImage} disabled={validating || photosStatus !== 'ready'} /></label>{photo && <Button onClick={() => { void removePhoto(id).then(() => setImageError('')).catch((error: unknown) => setImageError(error instanceof Error ? error.message : 'No se pudo quitar la imagen.')) }} disabled={photosStatus !== 'ready'}><Trash2 size={15} />Quitar imagen</Button>}{validating && <span role="status">Validando imagen…</span>}{photosStatus === 'loading' && <span role="status">Cargando imagen guardada…</span>}{photosStatus === 'error' && <span role="alert">No se pudieron cargar las imágenes locales; no se permiten cambios.</span>}</div>
           {photo && <p className="image-file-name">Vista previa local: {photo.fileName} · no sincronizada</p>}{imageError && <p className="image-error" role="alert">{imageError}</p>}
         </Card>
-        <Card className="profile-balance-card"><div className="section-header"><div><h2>Saldo de la cuenta</h2><p>Consulta y ajustes manuales de demostración</p></div><Wallet size={19} aria-hidden="true" /></div>
+        <Card className="profile-balance-card"><div className="section-header"><div><h2>Saldo de la cuenta</h2><p>Consulta y ajustes manuales</p></div><Wallet size={19} aria-hidden="true" /></div>
           {balance.status === 'loading' && <p className="balance-query-state" role="status">Consultando saldo…</p>}
           {balance.status === 'error' && <div className="balance-query-state" role="alert"><p>No se pudo consultar el saldo; no se considera cero.</p><Button variant="secondary" onClick={() => setBalanceAttempt((value) => value + 1)}>Reintentar consulta</Button></div>}
           {balance.status === 'ready' && !balance.account && <div className="profile-no-account"><strong>Sin cuenta</strong><p>No se creó una cuenta. Los ajustes no están disponibles.</p></div>}
           {balance.status === 'ready' && balance.account && <><div className="profile-balance-value"><span>Saldo actual</span><strong>{balance.account.balance.toLocaleString('es-MX')} <small>Áureos</small></strong></div>
             <div className="profile-balance-actions"><Button variant="primary" onClick={() => openAdjustment('ADD')}>Agregar Áureos</Button><Button onClick={() => openAdjustment('WITHDRAW')}>Retirar Áureos</Button><Link className="button button-secondary" to={`/cuentas/${id}`}>Ver cuenta</Link></div>
-            <p className="balance-memory-note">Los ajustes demo se guardan localmente en este navegador. No se sincronizan con otras computadoras ni se envían a la terminal.</p>
-            {schoolRecordReference && <p className="balance-memory-note">Este ajuste manual quedará vinculado al registro escolar demo {schoolRecordReference}.</p>}
+            <p className="balance-memory-note">Los ajustes se guardan localmente en este navegador. No se sincronizan con otras computadoras ni se envían a la terminal.</p>
+            {schoolRecordReference && <p className="balance-memory-note">Este ajuste manual quedará vinculado al registro escolar {schoolRecordReference}.</p>}
             {notice && <p className="adjustment-success" role="status">{notice}</p>}
             {draft && <form className="balance-adjustment-form" onSubmit={(event) => { event.preventDefault(); reviewAdjustment() }}>
               <h3>{draft.operation === 'ADD' ? 'Agregar Áureos' : 'Retirar Áureos'}</h3>
