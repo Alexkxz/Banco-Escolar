@@ -4,6 +4,9 @@
 #include <FS.h>
 #include <algorithm>
 #include <esp_heap_caps.h>
+#include <nvs.h>
+#include <nvs_flash.h>
+#include <Preferences.h>
 #include <string.h>
 #include <string>
 #include <vector>
@@ -12,6 +15,7 @@
 #include "bank_littlefs.h"
 #include "sd_manager.h"
 #include "storage_manager.h"
+#include "../services/notice_log.h"
 
 extern StorageManager storage_manager;
 
@@ -149,6 +153,135 @@ void rotate_old(bool verbose)
     }
 }
 
+// ---- Configuración (NVS) ----
+// Una línea por valor: espacio_de_nombres|clave|tipo|valor. Textos y bloques van en hexadecimal (así las
+// contraseñas Wi-Fi nunca quedan legibles en el log ni rompen el formato). Solo se escribe en la SD.
+void append_hex(std::string &out, const uint8_t *data, size_t length)
+{
+    static const char HEX_DIGITS[] = "0123456789ABCDEF";
+    for (size_t i = 0; i < length; ++i) { out += HEX_DIGITS[data[i] >> 4U]; out += HEX_DIGITS[data[i] & 15U]; }
+}
+
+// only_namespaces: lista separada por comas; nullptr = todos los espacios de nombres.
+bool export_nvs(std::string &out, const char *only_namespaces, int &lines)
+{
+    lines = 0;
+    nvs_iterator_t it = nullptr;
+    esp_err_t err = nvs_entry_find("nvs", nullptr, NVS_TYPE_ANY, &it);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return true;
+    if (err != ESP_OK) return false;
+    bool ok = true;
+    while (it != nullptr) {
+        nvs_entry_info_t info;
+        nvs_entry_info(it, &info);
+        bool wanted = only_namespaces == nullptr;
+        if (!wanted) {
+            const std::string list = std::string(",") + only_namespaces + ",";
+            wanted = list.find(std::string(",") + info.namespace_name + ",") != std::string::npos;
+        }
+        if (wanted) {
+            nvs_handle_t handle;
+            if (nvs_open(info.namespace_name, NVS_READONLY, &handle) == ESP_OK) {
+                char head[96];
+                snprintf(head, sizeof(head), "%s|%s|", info.namespace_name, info.key);
+                std::string line = head;
+                bool have = true;
+                char number[32];
+                switch (info.type) {
+                    case NVS_TYPE_U8:  { uint8_t v;  have = nvs_get_u8(handle, info.key, &v) == ESP_OK;  snprintf(number, sizeof(number), "u8|%u", v); line += number; break; }
+                    case NVS_TYPE_I8:  { int8_t v;   have = nvs_get_i8(handle, info.key, &v) == ESP_OK;  snprintf(number, sizeof(number), "i8|%d", v); line += number; break; }
+                    case NVS_TYPE_U16: { uint16_t v; have = nvs_get_u16(handle, info.key, &v) == ESP_OK; snprintf(number, sizeof(number), "u16|%u", v); line += number; break; }
+                    case NVS_TYPE_I16: { int16_t v;  have = nvs_get_i16(handle, info.key, &v) == ESP_OK; snprintf(number, sizeof(number), "i16|%d", v); line += number; break; }
+                    case NVS_TYPE_U32: { uint32_t v; have = nvs_get_u32(handle, info.key, &v) == ESP_OK; snprintf(number, sizeof(number), "u32|%lu", static_cast<unsigned long>(v)); line += number; break; }
+                    case NVS_TYPE_I32: { int32_t v;  have = nvs_get_i32(handle, info.key, &v) == ESP_OK; snprintf(number, sizeof(number), "i32|%ld", static_cast<long>(v)); line += number; break; }
+                    case NVS_TYPE_U64: { uint64_t v; have = nvs_get_u64(handle, info.key, &v) == ESP_OK; snprintf(number, sizeof(number), "u64|%llu", static_cast<unsigned long long>(v)); line += number; break; }
+                    case NVS_TYPE_I64: { int64_t v;  have = nvs_get_i64(handle, info.key, &v) == ESP_OK; snprintf(number, sizeof(number), "i64|%lld", static_cast<long long>(v)); line += number; break; }
+                    case NVS_TYPE_STR: {
+                        size_t length = 0;
+                        have = nvs_get_str(handle, info.key, nullptr, &length) == ESP_OK && length > 0 && length <= 1024;
+                        if (have) {
+                            std::vector<char> text(length);
+                            have = nvs_get_str(handle, info.key, text.data(), &length) == ESP_OK;
+                            if (have) { line += "str|"; append_hex(line, reinterpret_cast<const uint8_t *>(text.data()), length - 1); }
+                        }
+                        break;
+                    }
+                    case NVS_TYPE_BLOB: {
+                        size_t length = 0;
+                        have = nvs_get_blob(handle, info.key, nullptr, &length) == ESP_OK && length <= 4096;
+                        if (have) {
+                            std::vector<uint8_t> blob(length ? length : 1);
+                            have = nvs_get_blob(handle, info.key, blob.data(), &length) == ESP_OK;
+                            if (have) { line += "blob|"; append_hex(line, blob.data(), length); }
+                        }
+                        break;
+                    }
+                    default: have = false; break;
+                }
+                nvs_close(handle);
+                if (have) { out += line; out += '\n'; ++lines; }
+                else ok = false;
+            } else {
+                ok = false;
+            }
+        }
+        err = nvs_entry_next(&it);
+        if (err != ESP_OK) break;
+    }
+    nvs_release_iterator(it);
+    return ok;
+}
+
+// Agrega una sección "#FILE nombre largo crc\ndatos\n" al contenedor en construcción.
+bool append_section(uint8_t *buffer, size_t &size, const char *name, const uint8_t *data, size_t length)
+{
+    if (size + length + 160U > BACKUP_MAX_BYTES) return false;
+    char header[128];
+    const int header_len = snprintf(header, sizeof(header), "#FILE %s %lu %08lX\n", name,
+                                    static_cast<unsigned long>(length), static_cast<unsigned long>(crc32(data, length)));
+    memcpy(buffer + size, header, header_len);
+    size += static_cast<size_t>(header_len);
+    if (length) memcpy(buffer + size, data, length);
+    size += length;
+    buffer[size++] = '\n';
+    return true;
+}
+
+bool finish_container(uint8_t *buffer, size_t &size)
+{
+    char trailer[32];
+    const int len = snprintf(trailer, sizeof(trailer), "#END %08lX\n", static_cast<unsigned long>(crc32(buffer, size)));
+    memcpy(buffer + size, trailer, len);
+    size += static_cast<size_t>(len);
+    return true;
+}
+
+constexpr char CONFIG_PREFIX[] = "config_";
+
+// config_AAAA-MM-DD.respaldo
+bool is_config_name(const String &name)
+{
+    const size_t expected = strlen(CONFIG_PREFIX) + 10 + strlen(BACKUP_SUFFIX);
+    if (name.length() != expected || !name.startsWith(CONFIG_PREFIX) || !name.endsWith(BACKUP_SUFFIX)) return false;
+    const char *date = name.c_str() + strlen(CONFIG_PREFIX);
+    for (int i = 0; i < 10; ++i) {
+        const bool dash = (i == 4 || i == 7);
+        if (dash ? date[i] != '-' : (date[i] < '0' || date[i] > '9')) return false;
+    }
+    return true;
+}
+
+std::vector<String> list_config_backups()
+{
+    std::vector<String> names;
+    std::vector<SdFileInfo> entries;
+    if (!sd_manager.listDirectory(BACKUP_DIR, entries).ok()) return names;
+    for (const SdFileInfo &e : entries)
+        if (!e.is_directory && is_config_name(e.name)) names.push_back(e.name);
+    std::sort(names.begin(), names.end(), [](const String &a, const String &b) { return strcmp(a.c_str(), b.c_str()) < 0; });
+    return names;
+}
+
 }  // namespace
 
 const char *backup_result_name(BackupResult r)
@@ -174,6 +307,7 @@ BackupResult backup_run_now(bool verbose)
     if (!today_name(name, sizeof(name))) return BackupResult::NO_TIME;
     if (!sd_manager.isReady()) return BackupResult::SD_NOT_READY;
     if (!storage_manager.isReady() || !bank_littlefs.isMounted()) return BackupResult::INTERNAL_NOT_READY;
+    if (!storage_manager.flushDeferredNow()) return BackupResult::READ_FAILED;  // pasa lo pendiente del diario a la flash
     if (storage_manager.hasIncompleteTransactions()) return BackupResult::READ_FAILED;
 
     uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc(BACKUP_MAX_BYTES + 512U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -212,6 +346,21 @@ BackupResult backup_run_now(bool verbose)
         ++included;
     }
     if (result == BackupResult::OK) {
+        struct tm created {};
+        if (time_manager.getLocalTime(created)) {
+            char stamp[24];
+            snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d", created.tm_year + 1900, created.tm_mon + 1,
+                     created.tm_mday, created.tm_hour, created.tm_min);
+            append_section(buffer, size, "creado", reinterpret_cast<const uint8_t *>(stamp), strlen(stamp));
+        }
+        // Tabla de tarjetas NFC y claves de alumnos (están en NVS, no en LittleFS).
+        std::string nvs_text;
+        int nvs_lines = 0;
+        if (export_nvs(nvs_text, "banco_cards,banco_acc", nvs_lines) && nvs_lines > 0 &&
+            append_section(buffer, size, "tarjetas_nfc.txt", reinterpret_cast<const uint8_t *>(nvs_text.data()), nvs_text.size()))
+            ++included;
+    }
+    if (result == BackupResult::OK) {
         char trailer[32];
         const uint32_t total = crc32(buffer, size);
         const int len = snprintf(trailer, sizeof(trailer), "#END %08lX\n", static_cast<unsigned long>(total));
@@ -244,6 +393,8 @@ BackupResult backup_run_now(bool verbose)
     }
     heap_caps_free(buffer);
     if (verbose && result != BackupResult::OK) Serial.printf("[BACKUP] FALLO: %s\n", backup_result_name(result));
+    if (result != BackupResult::NO_TIME)
+        notice_log::add_now(result == BackupResult::OK ? notice_log::Type::BACKUP_DAILY_OK : notice_log::Type::BACKUP_DAILY_FAILED);
     return result;
 }
 
@@ -267,7 +418,9 @@ void backup_list()
     int count = 0;
     for (const SdFileInfo &e : entries) {
         if (e.is_directory || !is_backup_name(e.name)) continue;
-        Serial.printf("[BACKUP]   %s (%llu bytes)\n", e.name.c_str(), static_cast<unsigned long long>(e.size_bytes));
+        char created[32];
+        if (!backup_created_time(e.name.c_str(), created, sizeof(created))) snprintf(created, sizeof(created), "sin hora guardada");
+        Serial.printf("[BACKUP]   %s (%llu bytes) creado: %s\n", e.name.c_str(), static_cast<unsigned long long>(e.size_bytes), created);
         ++count;
     }
     Serial.printf("[BACKUP] %d respaldo(s); se conservan %u.\n", count, static_cast<unsigned>(BACKUP_KEEP_COUNT));
@@ -292,4 +445,196 @@ bool backup_verify(const char *name)
     if (sections < 0) { Serial.printf("[BACKUP] FALLO: %s está dañado o incompleto.\n", name); return false; }
     Serial.printf("[BACKUP] %s SANO: %d sección(es), %u bytes.\n", name, sections, static_cast<unsigned>(file_size));
     return true;
+}
+
+// ---- Respaldo semanal de configuración (todo el NVS, con contraseñas Wi-Fi; solo vive en la SD) ----
+BackupResult backup_config_now(bool verbose)
+{
+    struct tm now {};
+    if (!time_manager.isSynchronized() || !time_manager.getLocalTime(now) || now.tm_year < 120) return BackupResult::NO_TIME;
+    if (!sd_manager.isReady()) return BackupResult::SD_NOT_READY;
+    std::string text;
+    int lines = 0;
+    if (!export_nvs(text, nullptr, lines)) return BackupResult::READ_FAILED;
+    if (text.size() + 512U > BACKUP_MAX_BYTES) return BackupResult::TOO_LARGE;
+    uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc(BACKUP_MAX_BYTES + 512U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!buffer) return BackupResult::NO_MEMORY;
+    size_t size = strlen(BACKUP_MAGIC);
+    memcpy(buffer, BACKUP_MAGIC, size);
+    char date[16];
+    snprintf(date, sizeof(date), "%04d-%02d-%02d", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday);
+    BackupResult result = BackupResult::OK;
+    char stamp[24];
+    snprintf(stamp, sizeof(stamp), "%04d-%02d-%02d %02d:%02d", now.tm_year + 1900, now.tm_mon + 1, now.tm_mday,
+             now.tm_hour, now.tm_min);
+    if (!append_section(buffer, size, "fecha", reinterpret_cast<const uint8_t *>(date), 10) ||
+        !append_section(buffer, size, "creado", reinterpret_cast<const uint8_t *>(stamp), strlen(stamp)) ||
+        !append_section(buffer, size, "nvs.txt", reinterpret_cast<const uint8_t *>(text.data()), text.size())) {
+        result = BackupResult::TOO_LARGE;
+    } else {
+        finish_container(buffer, size);
+        sd_manager.createDirectory(BACKUP_DIR);
+        // Archivo NUEVO con la fecha en el nombre: el anterior no se toca hasta verificar este.
+        char path[64];
+        snprintf(path, sizeof(path), "%s/%s%s%s", BACKUP_DIR, CONFIG_PREFIX, date, BACKUP_SUFFIX);
+        if (!sd_manager.writeFile(path, buffer, size, true).ok()) {
+            result = BackupResult::WRITE_FAILED;
+        } else {
+            ReadCtx rc;
+            uint64_t file_size = 0, streamed = 0;
+            const SdFileResult r = sd_manager.streamFile(path, read_start, read_chunk, &rc, false, file_size, streamed);
+            const bool same = r.ok() && rc.size == size && rc.data && memcmp(rc.data, buffer, size) == 0 &&
+                              validate_container(rc.data, rc.size, false) >= 0;
+            if (rc.data) heap_caps_free(rc.data);
+            if (!same) {
+                result = BackupResult::VERIFY_FAILED;  // el anterior queda intacto
+            } else {
+                // Verificado: ahora sí se borran las configuraciones anteriores.
+                const std::string keep = std::string(CONFIG_PREFIX) + date + BACKUP_SUFFIX;
+                for (const String &old_name : list_config_backups()) {
+                    if (keep == old_name.c_str()) continue;
+                    char old_path[64];
+                    snprintf(old_path, sizeof(old_path), "%s/%s", BACKUP_DIR, old_name.c_str());
+                    sd_manager.removeFile(old_path);
+                }
+                sd_manager.removeFile("respaldos/configuracion.respaldo");  // nombre de la primera versión (si existe)
+            }
+        }
+    }
+    heap_caps_free(buffer);
+    notice_log::add_now(result == BackupResult::OK ? notice_log::Type::BACKUP_WEEKLY_OK : notice_log::Type::BACKUP_WEEKLY_FAILED);
+    if (verbose) {
+        if (result == BackupResult::OK) Serial.printf("[BACKUP] Configuración OK: %d valores, %u bytes (verificado)\n", lines, static_cast<unsigned>(size));
+        else Serial.printf("[BACKUP] Configuración FALLO: %s\n", backup_result_name(result));
+    }
+    return result;
+}
+
+namespace {
+
+// Fecha (AAAAMMDD) del respaldo de configuración más reciente (sale del nombre); 0 si no hay.
+int config_backup_date()
+{
+    const std::vector<String> names = list_config_backups();
+    if (names.empty()) return 0;
+    int y = 0, m = 0, d = 0;
+    if (sscanf(names.back().c_str() + strlen(CONFIG_PREFIX), "%4d-%2d-%2d", &y, &m, &d) != 3) return 0;
+    return y * 10000 + m * 100 + d;
+}
+
+int ymd_of(const struct tm &t) { return (t.tm_year + 1900) * 10000 + (t.tm_mon + 1) * 100 + t.tm_mday; }
+
+}  // namespace
+
+// Planificador: lo llama el ciclo principal. Respeta los horarios de la pantalla Desarrollo (NVS banco_bkp).
+// Si la terminal estaba apagada a la hora programada, lo hace al encender en cuanto haya hora y SD.
+void backup_service(bool idle_allowed)
+{
+    static uint32_t next_check_ms = 0;
+    static uint32_t retry_after_ms = 0;
+    static int weekly_done_ymd = -1;  // -1 = aún no leído de la SD
+    const uint32_t now_ms = millis();
+    if (!idle_allowed || now_ms < next_check_ms || now_ms < retry_after_ms) return;
+    next_check_ms = now_ms + 30000U;
+    if (!sd_manager.isReady() || !storage_manager.isReady() || !time_manager.isSynchronized()) return;
+    struct tm now {};
+    if (!time_manager.getLocalTime(now) || now.tm_year < 120) return;
+
+    bool daily_enabled = false, weekly_enabled = false;
+    int8_t dh = -1, dm = -1, wd = -1, wh = -1, wm = -1;
+    {
+        Preferences prefs;
+        if (!prefs.begin("banco_bkp", true)) return;
+        daily_enabled = prefs.getBool("de", false);
+        dh = prefs.getChar("dh", -1); dm = prefs.getChar("dm", -1);
+        weekly_enabled = prefs.getBool("we", false);
+        wd = prefs.getChar("wd", -1); wh = prefs.getChar("wh", -1); wm = prefs.getChar("wm", -1);
+        prefs.end();
+    }
+    const int minutes_now = now.tm_hour * 60 + now.tm_min;
+    if (daily_enabled && dh >= 0 && dm >= 0 && minutes_now >= dh * 60 + dm) {
+        const BackupResult result = backup_run_if_due();
+        if (result == BackupResult::OK) Serial.println("[BACKUP] Respaldo diario automático hecho");
+        else if (result == BackupResult::ALREADY_DONE_TODAY) {
+            static int logged_ymd = 0;
+            if (logged_ymd != ymd_of(now)) {
+                logged_ymd = ymd_of(now);
+                Serial.println("[BACKUP] Respaldo diario: el de hoy ya existe, no se repite");
+            }
+        } else {
+            Serial.printf("[BACKUP] Respaldo diario automático falló: %s; se reintenta en 30 min\n", backup_result_name(result));
+            retry_after_ms = now_ms + 1800000U;
+            return;
+        }
+    }
+    if (weekly_enabled && wd >= 0 && wh >= 0) {
+        const int minute = wm >= 0 ? wm : 0;
+        // Última ocurrencia programada (día de la semana y hora) que ya pasó.
+        const int weekday_mon0 = (now.tm_wday + 6) % 7;
+        int days_back = (weekday_mon0 - wd + 7) % 7;
+        if (days_back == 0 && minutes_now < wh * 60 + minute) days_back = 7;
+        struct tm due = now;
+        due.tm_mday -= days_back;
+        mktime(&due);
+        const int due_ymd = ymd_of(due);
+        if (weekly_done_ymd < 0) weekly_done_ymd = config_backup_date();
+        if (weekly_done_ymd < due_ymd) {
+            const BackupResult result = backup_config_now(true);
+            if (result == BackupResult::OK) weekly_done_ymd = ymd_of(now);
+            else retry_after_ms = now_ms + 1800000U;
+        }
+    }
+}
+
+// Hora de creación guardada dentro del respaldo (sección "creado"): "22 dic 2026 10:30". false si no la tiene.
+bool backup_created_time(const char *file_name, char *out, size_t capacity)
+{
+    if (!sd_manager.isReady() || file_name == nullptr || capacity < 20) return false;
+    const String name(file_name);
+    if (!is_backup_name(name) && !is_config_name(name)) return false;
+    char path[64];
+    snprintf(path, sizeof(path), "%s/%s", BACKUP_DIR, file_name);
+    ReadCtx rc;
+    uint64_t file_size = 0, streamed = 0;
+    const SdFileResult r = sd_manager.streamFile(path, read_start, read_chunk, &rc, false, file_size, streamed);
+    bool found = false;
+    if (r.ok() && rc.data && rc.size == rc.capacity) {
+        const char *tag = "#FILE creado ";
+        const uint8_t *hit = static_cast<const uint8_t *>(memmem(rc.data, rc.size, tag, strlen(tag)));
+        if (hit) {
+            const char *eol = static_cast<const char *>(memchr(hit, '\n', rc.data + rc.size - hit));
+            int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+            if (eol && eol + 17 <= reinterpret_cast<const char *>(rc.data + rc.size) &&
+                sscanf(eol + 1, "%4d-%2d-%2d %2d:%2d", &y, &mo, &d, &h, &mi) == 5 && mo >= 1 && mo <= 12) {
+                static const char *const MONTHS[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+                snprintf(out, capacity, "%d %s %d %02d:%02d", d, MONTHS[mo - 1], y, h, mi);
+                found = true;
+            }
+        }
+    }
+    if (rc.data) heap_caps_free(rc.data);
+    return found;
+}
+
+// Nombre del respaldo de configuración más reciente ("" si no hay).
+bool backup_latest_config_name(char *out, size_t capacity)
+{
+    if (!sd_manager.isReady() || capacity < 32) return false;
+    const std::vector<String> names = list_config_backups();
+    if (names.empty()) return false;
+    snprintf(out, capacity, "%s", names.back().c_str());
+    return true;
+}
+
+// Borra un respaldo por nombre (datos_* o config_*). Para pruebas por comando.
+bool backup_delete(const char *file_name)
+{
+    if (!sd_manager.isReady() || file_name == nullptr) return false;
+    const String name(file_name);
+    if (!is_backup_name(name) && !is_config_name(name)) { Serial.println("[BACKUP] FALLO: nombre no válido."); return false; }
+    char path[64];
+    snprintf(path, sizeof(path), "%s/%s", BACKUP_DIR, file_name);
+    const SdFileResult r = sd_manager.removeFile(path);
+    Serial.printf("[BACKUP] borrar %s: %s\n", file_name, r.ok() ? "ok" : sd_file_error_name(r.error));
+    return r.ok();
 }

@@ -649,6 +649,18 @@ unknown_card:
   return card->status;
 }
 
+bool sdcard_probe(uint8_t pdrv) {
+  if (pdrv >= FF_VOLUMES || s_cards[pdrv] == NULL) return false;
+  ardu_sdcard_t *card = s_cards[pdrv];
+  AcquireSPI lock(card);
+  if (card->status & STA_NOINIT) return false;
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    unsigned int resp = 0;
+    if (!sdTransaction(pdrv, SEND_STATUS, 0, &resp) && resp == 0 && !card->cs_error) return true;
+  }
+  return false;
+}
+
 DSTATUS ff_sd_status(uint8_t pdrv) {
   ardu_sdcard_t *card = s_cards[pdrv];
   sd_status_trace_t trace{};

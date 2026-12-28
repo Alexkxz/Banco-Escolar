@@ -10,11 +10,16 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <mutex>
+#include <vector>
 
 #include "time/time_manager.h"
 #include "activity_claim_storage_manager.h"
 #include "activity_session.h"
 #include "ota_maintenance_gate.h"
+#include "history_mirror.h"
+#include "sd_manager.h"
+#include "../services/notice_log.h"
 
 namespace {
 constexpr char STORAGE_MOUNT_PATH[] = "/littlefs";
@@ -109,33 +114,163 @@ bool parseAccountLine(const char *line, StudentAccount &account)
     return account.student_id != 0 && account.balance >= 0 && account.balance <= MAX_ACCOUNT_BALANCE;
 }
 
-bool readBoundedLine(File &file, char *line, size_t capacity, bool &overflow);
+// Lector de líneas por bloques (etapa 1c del plan de almacenamiento): file.read() byte a byte con
+// file.available() tardaba ~21 us por byte; leer bloques de 512 B es mucho más rápido. Misma semántica
+// que antes: una línea termina en '\n' o al final del archivo; si no cabe en `capacity`, se descarta el
+// resto y `overflow` queda en true; devuelve false solo cuando ya no queda ningún byte por leer.
+struct LineReader {
+    explicit LineReader(File &f) : file(f) {}
+    File &file;
+    uint8_t block[512];
+    size_t position = 0;
+    size_t length = 0;
+    bool at_eof = false;
+
+    bool fill()
+    {
+        if (at_eof) return false;
+        const size_t count = file.read(block, sizeof(block));
+        position = 0;
+        length = count;
+        if (count == 0) { at_eof = true; return false; }
+        return true;
+    }
+};
+
+bool readBoundedLine(LineReader &reader, char *line, size_t capacity, bool &overflow);
+
+// ---- Saldos (etapa 1 del plan de almacenamiento, docs/PLAN_ALMACENAMIENTO.md) ----
+// accounts.ndjson guarda una línea por MOVIMIENTO; antes se leía entero y byte a byte en cada consulta de
+// saldo (89 ms con 38 líneas, segundos con miles). Ahora se lee por bloques UNA vez y se guarda el último
+// saldo de cada alumno en RAM. Solo este módulo escribe el archivo (agregar, archivar, borrar): cualquier
+// código nuevo que lo cambie (p. ej. restaurar un respaldo) DEBE llamar a invalidateAccountCache(). No se
+// comprueba el tamaño en cada consulta porque abrir un archivo de la flash cuesta ~30 ms. El archivo sigue
+// siendo la fuente de verdad.
+struct AccountCache {
+    bool valid = false;
+    size_t file_size = 0;
+    std::vector<StudentAccount> entries;
+};
+AccountCache account_cache;
+std::mutex account_cache_mutex;
+
+void mergeAccount(std::vector<StudentAccount> &entries, const StudentAccount &account)
+{
+    for (StudentAccount &existing : entries) {
+        if (existing.student_id == account.student_id) { existing = account; return; }
+    }
+    entries.push_back(account);
+}
+
+bool currentAccountsFileSize(size_t &size)
+{
+    size = 0;
+    const BankLittleFsPathStatus status = bank_littlefs.pathStatus(ACCOUNTS_FILE);
+    if (status == BankLittleFsPathStatus::MISSING) return true;
+    if (status != BankLittleFsPathStatus::PRESENT) return false;
+    File file = bank_littlefs.open(ACCOUNTS_FILE, FILE_READ);
+    if (!file) return false;
+    size = file.size();
+    file.close();
+    return true;
+}
+
+// Lee todo accounts.ndjson en bloques de 512 B. Una línea completa inválida o demasiado larga es error.
+// Un final sin salto de línea es un agregado interrumpido: se ignora (o es error si require_clean_end).
+bool scanAccountsFile(std::vector<StudentAccount> &entries, size_t &file_size, bool require_clean_end)
+{
+    entries.clear();
+    file_size = 0;
+    const BankLittleFsPathStatus status = bank_littlefs.pathStatus(ACCOUNTS_FILE);
+    if (status == BankLittleFsPathStatus::MISSING) return true;
+    if (status != BankLittleFsPathStatus::PRESENT) return false;
+    File file = bank_littlefs.open(ACCOUNTS_FILE, FILE_READ);
+    if (!file) return false;
+    uint8_t block[512];
+    char line[256];
+    size_t length = 0;
+    for (;;) {
+        const size_t count = file.read(block, sizeof(block));
+        if (count == 0) break;
+        for (size_t i = 0; i < count; ++i) {
+            const char c = static_cast<char>(block[i]);
+            if (c == '\n') {
+                line[length] = '\0';
+                StudentAccount account = {};
+                if (length == 0 || !parseAccountLine(line, account)) { file.close(); return false; }
+                mergeAccount(entries, account);
+                length = 0;
+            } else if (length + 1 < sizeof(line)) {
+                line[length++] = c;
+            } else {
+                file.close();
+                return false;
+            }
+        }
+    }
+    file_size = file.size();
+    file.close();
+    return !require_clean_end || length == 0;
+}
+
+void invalidateAccountCache()
+{
+    std::lock_guard<std::mutex> lock(account_cache_mutex);
+    account_cache.valid = false;
+    account_cache.entries.clear();
+}
+
+// Tras agregar una línea de saldo con éxito: actualiza la caché sin tocar la flash. Un agregado fallido o
+// incompleto deja una línea sin salto final, que el escaneo ignora, así que la caché sigue coincidiendo.
+void accountCacheAppended(const StudentAccount &account, size_t appended_bytes)
+{
+    std::lock_guard<std::mutex> lock(account_cache_mutex);
+    if (!account_cache.valid) return;
+    mergeAccount(account_cache.entries, account);
+    account_cache.file_size += appended_bytes;
+}
+
+// Escritura a flash de un saldo que ya está en la caché (cola diferida): solo suma los bytes.
+void accountCacheBytesOnly(size_t appended_bytes)
+{
+    std::lock_guard<std::mutex> lock(account_cache_mutex);
+    if (account_cache.valid) account_cache.file_size += appended_bytes;
+}
+
+// Etapa 4: movimientos confirmados en el diario de la microSD y pendientes de pasar a la flash.
+struct DeferredMovement {
+    MovementRecord record;
+    int64_t new_balance;
+};
+constexpr char JOURNAL_DIR[] = "journal";
+constexpr char JOURNAL_FILE[] = "journal/pendientes.ndjson";
+constexpr size_t DEFERRED_QUEUE_MAX = 24;
+constexpr size_t JOURNAL_MAX_BYTES = 64 * 1024;
+constexpr uint32_t DEFERRED_RETRY_MS = 5000;
+std::vector<DeferredMovement> deferred_queue;
+std::mutex deferred_mutex;
+
+size_t deferredQueueSize()
+{
+    std::lock_guard<std::mutex> lock(deferred_mutex);
+    return deferred_queue.size();
+}
 
 bool readLatestAccount(uint16_t student_id, StudentAccount &out, bool &found)
 {
     found = false;
-    const BankLittleFsPathStatus account_file = bank_littlefs.pathStatus(ACCOUNTS_FILE);
-    if (account_file == BankLittleFsPathStatus::MISSING) return true;
-    if (account_file != BankLittleFsPathStatus::PRESENT) return false;
-    File file = bank_littlefs.open(ACCOUNTS_FILE, FILE_READ);
-    if (!file) return false;
-    char line[256];
-    size_t length = 0;
-    while (file.available()) {
-        const int value = file.read();
-        if (value < 0) break;
-        if (value == '\n') {
-            line[length] = '\0';
-            StudentAccount account = {};
-            if (length == 0 || !parseAccountLine(line, account)) { file.close(); return false; }
-            if (account.student_id == student_id) { out = account; found = true; }
-            length = 0;
-        } else if (length + 1 < sizeof(line)) line[length++] = static_cast<char>(value);
-        else { file.close(); return false; }
+    std::lock_guard<std::mutex> lock(account_cache_mutex);
+    if (!account_cache.valid) {
+        std::vector<StudentAccount> entries;
+        size_t scanned = 0;
+        if (!scanAccountsFile(entries, scanned, false)) return false;
+        account_cache.entries.swap(entries);
+        account_cache.file_size = scanned;
+        account_cache.valid = true;
     }
-    // An incomplete final line can only be an interrupted append. Keep the
-    // last complete snapshot and let the next append separate it safely.
-    file.close();
+    for (const StudentAccount &entry : account_cache.entries) {
+        if (entry.student_id == student_id) { out = entry; found = true; break; }
+    }
     return true;
 }
 
@@ -144,30 +279,16 @@ bool validateAccountSnapshots()
     const BankLittleFsPathStatus account_file = bank_littlefs.pathStatus(ACCOUNTS_FILE);
     if (account_file == BankLittleFsPathStatus::MISSING) return true;
     if (account_file != BankLittleFsPathStatus::PRESENT) return false;
-    File file = bank_littlefs.open(ACCOUNTS_FILE, FILE_READ);
-    if (!file) return false;
-    char line[256];
-    size_t length = 0;
-    while (file.available()) {
-        const int value = file.read();
-        if (value < 0) break;
-        if (value == '\n') {
-            line[length] = '\0';
-            StudentAccount account = {};
-            if (length == 0 || !parseAccountLine(line, account)) { file.close(); return false; }
-            length = 0;
-        } else if (length + 1 < sizeof(line)) {
-            line[length++] = static_cast<char>(value);
-        } else {
-            file.close();
-            return false;
-        }
-    }
-    const bool reached_file_end = file.position() == file.size();
-    file.close();
+    std::vector<StudentAccount> entries;
+    size_t size = 0;
     // A pending candidate must not accept an incomplete account snapshot.
     // Leave the bytes untouched so the reference firmware can inspect them.
-    return reached_file_end && length == 0;
+    if (!scanAccountsFile(entries, size, true)) return false;
+    std::lock_guard<std::mutex> lock(account_cache_mutex);  // aprovecha la lectura para calentar la caché
+    account_cache.entries.swap(entries);
+    account_cache.file_size = size;
+    account_cache.valid = true;
+    return true;
 }
 
 bool validateCompleteMovementRecords()
@@ -243,7 +364,8 @@ bool findMovementById(uint64_t id, MovementRecord &found, size_t &matches)
     matches = 0;
     char line[MAX_MOVEMENT_LINE_LENGTH];
     bool overflow = false;
-    while (readBoundedLine(file, line, sizeof(line), overflow)) {
+    LineReader reader(file);
+    while (readBoundedLine(reader, line, sizeof(line), overflow)) {
         MovementRecord record = {};
         if (!overflow && parseMovementLine(line, record) && record.id == id) {
             found = record;
@@ -254,14 +376,14 @@ bool findMovementById(uint64_t id, MovementRecord &found, size_t &matches)
     return true;
 }
 
-bool readBoundedLine(File &file, char *line, size_t capacity, bool &overflow)
+bool readBoundedLine(LineReader &reader, char *line, size_t capacity, bool &overflow)
 {
     size_t length = 0;
     overflow = false;
     bool read_any = false;
-    while (file.available()) {
-        const int value = file.read();
-        if (value < 0) break;
+    for (;;) {
+        if (reader.position >= reader.length && !reader.fill()) break;
+        const uint8_t value = reader.block[reader.position++];
         read_any = true;
         if (value == '\n') break;
         if (length + 1 < capacity) line[length++] = static_cast<char>(value);
@@ -297,7 +419,8 @@ uint64_t findMaximumMovementId()
     uint64_t maximum_id = 0;
     char line[MAX_MOVEMENT_LINE_LENGTH];
     bool overflow = false;
-    while (readBoundedLine(file, line, sizeof(line), overflow)) {
+    LineReader reader(file);
+    while (readBoundedLine(reader, line, sizeof(line), overflow)) {
         MovementRecord record = {};
         if (!overflow && parseMovementLine(line, record) && record.id > maximum_id) {
             maximum_id = record.id;
@@ -315,7 +438,8 @@ size_t countMovements(bool pending_only)
     size_t count = 0;
     char line[MAX_MOVEMENT_LINE_LENGTH];
     bool overflow = false;
-    while (readBoundedLine(file, line, sizeof(line), overflow)) {
+    LineReader reader(file);
+    while (readBoundedLine(reader, line, sizeof(line), overflow)) {
         MovementRecord record = {};
         if (!overflow && parseMovementLine(line, record) && (!pending_only || !record.synced)) ++count;
     }
@@ -334,7 +458,8 @@ StorageResult readMovementRecords(size_t offset, MovementRecord *records, size_t
     size_t matching_index = 0;
     char line[MAX_MOVEMENT_LINE_LENGTH];
     bool overflow = false;
-    while (readBoundedLine(file, line, sizeof(line), overflow)) {
+    LineReader reader(file);
+    while (readBoundedLine(reader, line, sizeof(line), overflow)) {
         MovementRecord record = {};
         if (overflow || !parseMovementLine(line, record) || (pending_only && record.synced)) continue;
         if (matching_index++ < offset) continue;
@@ -494,7 +619,8 @@ bool findStorageTestRecord(uint64_t requested_id, MovementRecord &found, size_t 
     matches = 0;
     char line[MAX_MOVEMENT_LINE_LENGTH];
     bool overflow = false;
-    while (readBoundedLine(file, line, sizeof(line), overflow)) {
+    LineReader reader(file);
+    while (readBoundedLine(reader, line, sizeof(line), overflow)) {
         MovementRecord record = {};
         if (overflow || !parseMovementLine(line, record) ||
             strcmp(record.reason, "PRUEBA_STORAGE") != 0) continue;
@@ -517,6 +643,7 @@ StorageManager storage_manager;
 
 bool StorageManager::begin()
 {
+    invalidateAccountCache();
     if (state_ == StorageState::STORAGE_READY) return true;
 
     Serial.println("[Storage] Montando LittleFS");
@@ -525,6 +652,7 @@ bool StorageManager::begin()
     if (!mountOrInitializeFilesystem()) {
         state_ = StorageState::STORAGE_ERROR;
         Serial.println("[Storage] Error al montar filesystem");
+        notice_log::add_now(notice_log::Type::STORAGE_FAULT);
         return false;
     }
 
@@ -582,6 +710,7 @@ bool StorageManager::begin()
         recovery_required_ = true;
         state_ = StorageState::STORAGE_ERROR;
         Serial.println("[Account] Recuperacion pendiente; almacenamiento bloqueado");
+        notice_log::add_now(notice_log::Type::STORAGE_FAULT);
         return false;
     }
 
@@ -645,7 +774,7 @@ bool StorageManager::hasIncompleteTransactions() const
 {
     const BankLittleFsPathStatus journal_status = bank_littlefs.pathStatus(ACCOUNT_TXN_FILE);
     return state_ != StorageState::STORAGE_READY || recovery_required_ || transaction_in_progress_ ||
-           journal_status != BankLittleFsPathStatus::MISSING;
+           deferredQueueSize() > 0 || journal_status != BankLittleFsPathStatus::MISSING;
 }
 
 size_t StorageManager::totalBytes() const
@@ -887,6 +1016,7 @@ StorageResult StorageManager::appendReservedMovement(const MovementRecord &recor
     file.close();
     if (written_size != expected_size || !newline_written) return StorageResult::STORAGE_IO_ERROR;
 
+    history_mirror::notify_changed();  // la copia a la microSD se hace después, fuera del guardado
     used_bytes_ = bank_littlefs.usedBytes();
     return StorageResult::STORAGE_OK;
 }
@@ -904,13 +1034,18 @@ StorageResult StorageManager::getMovementById(uint64_t id, MovementRecord &out) 
 {
     if (state_ != StorageState::STORAGE_READY || recovery_required_) return StorageResult::STORAGE_NOT_READY;
     if (!id) return StorageResult::STORAGE_INVALID_ARGUMENT;
+    {
+        std::lock_guard<std::mutex> lock(deferred_mutex);
+        for (const DeferredMovement &item : deferred_queue)
+            if (item.record.id == id) { out = item.record; return StorageResult::STORAGE_OK; }
+    }
     size_t matches = 0;
     if (!findMovementById(id, out, matches)) return StorageResult::STORAGE_IO_ERROR;
     if (matches == 0) return StorageResult::STORAGE_NOT_FOUND;
     return matches == 1 ? StorageResult::STORAGE_OK : StorageResult::STORAGE_IO_ERROR;
 }
 
-StorageResult StorageManager::appendAccountSnapshot(const StudentAccount &account)
+StorageResult StorageManager::appendAccountSnapshot(const StudentAccount &account, bool update_cache)
 {
     if (ota_maintenance_active.load()) return StorageResult::STORAGE_NOT_READY;
     bool found = false;
@@ -942,6 +1077,8 @@ StorageResult StorageManager::appendAccountSnapshot(const StudentAccount &accoun
     file.flush();
     file.close();
     if (written != expected || !newline_written) return StorageResult::STORAGE_IO_ERROR;
+    if (update_cache) accountCacheAppended(account, (needs_separator ? 1U : 0U) + written + 1U);
+    else accountCacheBytesOnly((needs_separator ? 1U : 0U) + written + 1U);
     used_bytes_ = bank_littlefs.usedBytes();
     Serial.printf("[Account] Cuenta persistida student_id=%u balance=%lld\n",
                   static_cast<unsigned>(account.student_id), static_cast<long long>(account.balance));
@@ -963,6 +1100,218 @@ StorageResult StorageManager::createAccountIfMissing(uint16_t student_id, int64_
     result = appendAccountSnapshot(out);
     if (result == StorageResult::STORAGE_OK) Serial.printf("[Account] Saldo inicial creado student_id=%u balance=%lld\n", static_cast<unsigned>(student_id), static_cast<long long>(initial_balance));
     return result;
+}
+
+// Los 4 pasos de flash de un movimiento (diario de transacción, movimiento, saldo, cierre del diario).
+AccountMovementResult StorageManager::commitMovementToFlash(const MovementRecord &movement, int64_t old_balance,
+                                                            int64_t new_balance, bool update_cache)
+{
+    if (!writePendingTransaction(movement.student_id, movement.id, old_balance, new_balance,
+                                 movement.amount, movement.timestamp, movement.type, movement.reason, movement.origin)) {
+        recovery_required_ = bank_littlefs.exists(ACCOUNT_TXN_FILE);
+        notice_log::add_now(notice_log::Type::STORAGE_FAULT);
+        return AccountMovementResult::RECOVERY_REQUIRED;
+    }
+    if (appendReservedMovement(movement) != StorageResult::STORAGE_OK) {
+        recovery_required_ = true;
+        notice_log::add_now(notice_log::Type::STORAGE_FAULT);
+        return AccountMovementResult::MOVEMENT_WRITE_FAILED;
+    }
+    const StudentAccount next = {movement.student_id, new_balance, 1};
+    if (appendAccountSnapshot(next, update_cache) != StorageResult::STORAGE_OK) {
+        recovery_required_ = true;
+        notice_log::add_now(notice_log::Type::STORAGE_FAULT);
+        return AccountMovementResult::ACCOUNT_WRITE_FAILED;
+    }
+    if (!bank_littlefs.remove(ACCOUNT_TXN_FILE)) {
+        recovery_required_ = true;
+        notice_log::add_now(notice_log::Type::STORAGE_FAULT);
+        return AccountMovementResult::RECOVERY_REQUIRED;
+    }
+    return AccountMovementResult::OK;
+}
+
+bool StorageManager::deferredAvailable() const
+{
+    return journal_checked_ && !recovery_required_ && sd_manager.isReady() && !ota_maintenance_active.load();
+}
+
+size_t StorageManager::deferredCount() const { return deferredQueueSize(); }
+
+// Pasa UN movimiento de la cola a la flash (misma secuencia de siempre, recuperable tras un corte).
+bool StorageManager::deferredFlushOne(bool guard_held)
+{
+    DeferredMovement entry = {};
+    {
+        std::lock_guard<std::mutex> lock(deferred_mutex);
+        if (deferred_queue.empty()) return true;
+        entry = deferred_queue.front();
+    }
+    bool guard_flag_unused = false;
+    StorageOperationGuard operation(guard_held ? guard_flag_unused : transaction_in_progress_);
+    if (!operation.acquired) return false;
+    const int64_t old_balance = entry.new_balance - entry.record.amount;
+    if (commitMovementToFlash(entry.record, old_balance, entry.new_balance, false) != AccountMovementResult::OK) {
+        Serial.printf("[Journal] Error al pasar el movimiento %llu a la flash\n",
+                      static_cast<unsigned long long>(entry.record.id));
+        return false;
+    }
+    bool now_empty = false;
+    {
+        std::lock_guard<std::mutex> lock(deferred_mutex);
+        if (!deferred_queue.empty()) deferred_queue.erase(deferred_queue.begin());
+        now_empty = deferred_queue.empty();
+    }
+    if (now_empty) {
+        persistNextMovementId(next_movement_id_);
+        used_bytes_ = bank_littlefs.usedBytes();
+        journal_clear_pending_ = true;
+        Serial.println("[Journal] Todo pasado a la flash");
+    }
+    return true;
+}
+
+bool StorageManager::flushDeferredNow(bool guard_held)
+{
+    if (ota_maintenance_active.load()) return false;
+    while (deferredQueueSize() > 0) {
+        if (!deferredFlushOne(guard_held)) return false;
+    }
+    return true;
+}
+
+// Al arrancar (o al volver la SD): lo que quedó en el diario y no está en la flash vuelve a la cola.
+bool StorageManager::deferredRecoverJournal()
+{
+    std::vector<uint8_t> contents;
+    const SdFileResult read_result = sd_manager.readFile(JOURNAL_FILE, contents);
+    if (!read_result.ok()) {
+        if (read_result.error == SdFileError::NOT_FOUND) { journal_checked_ = true; return true; }
+        return false;
+    }
+    if (contents.size() > JOURNAL_MAX_BYTES) { Serial.println("[Journal] Diario demasiado grande; no se reprodujo"); return false; }
+    size_t recovered = 0;
+    size_t bad_lines = 0;
+    size_t start = 0;
+    while (start < contents.size()) {
+        size_t end = start;
+        while (end < contents.size() && contents[end] != '\n') ++end;
+        const bool complete_line = end < contents.size();
+        if (complete_line && end > start) {
+            StaticJsonDocument<384> document;
+            const bool parsed = deserializeJson(document, reinterpret_cast<const char *>(contents.data()) + start,
+                                                end - start) == DeserializationError::Ok;
+            if (!parsed) ++bad_lines;
+            if (parsed) {
+                MovementRecord record = {};
+                record.id = document["id"] | static_cast<uint64_t>(0);
+                record.student_id = document["student_id"] | 0;
+                record.amount = document["amount"] | 0;
+                const char *type_name = document["type"] | "";
+                const char *origin_value = document["origin"] | "";
+                const char *reason = document["reason"] | "";
+                record.timestamp = document["timestamp"] | static_cast<int64_t>(0);
+                record.type = strcmp(type_name, "exit") == 0 ? StoredMovementType::EXIT : StoredMovementType::ENTRY;
+                record.origin = strcmp(origin_value, "panel") == 0 ? StoredRecordOrigin::PANEL : StoredRecordOrigin::TERMINAL;
+                record.synced = false;
+                record.schema_version = STORAGE_SCHEMA_VERSION;
+                snprintf(record.reason, sizeof(record.reason), "%s", reason);
+                if (record.id && record.student_id && record.amount && record.timestamp >= MIN_VALID_EPOCH) {
+                    MovementRecord existing = {};
+                    size_t matches = 0;
+                    bool already_there = false;
+                    if (!findMovementById(record.id, existing, matches)) return false;
+                    if (matches > 0) {
+                        if (existing.student_id == record.student_id && existing.amount == record.amount &&
+                            existing.timestamp == record.timestamp) already_there = true;
+                        else record.id = next_movement_id_;  // otro movimiento ya usó ese número: se renumera
+                    }
+                    bool queued_already = false;
+                    {
+                        std::lock_guard<std::mutex> lock(deferred_mutex);
+                        for (const DeferredMovement &item : deferred_queue)
+                            if (item.record.id == record.id) queued_already = true;
+                    }
+                    StudentAccount account = {};
+                    if (!already_there && !queued_already &&
+                        getStudentAccount(record.student_id, account) == StorageResult::STORAGE_OK &&
+                        validBalanceChange(account.balance, record.amount)) {
+                        const int64_t new_balance = account.balance + record.amount;
+                        {
+                            std::lock_guard<std::mutex> lock(deferred_mutex);
+                            deferred_queue.push_back({record, new_balance});
+                        }
+                        accountCacheAppended({record.student_id, new_balance, 1}, 0);
+                        ++recovered;
+                    } else if (!already_there && !queued_already) {
+                        Serial.printf("[Journal] Movimiento %llu del diario descartado (saldo o alumno no válido)\n",
+                                      static_cast<unsigned long long>(record.id));
+                    }
+                    if (record.id >= next_movement_id_) next_movement_id_ = record.id + 1;
+                }
+            }
+        }
+        start = end + 1;
+    }
+    journal_checked_ = true;
+    if (bad_lines > 0) {
+        // Línea dañada en el diario: no se puede reconstruir ese movimiento; se guarda una copia para revisarla.
+        Serial.printf("[Journal] %u línea(s) dañada(s) en el diario; se guarda copia en journal/danado.ndjson\n",
+                      static_cast<unsigned>(bad_lines));
+        (void)sd_manager.writeFile("journal/danado.ndjson", contents.data(), contents.size(), true);
+    }
+    if (bad_lines > 0) notice_log::add_now(notice_log::Type::JOURNAL_DAMAGED);
+    if (recovered > 0) notice_log::add_now(notice_log::Type::JOURNAL_RECOVERED);
+    if (recovered > 0) Serial.printf("[Journal] %u movimientos recuperados del diario de la microSD\n", static_cast<unsigned>(recovered));
+    else if (!contents.empty()) journal_clear_pending_ = true;  // el diario ya estaba al día
+    return true;
+}
+
+void StorageManager::deferredService(bool idle_allowed)
+{
+    if (state_ != StorageState::STORAGE_READY || ota_maintenance_active.load() || transaction_in_progress_) return;
+    {   // Avisos de la campanita: la microSD dejó de responder / volvió.
+        static bool sd_seen_ready = false;
+        static bool problem_reported = false;
+        static uint32_t not_ready_since_ms = 0;
+        if (sd_manager.isReady()) {
+            if (problem_reported) notice_log::add_now(notice_log::Type::SD_RECOVERED);
+            sd_seen_ready = true;
+            problem_reported = false;
+            not_ready_since_ms = 0;
+        } else if (sd_seen_ready && !problem_reported) {
+            if (not_ready_since_ms == 0) not_ready_since_ms = millis() | 1U;
+            else if (millis() - not_ready_since_ms >= 3000U) {   // 3 s para no avisar por un remontaje corto
+                notice_log::add_now(notice_log::Type::SD_PROBLEM);
+                problem_reported = true;
+            }
+        }
+    }
+    if (!sd_manager.isReady()) {
+        // Sin microSD (retirada con movimientos pendientes): lo que está en RAM se pasa a la flash igualmente.
+        if (journal_checked_ && !recovery_required_ && idle_allowed && deferredQueueSize() > 0) deferredFlushOne();
+        return;
+    }
+    const uint32_t now = millis();
+    if (!journal_checked_) {
+        if (now - journal_retry_ms_ < DEFERRED_RETRY_MS) return;
+        journal_retry_ms_ = now;
+        StorageOperationGuard operation(transaction_in_progress_);
+        if (!operation.acquired) return;
+        const SdFileResult dir_result = sd_manager.createDirectory(JOURNAL_DIR);
+        (void)dir_result;
+        deferredRecoverJournal();
+        return;
+    }
+    if (recovery_required_) return;
+    if (deferredQueueSize() > 0) {
+        if (idle_allowed) deferredFlushOne();  // uno por vuelta del ciclo principal
+        return;
+    }
+    if (journal_clear_pending_ && now - journal_retry_ms_ >= DEFERRED_RETRY_MS) {
+        journal_retry_ms_ = now;
+        if (sd_manager.writeFile(JOURNAL_FILE, nullptr, 0, true).ok()) journal_clear_pending_ = false;
+    }
 }
 
 AccountMovementResult StorageManager::applyAccountMovement(uint16_t student_id, int64_t amount,
@@ -994,6 +1343,49 @@ AccountMovementResult StorageManager::applyAccountMovement(uint16_t student_id, 
     if (!time_manager.isSynchronized() || !time_manager.getLocalTime(local_time) || epoch < MIN_VALID_EPOCH) return AccountMovementResult::INVALID_TIME;
     if (bank_littlefs.exists(ACCOUNT_TXN_FILE) || next_movement_id_ == 0 || next_movement_id_ == std::numeric_limits<uint64_t>::max()) return AccountMovementResult::RECOVERY_REQUIRED;
 
+    // Etapa 4: con la microSD lista el movimiento se confirma en el diario de la SD y en RAM (sin escribir en
+    // la flash, que es lo que hace parpadear la pantalla). La flash se pone al día en reposo.
+    if (deferredQueueSize() >= DEFERRED_QUEUE_MAX) flushDeferredNow(true);
+    if (deferredAvailable()) {
+        MovementRecord queued = {};
+        queued.id = next_movement_id_; queued.student_id = student_id; queued.amount = static_cast<int32_t>(amount);
+        queued.type = type; memcpy(queued.reason, safe_reason, strlen(safe_reason) + 1);
+        queued.timestamp = static_cast<int64_t>(epoch); queued.origin = origin; queued.synced = false;
+        queued.schema_version = STORAGE_SCHEMA_VERSION;
+        StaticJsonDocument<384> line_document;
+        line_document["id"] = queued.id;
+        line_document["student_id"] = queued.student_id;
+        line_document["amount"] = queued.amount;
+        line_document["type"] = movementTypeName(queued.type);
+        line_document["reason"] = queued.reason;
+        line_document["timestamp"] = queued.timestamp;
+        line_document["origin"] = originName(queued.origin);
+        char line[400];
+        const size_t line_length = serializeJson(line_document, line, sizeof(line) - 1);
+        bool journaled = false;
+        if (line_length > 0 && line_length < sizeof(line) - 1) {
+            line[line_length] = '\n';
+            journaled = sd_manager.appendFile(JOURNAL_FILE, reinterpret_cast<const uint8_t *>(line),
+                                              line_length + 1).ok();
+        }
+        if (journaled) {
+            const StudentAccount queued_account = {student_id, next_balance, 1};
+            {
+                std::lock_guard<std::mutex> lock(deferred_mutex);
+                deferred_queue.push_back({queued, next_balance});
+            }
+            ++next_movement_id_;
+            accountCacheAppended(queued_account, 0);
+            updated = queued_account;
+            if (created_id) *created_id = queued.id;
+            Serial.printf("[Account] Saldo actualizado (diario SD) student_id=%u %lld -> %lld\n", static_cast<unsigned>(student_id), static_cast<long long>(current.balance), static_cast<long long>(next_balance));
+            return AccountMovementResult::OK;
+        }
+        Serial.println("[Journal] No se pudo escribir en la microSD; se guarda directo en flash");
+        }
+
+    // Camino directo: antes hay que dejar la flash al día para que los números sigan en orden.
+    if (!flushDeferredNow(true)) return AccountMovementResult::RECOVERY_REQUIRED;
     const uint64_t movement_id = next_movement_id_;
     if (!persistNextMovementId(movement_id + 1)) return AccountMovementResult::MOVEMENT_WRITE_FAILED;
     ++next_movement_id_;
@@ -1002,16 +1394,9 @@ AccountMovementResult StorageManager::applyAccountMovement(uint16_t student_id, 
     movement.type = type; memcpy(movement.reason, safe_reason, strlen(safe_reason) + 1);
     movement.timestamp = static_cast<int64_t>(epoch); movement.origin = origin; movement.synced = false;
     movement.schema_version = STORAGE_SCHEMA_VERSION;
-    if (!writePendingTransaction(student_id, movement_id, current.balance, next_balance,
-                                 movement.amount, movement.timestamp, type, safe_reason, origin)) {
-        recovery_required_ = bank_littlefs.exists(ACCOUNT_TXN_FILE);
-        return AccountMovementResult::RECOVERY_REQUIRED;
-    }
-    const StorageResult movement_write = appendReservedMovement(movement);
-    if (movement_write != StorageResult::STORAGE_OK) { recovery_required_ = true; return AccountMovementResult::MOVEMENT_WRITE_FAILED; }
+    const AccountMovementResult direct_result = commitMovementToFlash(movement, current.balance, next_balance, true);
+    if (direct_result != AccountMovementResult::OK) return direct_result;
     const StudentAccount next = {student_id, next_balance, 1};
-    if (appendAccountSnapshot(next) != StorageResult::STORAGE_OK) { recovery_required_ = true; return AccountMovementResult::ACCOUNT_WRITE_FAILED; }
-    if (!bank_littlefs.remove(ACCOUNT_TXN_FILE)) { recovery_required_ = true; return AccountMovementResult::RECOVERY_REQUIRED; }
     updated = next;
     if (created_id) *created_id = movement_id;
     Serial.printf("[Account] Saldo actualizado student_id=%u %lld -> %lld\n", static_cast<unsigned>(student_id), static_cast<long long>(current.balance), static_cast<long long>(next_balance));
@@ -1034,6 +1419,7 @@ AccountMovementResult StorageManager::applyActivityReward(ActivityClaim &claim,
         prior_claim) return AccountMovementResult::RECOVERY_REQUIRED;
     StorageOperationGuard operation(transaction_in_progress_);
     if (!operation.acquired) return AccountMovementResult::RECOVERY_REQUIRED;
+    if (!flushDeferredNow(true)) return AccountMovementResult::RECOVERY_REQUIRED;
     StudentAccount current = {};
     const StorageResult account_result = getStudentAccount(claim.student_id, current);
     if (account_result == StorageResult::STORAGE_NOT_FOUND) return AccountMovementResult::ACCOUNT_NOT_FOUND;
@@ -1186,26 +1572,47 @@ bool StorageManager::recoverPendingAccountMovement()
 
 size_t StorageManager::getMovementCount() const
 {
-    return state_ == StorageState::STORAGE_READY ? countMovements(false) : 0;
+    return state_ == StorageState::STORAGE_READY ? countMovements(false) + deferredQueueSize() : 0;
 }
 
 size_t StorageManager::getPendingMovementCount() const
 {
-    return state_ == StorageState::STORAGE_READY ? countMovements(true) : 0;
+    return state_ == StorageState::STORAGE_READY ? countMovements(true) + deferredQueueSize() : 0;
 }
+
+namespace {
+// Lee de la flash y, a continuación, de la cola diferida (los movimientos que aún no pasan a la flash).
+StorageResult readWithDeferred(size_t offset, MovementRecord *records, size_t capacity, size_t &read_count,
+                               bool pending_only)
+{
+    if (deferredQueueSize() == 0) return readMovementRecords(offset, records, capacity, read_count, pending_only);
+    read_count = 0;
+    if (records == nullptr && capacity != 0) return StorageResult::STORAGE_INVALID_ARGUMENT;
+    const size_t flash_total = countMovements(pending_only);
+    if (offset < flash_total) {
+        const StorageResult result = readMovementRecords(offset, records, capacity, read_count, pending_only);
+        if (result != StorageResult::STORAGE_OK) return result;
+    }
+    const size_t queue_start = offset > flash_total ? offset - flash_total : 0;
+    std::lock_guard<std::mutex> lock(deferred_mutex);
+    for (size_t index = queue_start; index < deferred_queue.size() && read_count < capacity; ++index)
+        records[read_count++] = deferred_queue[index].record;
+    return StorageResult::STORAGE_OK;
+}
+}  // namespace
 
 StorageResult StorageManager::readMovements(size_t offset, MovementRecord *records,
                                              size_t capacity, size_t &read_count) const
 {
     if (state_ != StorageState::STORAGE_READY) return StorageResult::STORAGE_NOT_READY;
-    return readMovementRecords(offset, records, capacity, read_count, false);
+    return readWithDeferred(offset, records, capacity, read_count, false);
 }
 
 StorageResult StorageManager::getPendingMovements(size_t offset, MovementRecord *records,
                                                    size_t capacity, size_t &read_count) const
 {
     if (state_ != StorageState::STORAGE_READY) return StorageResult::STORAGE_NOT_READY;
-    return readMovementRecords(offset, records, capacity, read_count, true);
+    return readWithDeferred(offset, records, capacity, read_count, true);
 }
 
 StorageResult StorageManager::markMovementSynced(uint64_t id)
@@ -1221,6 +1628,7 @@ StorageResult StorageManager::archiveTestRecords()
     if (ota_maintenance_active.load() || !isReady()) return StorageResult::STORAGE_NOT_READY;
     StorageOperationGuard operation(transaction_in_progress_);
     if (!operation.acquired) return StorageResult::STORAGE_NOT_READY;
+    if (!flushDeferredNow(true)) return StorageResult::STORAGE_NOT_READY;
     if (bank_littlefs.pathStatus(ACCOUNT_TXN_FILE) != BankLittleFsPathStatus::MISSING)
         return StorageResult::STORAGE_NOT_READY;
 
@@ -1236,9 +1644,11 @@ StorageResult StorageManager::archiveTestRecords()
         if (bank_littlefs.pathStatus(file) == BankLittleFsPathStatus::PRESENT &&
             !bank_littlefs.rename(file, target)) return StorageResult::STORAGE_IO_ERROR;
     }
+    invalidateAccountCache();
     File empty_file = bank_littlefs.open(MOVEMENTS_FILE, FILE_WRITE);
     if (!empty_file) return StorageResult::STORAGE_IO_ERROR;
     empty_file.close();
+    notice_log::add_now(notice_log::Type::DATA_RESET);
     return StorageResult::STORAGE_OK;
 }
 
@@ -1253,6 +1663,12 @@ StorageResult StorageManager::clearLocalData()
     if (!operation.acquired) return StorageResult::STORAGE_NOT_READY;
 
     // This list is intentionally explicit. Never format or recursively delete.
+    {
+        std::lock_guard<std::mutex> lock(deferred_mutex);
+        deferred_queue.clear();
+    }
+    if (sd_manager.isReady()) (void)sd_manager.writeFile(JOURNAL_FILE, nullptr, 0, true);
+    invalidateAccountCache();
     if (bank_littlefs.exists(MOVEMENTS_FILE) && !bank_littlefs.remove(MOVEMENTS_FILE)) {
         Serial.println("[Storage] Error al eliminar /data/movements.ndjson");
         return StorageResult::STORAGE_IO_ERROR;
@@ -1272,5 +1688,6 @@ StorageResult StorageManager::clearLocalData()
                   static_cast<unsigned>(freeBytes()));
     Serial.printf("[Storage] next_mv_id conservado: %llu\n",
                   static_cast<unsigned long long>(next_movement_id_));
+    notice_log::add_now(notice_log::Type::DATA_RESET);
     return StorageResult::STORAGE_OK;
 }

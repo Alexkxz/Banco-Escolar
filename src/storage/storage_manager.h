@@ -129,6 +129,14 @@ public:
                                                StudentAccount &updated, uint64_t *created_id = nullptr);
     AccountMovementResult applyActivityReward(ActivityClaim &claim, StudentAccount &updated);
 
+    // Etapa 4: los movimientos se confirman primero en el diario de la microSD y en una cola en RAM, y se pasan a
+    // la flash en reposo (así la pantalla no parpadea al guardar). Lo llama loop(): idle_allowed = true cuando la
+    // terminal lleva 30 s sin actividad en la pantalla de espera.
+    void deferredService(bool idle_allowed);
+    // Pasa todo lo pendiente a la flash ahora mismo (respaldos, reseteos). Devuelve false si falló.
+    bool flushDeferredNow(bool guard_held = false);
+    size_t deferredCount() const;
+
 private:
     StorageState state_ = StorageState::STORAGE_UNINITIALIZED;
     uint64_t next_movement_id_ = 1;
@@ -139,7 +147,15 @@ private:
     bool recovery_required_ = false;
     bool transaction_in_progress_ = false;
     bool recoverPendingAccountMovement();
-    StorageResult appendAccountSnapshot(const StudentAccount &account);
+    bool deferredAvailable() const;
+    bool deferredFlushOne(bool guard_held = false);
+    bool deferredRecoverJournal();
+    AccountMovementResult commitMovementToFlash(const MovementRecord &movement, int64_t old_balance,
+                                                int64_t new_balance, bool update_cache);
+    bool journal_checked_ = false;
+    bool journal_clear_pending_ = false;
+    uint32_t journal_retry_ms_ = 0;
+    StorageResult appendAccountSnapshot(const StudentAccount &account, bool update_cache = true);
     StorageResult appendReservedMovement(const MovementRecord &record);
     bool writePendingActivityTransaction(const ActivityClaim &claim, uint64_t movement_id,
                                          int64_t old_balance, int64_t new_balance,

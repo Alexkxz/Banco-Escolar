@@ -302,6 +302,7 @@ bool SDManager::begin(std::shared_ptr<esp_panel::drivers::IO_Expander> expander)
 
     state_ = SdState::SD_READY;
     error_ = SdError::NONE;
+    probe_failures_ = 0;
     Serial.println("[MicroSD] Montaje FAT persistente listo");
     return true;
 }
@@ -351,6 +352,50 @@ bool SDManager::remount()
 {
     std::shared_ptr<esp_panel::drivers::IO_Expander> expander = expander_owner_;
     return expander != nullptr && begin(std::move(expander));
+}
+
+bool SDManager::needsRecovery() const
+{
+    // Tambien sin tarjeta: al reinsertarla (o insertarla tras el arranque) se vuelve a montar sola.
+    return (state_ == SdState::SD_ERROR || state_ == SdState::SD_NOT_PRESENT) && expander_owner_ != nullptr;
+}
+
+bool SDManager::recoverIfFailed()
+{
+    if (!needsRecovery()) {
+        recovery_attempts_ = 0;
+        return false;
+    }
+    const uint32_t now = millis();
+    const uint32_t wait_ms = recovery_attempts_ < 6 ? 5000U : 30000U;
+    if (last_recovery_ms_ != 0 && static_cast<uint32_t>(now - last_recovery_ms_) < wait_ms) return false;
+    last_recovery_ms_ = now;
+    if (recovery_attempts_ < 255) ++recovery_attempts_;
+    const char *reason = errorName();
+    const bool mounted = remount();
+    Serial.printf("[MicroSD] Recuperación automática %u (%s): %s\n", static_cast<unsigned>(recovery_attempts_),
+                  reason, mounted ? "tarjeta montada de nuevo" : errorName());
+    if (mounted) recovery_attempts_ = 0;
+    return mounted;
+}
+
+void SDManager::probeCard()
+{
+    OperationGuard operation(*this);
+    if (!operation) return;  // otra operacion usa la tarjeta: se prueba la proxima vez
+    if (!isReady() || drive_ == 0xFF) {
+        probe_failures_ = 0;
+        return;
+    }
+    if (sdcard_probe(drive_)) {
+        probe_failures_ = 0;
+        return;
+    }
+    if (++probe_failures_ < 2) return;  // un fallo suelto no cuenta
+    probe_failures_ = 0;
+    state_ = SdState::SD_NOT_PRESENT;
+    error_ = SdError::CARD_NOT_RESPONDING;
+    Serial.println("[MicroSD] La tarjeta dej\xC3\xB3 de responder (retirada o fallo)");
 }
 
 bool SDManager::mount()
@@ -1018,6 +1063,81 @@ SdFileResult SDManager::writeFile(const char *path, const String &contents, bool
 {
     return writeFile(path, reinterpret_cast<const uint8_t *>(contents.c_str()),
                      contents.length(), replace);
+}
+
+SdFileResult SDManager::appendFile(const char *path, const uint8_t *data, size_t length)
+{
+    OperationGuard operation(*this);
+    if (!operation) return file_error(SdFileError::CLOSING);
+    if (ota_maintenance_active.load()) return file_error(SdFileError::MAINTENANCE_LOCKED);
+    if (!isReady()) return file_error(SdFileError::NOT_MOUNTED);
+    if (data == nullptr || length == 0) return file_error(SdFileError::WRITE_FAILED, EINVAL);
+    String full_path;
+    SdFileResult result = validateAndBuildPath(path, full_path);
+    if (!result.ok()) return result;
+
+    errno = 0;
+    const int descriptor = open(full_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0666);
+    if (descriptor < 0) return directoryIoError(SdFileError::WRITE_FAILED, errno);
+
+    size_t written = 0;
+    while (written < length) {
+        errno = 0;
+        const ssize_t count = write(descriptor, data + written, length - written);
+        if (count > 0) {
+            written += static_cast<size_t>(count);
+            continue;
+        }
+        if (count < 0 && errno == EINTR) continue;
+        result = directoryIoError(SdFileError::WRITE_FAILED, errno);
+        break;
+    }
+    errno = 0;
+    if (close(descriptor) != 0 && result.ok())
+        result = directoryIoError(SdFileError::CLOSE_FAILED, errno);
+    return result;
+}
+
+SdFileResult SDManager::readFileTail(const char *path, uint8_t *buffer, size_t capacity, size_t &read_length,
+                                     uint64_t &file_size)
+{
+    read_length = 0;
+    file_size = 0;
+    OperationGuard operation(*this);
+    if (!operation) return file_error(SdFileError::CLOSING);
+    if (!isReady()) return file_error(SdFileError::NOT_MOUNTED);
+    if (buffer == nullptr || capacity == 0) return file_error(SdFileError::READ_FAILED, EINVAL);
+    String full_path;
+    SdFileResult result = validateAndBuildPath(path, full_path);
+    if (!result.ok()) return result;
+
+    errno = 0;
+    const int descriptor = open(full_path.c_str(), O_RDONLY);
+    if (descriptor < 0) return directoryIoError(SdFileError::READ_FAILED, errno);
+    errno = 0;
+    const off_t end = lseek(descriptor, 0, SEEK_END);
+    if (end < 0) {
+        result = directoryIoError(SdFileError::READ_FAILED, errno);
+    } else {
+        file_size = static_cast<uint64_t>(end);
+        const off_t start = file_size > capacity ? static_cast<off_t>(file_size - capacity) : 0;
+        errno = 0;
+        if (lseek(descriptor, start, SEEK_SET) < 0) {
+            result = directoryIoError(SdFileError::READ_FAILED, errno);
+        } else {
+            while (read_length < capacity) {
+                errno = 0;
+                const ssize_t count = read(descriptor, buffer + read_length, capacity - read_length);
+                if (count > 0) { read_length += static_cast<size_t>(count); continue; }
+                if (count == 0) break;
+                if (errno == EINTR) continue;
+                result = directoryIoError(SdFileError::READ_FAILED, errno);
+                break;
+            }
+        }
+    }
+    close(descriptor);
+    return result;
 }
 
 SdFileResult SDManager::createFileExclusive(const char *path, const uint8_t *data, size_t length)

@@ -31,6 +31,28 @@ void describe(notice_log::Type type, const char *&title, const char *&detail)
         title = "Se perdi\xC3\xB3 el Wi-Fi"; detail = "Revisa la red en Configuraci\xC3\xB3n"; break;
     case notice_log::Type::ACTIVITY_TIME_OVER:
         title = "Termin\xC3\xB3 el tiempo de una actividad"; detail = "Rev\xC3\xADsala en Actividades"; break;
+    case notice_log::Type::SD_PROBLEM:
+        title = "La microSD dej\xC3\xB3 de responder"; detail = "Se guarda directo en la memoria interna"; break;
+    case notice_log::Type::SD_RECOVERED:
+        title = "La microSD volvi\xC3\xB3 a funcionar"; detail = "Se reconect\xC3\xB3 y se puso al d\xC3\xADa"; break;
+    case notice_log::Type::BACKUP_DAILY_OK:
+        title = "Respaldo diario hecho"; detail = "Guardado y verificado en la microSD"; break;
+    case notice_log::Type::BACKUP_DAILY_FAILED:
+        title = "Fall\xC3\xB3 el respaldo diario"; detail = "Revisa la microSD y la hora"; break;
+    case notice_log::Type::BACKUP_WEEKLY_OK:
+        title = "Respaldo semanal hecho"; detail = "Configuraci\xC3\xB3n guardada y verificada"; break;
+    case notice_log::Type::BACKUP_WEEKLY_FAILED:
+        title = "Fall\xC3\xB3 el respaldo semanal"; detail = "Revisa la microSD y la hora"; break;
+    case notice_log::Type::HISTORY_REBUILT:
+        title = "Copia del historial reparada"; detail = "Estaba da\xC3\xB1" "ada; se rehizo desde la memoria"; break;
+    case notice_log::Type::JOURNAL_RECOVERED:
+        title = "Movimiento recuperado"; detail = "Se recuper\xC3\xB3 tras un corte o reinicio"; break;
+    case notice_log::Type::JOURNAL_DAMAGED:
+        title = "Diario de movimientos da\xC3\xB1" "ado"; detail = "Una l\xC3\xADnea no se pudo leer; hay copia"; break;
+    case notice_log::Type::DATA_RESET:
+        title = "Datos borrados"; detail = "Se hizo un restablecimiento"; break;
+    case notice_log::Type::STORAGE_FAULT:
+        title = "Memoria interna con error"; detail = "No se guardan movimientos; avisa a soporte"; break;
     default:
         title = "Hora sin sincronizar"; detail = "No se pueden registrar movimientos"; break;
     }
@@ -38,12 +60,20 @@ void describe(notice_log::Type type, const char *&title, const char *&detail)
 
 void age_text(uint32_t when, uint32_t now, char *out, size_t size)
 {
-    if (when == 0) snprintf(out, size, "sin hora");
-    else if (now == 0 || now < when) snprintf(out, size, "antes");
-    else if (now - when < 60) snprintf(out, size, "ahora");
-    else if (now - when < 3600) snprintf(out, size, "hace %u min", static_cast<unsigned>((now - when) / 60));
-    else if (now - when < 86400) snprintf(out, size, "hace %u h", static_cast<unsigned>((now - when) / 3600));
-    else snprintf(out, size, "hace %u d", static_cast<unsigned>((now - when) / 86400));
+    if (when == 0) { snprintf(out, size, "sin hora"); return; }
+    if (now == 0 || now < when) { snprintf(out, size, "antes"); return; }
+    if (now - when < 60) { snprintf(out, size, "ahora"); return; }
+    if (now - when < 3600) { snprintf(out, size, "hace %u min", static_cast<unsigned>((now - when) / 60)); return; }
+    // Más de una hora: la hora real del aviso ("hoy 10:35", "ayer 18:02", "20 dic 09:15").
+    static const char *const MONTHS[] = {"ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"};
+    time_t when_t = static_cast<time_t>(when), now_t = static_cast<time_t>(now);
+    struct tm when_tm = {}, now_tm = {};
+    localtime_r(&when_t, &when_tm);
+    localtime_r(&now_t, &now_tm);
+    const int day_diff = (now_tm.tm_year - when_tm.tm_year) * 366 + (now_tm.tm_yday - when_tm.tm_yday);
+    if (day_diff == 0) snprintf(out, size, "hoy %02d:%02d", when_tm.tm_hour, when_tm.tm_min);
+    else if (day_diff == 1) snprintf(out, size, "ayer %02d:%02d", when_tm.tm_hour, when_tm.tm_min);
+    else snprintf(out, size, "%d %s %02d:%02d", when_tm.tm_mday, MONTHS[when_tm.tm_mon % 12], when_tm.tm_hour, when_tm.tm_min);
 }
 
 void mark_read(void *) { notice_log::mark_all_read(); }

@@ -2,6 +2,10 @@
 
 #include <Preferences.h>
 #include <string.h>
+#include <time.h>
+#include <mutex>
+
+#include "../time/time_manager.h"
 
 namespace notice_log {
 namespace {
@@ -9,6 +13,7 @@ namespace {
 constexpr char NAMESPACE[] = "banco_notice";
 constexpr char KEY[] = "list";
 
+std::recursive_mutex s_mutex;
 Notice s_list[MAX_NOTICES] = {};
 uint8_t s_count = 0;
 bool s_loaded = false;
@@ -38,6 +43,7 @@ void save()
 
 void add(Type type, uint32_t when)
 {
+    std::lock_guard<std::recursive_mutex> lock(s_mutex);
     load();
     Notice fresh = {static_cast<uint8_t>(type), 0, 1, when};
     uint8_t drop = s_count < MAX_NOTICES ? s_count : MAX_NOTICES - 1;  // slot that gets overwritten
@@ -53,16 +59,23 @@ void add(Type type, uint32_t when)
     save();
 }
 
-uint8_t count() { load(); return s_count; }
+void add_now(Type type)
+{
+    add(type, time_manager.isSynchronized() ? static_cast<uint32_t>(time(nullptr)) : 0U);
+}
+
+uint8_t count() { std::lock_guard<std::recursive_mutex> lock(s_mutex); load(); return s_count; }
 
 const Notice *at(uint8_t index)
 {
+    std::lock_guard<std::recursive_mutex> lock(s_mutex);
     load();
     return index < s_count ? &s_list[index] : nullptr;
 }
 
 uint8_t unread()
 {
+    std::lock_guard<std::recursive_mutex> lock(s_mutex);
     load();
     uint8_t total = 0;
     for (uint8_t i = 0; i < s_count; ++i)
@@ -72,6 +85,7 @@ uint8_t unread()
 
 void mark_all_read()
 {
+    std::lock_guard<std::recursive_mutex> lock(s_mutex);
     load();
     if (unread() == 0) return;
     for (uint8_t i = 0; i < s_count; ++i) s_list[i].read = 1;

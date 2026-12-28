@@ -147,6 +147,15 @@ public:
     bool mount();
     // Releases the card and the bus and mounts again with the expander given to begin().
     bool remount();
+    // Recuperación automática (etapa 1b del plan): si la tarjeta quedó en error (p. ej. el selector de CS
+    // por I2C falló una vez al arrancar), vuelve a montarla sin reiniciar. Con pausa entre intentos:
+    // 5 s los primeros 6, luego 30 s. Llamar desde loop() cuando no haya diagnóstico ni OTA en curso.
+    bool needsRecovery() const;
+    bool recoverIfFailed();
+    // Detección de tarjeta retirada o sin respuesta: llamar desde loop() cada ~3 s (solo con la tarjeta lista y sin
+    // diagnóstico ni OTA). Si la tarjeta no contesta dos veces seguidas pasa a SD_NOT_PRESENT ("Sin microSD"); la
+    // recuperación automática vuelve a montarla cuando se reinserta. No escribe ni lee datos.
+    void probeCard();
     bool unmount();
 
     // Board PRE/POST_BOARD_DEL hooks. The owner remains retained until Board
@@ -186,6 +195,12 @@ public:
                            bool replace = true);
     SdFileResult writeFile(const char *path, const String &contents,
                            bool replace = true);
+    // Agrega bytes al final de un archivo (lo crea si no existe; la carpeta debe existir). Para historiales
+    // que solo crecen (historial/AAAA-MM.ndjson). Una línea por llamada: un corte deja a lo sumo una línea parcial.
+    SdFileResult appendFile(const char *path, const uint8_t *data, size_t length);
+    // Lee hasta `capacity` bytes del FINAL del archivo (para leer lo último sin recorrerlo entero).
+    SdFileResult readFileTail(const char *path, uint8_t *buffer, size_t capacity, size_t &read_length,
+                              uint64_t &file_size);
     // O_EXCL creation only; never recovers/replaces/removes. Partial files remain on error.
     SdFileResult createFileExclusive(const char *path, const uint8_t *data, size_t length);
     // Exclusive diagnostic lease: other tasks receive CLOSING until released.
@@ -227,6 +242,9 @@ private:
 
     SdState state_ = SdState::SD_NOT_PRESENT;
     SdError error_ = SdError::NONE;
+    uint32_t last_recovery_ms_ = 0;
+    uint8_t recovery_attempts_ = 0;
+    uint8_t probe_failures_ = 0;
     SdCardType card_type_ = SdCardType::NONE;
     std::shared_ptr<esp_panel::drivers::IO_Expander> expander_owner_;
     esp_expander::Base *expander_ = nullptr;
