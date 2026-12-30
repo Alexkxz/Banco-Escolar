@@ -120,10 +120,18 @@ bool available()
 }
 
 LoadResult load(EvalSubject *subjects, EvalRubric (*rubrics)[TRIMESTERS][MAX_RUBRICS],
-                uint8_t (*rubric_count)[TRIMESTERS], uint8_t &count, uint16_t &next_id)
+                uint8_t (*rubric_count)[TRIMESTERS], uint8_t &count, uint16_t &next_id,
+                uint16_t *skipped_ids, uint8_t *skipped_count)
 {
     count = 0;
     next_id = 1;
+    if (skipped_count != nullptr) *skipped_count = 0;
+    // Un archivo ilegible se omite de la lista pero su id se anota: asi el indice no lo pierde al guardarse.
+    auto skip = [&](uint16_t id) {
+        if (skipped_ids == nullptr || skipped_count == nullptr || *skipped_count >= MAX_SUBJECTS) return;
+        skipped_ids[(*skipped_count)++] = id;
+        if (id >= next_id) next_id = static_cast<uint16_t>(id + 1);
+    };
     if (!available()) return LoadResult::UNAVAILABLE;
     bool exists = false;
     if (!sd_manager.fileExists(INDEX_PATH, exists).ok()) return LoadResult::UNAVAILABLE;
@@ -141,11 +149,11 @@ LoadResult load(EvalSubject *subjects, EvalRubric (*rubrics)[TRIMESTERS][MAX_RUB
         char path[64];
         subject_path(id, path, sizeof(path));
         document.clear();
-        if (!read_json(path, document)) continue;  // archivo perdido o danado: se omite, no se borra
+        if (!read_json(path, document)) { skip(id); continue; }  // archivo perdido o danado: se omite, no se borra
         EvalSubject subject;
         EvalRubric parsed[TRIMESTERS][MAX_RUBRICS];
         uint8_t parsed_count[TRIMESTERS] = {};
-        if (!parse_subject(document, subject, parsed, parsed_count)) continue;
+        if (!parse_subject(document, subject, parsed, parsed_count)) { skip(id); continue; }
         subject.id = id;
         subjects[count] = subject;
         memcpy(rubrics[count], parsed, sizeof(parsed));
@@ -186,7 +194,8 @@ bool save_subject(const EvalSubject &subject, const EvalRubric (*rubrics)[MAX_RU
     return write_json(path, document);
 }
 
-bool save_index(const EvalSubject *subjects, uint8_t count, uint16_t next_id)
+bool save_index(const EvalSubject *subjects, uint8_t count, uint16_t next_id,
+                const uint16_t *skipped_ids, uint8_t skipped_count)
 {
     if (!available()) return false;
     DynamicJsonDocument document(2048);
@@ -194,6 +203,7 @@ bool save_index(const EvalSubject *subjects, uint8_t count, uint16_t next_id)
     document["sig"] = next_id;
     JsonArray ids = document.createNestedArray("asig");
     for (uint8_t i = 0; i < count; ++i) ids.add(subjects[i].id);
+    for (uint8_t i = 0; skipped_ids != nullptr && i < skipped_count; ++i) ids.add(skipped_ids[i]);
     return write_json(INDEX_PATH, document);
 }
 

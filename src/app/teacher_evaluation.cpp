@@ -1,6 +1,7 @@
 #include "teacher_evaluation.h"
 
 #include <esp_heap_caps.h>
+#include <lvgl.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -23,12 +24,15 @@ struct Store {
     uint8_t rubric_count[EVAL_MAX_SUBJECTS][EVAL_TRIMESTERS];
     uint8_t subject_count;
     uint16_t next_id;  // siguiente id de asignatura (nunca se reutiliza)
+    uint16_t skipped_ids[EVAL_MAX_SUBJECTS];  // asignaturas cuyo archivo no se pudo leer: se conservan en el indice
+    uint8_t skipped_count;
 };
 
 Store *s_store = nullptr;  // PSRAM
 bool s_loaded = false;     // true: lo que hay en RAM coincide con la microSD y los cambios se guardan
-bool s_dirty = false;      // cambios hechos sin microSD: no se vuelve a leer la tarjeta encima
-bool s_warned = false;
+bool s_dirty = false;      // cambios hechos sin microSD: se guardan cuando la tarjeta este vacia (ver sync_with_card)
+bool s_unsaved = false;    // en esta accion hubo un cambio que no se pudo guardar por falta de microSD
+bool s_skip_warned = false;  // ya se aviso (una vez por encendido) de asignaturas ilegibles
 bool s_wrote = false;      // se guardo algo en esta accion
 bool s_failed = false;     // algo no se pudo guardar en esta accion
 Step s_step = Step::HOME;
@@ -38,6 +42,19 @@ uint8_t s_trimester = 0;  // trimestre que se ve y edita (0..2); no se guarda
 
 void persist_subject(uint8_t index);
 void persist_index();
+
+void show_note(void *text) { teacher_host::note(static_cast<const char *>(text)); }
+// Para avisos que nacen mientras se arma la pantalla: aun no es la activa. `text` debe ser estatico.
+void note_later(const char *text) { lv_async_call(show_note, const_cast<char *>(text)); }
+
+// Escribe todo lo que hay en RAM en una microSD vacia. false si algo no se pudo escribir.
+bool flush_all()
+{
+    for (uint8_t i = 0; i < s_store->subject_count; ++i)
+        if (!evaluation_store::save_subject(s_store->subjects[i], s_store->rubrics[i], s_store->rubric_count[i])) return false;
+    return evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id,
+                                        s_store->skipped_ids, s_store->skipped_count);
+}
 
 void seed()
 {
@@ -59,20 +76,40 @@ void seed()
     s_store->subject_count = 1;
 }
 
-// Lee la microSD mientras no se haya leido y no haya cambios sin guardar.
+// Lee la microSD mientras no se haya leido. Si hubo cambios sin tarjeta (s_dirty):
+//  - tarjeta vacia: se guardan los cambios;
+//  - tarjeta con datos: manda la tarjeta (sobrescribirla perderia lo que ya tenia) y se avisa que los cambios
+//    hechos sin tarjeta se descartaron.
 void sync_with_card()
 {
-    if (s_loaded || s_dirty || s_store == nullptr || !evaluation_store::available()) return;
+    if (s_loaded || s_store == nullptr || !evaluation_store::available()) return;
     Store *loaded = static_cast<Store *>(heap_caps_calloc(1, sizeof(Store), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (loaded == nullptr) return;
     switch (evaluation_store::load(loaded->subjects, loaded->rubrics, loaded->rubric_count, loaded->subject_count,
-                                   loaded->next_id)) {
+                                   loaded->next_id, loaded->skipped_ids, &loaded->skipped_count)) {
     case evaluation_store::LoadResult::LOADED:
         memcpy(s_store, loaded, sizeof(Store));
         s_loaded = true;
+        if (s_dirty) {
+            s_dirty = false;
+            note_later("Se carg\xC3\xB3 la microSD: se descartaron los cambios hechos sin tarjeta");
+        } else if (s_store->skipped_count > 0 && !s_skip_warned) {
+            s_skip_warned = true;
+            note_later("Una asignatura no se pudo leer en la microSD. Se conserva sin cambios");
+        }
         break;
-    case evaluation_store::LoadResult::EMPTY:  // primera vez con esta tarjeta: se guarda la asignatura de ejemplo
-        s_loaded = true;
+    case evaluation_store::LoadResult::EMPTY:
+        if (s_dirty) {  // primera vez con esta tarjeta y hay cambios hechos sin ella: se guardan
+            if (flush_all()) {
+                s_loaded = true;
+                s_dirty = false;
+                note_later("Cambios guardados en la microSD");
+            } else {
+                note_later("No se pudo guardar en la microSD");
+            }
+            break;
+        }
+        s_loaded = true;  // primera vez con esta tarjeta: se guarda la asignatura de ejemplo
         for (uint8_t i = 0; i < s_store->subject_count; ++i) persist_subject(i);
         persist_index();
         break;
@@ -95,9 +132,7 @@ bool ensure()
 void warn_unsaved()
 {
     s_dirty = true;
-    if (s_warned) return;
-    s_warned = true;
-    teacher_host::note("Sin microSD: los cambios no se guardan");
+    s_unsaved = true;  // se avisa en announce_saved(), una vez por accion y con la pantalla ya dibujada
 }
 
 void persist_subject(uint8_t index)
@@ -113,7 +148,8 @@ void persist_subject(uint8_t index)
 void persist_index()
 {
     if (!s_loaded) { warn_unsaved(); return; }
-    if (evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id))
+    if (evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id, s_store->skipped_ids,
+                                     s_store->skipped_count))
         s_wrote = true;
     else
         s_failed = true;
@@ -122,9 +158,10 @@ void persist_index()
 // Avisa el resultado de lo guardado en esta accion (llamar DESPUES de redibujar, para que el aviso quede en la pantalla nueva).
 void announce_saved()
 {
-    if (s_failed) teacher_host::note("No se pudo guardar en la microSD");
+    if (s_unsaved) teacher_host::note("Sin microSD: cambios sin guardar");
+    else if (s_failed) teacher_host::note("No se pudo guardar en la microSD");
     else if (s_wrote) teacher_host::note("Cambios guardados en la microSD");
-    s_wrote = s_failed = false;
+    s_wrote = s_failed = s_unsaved = false;
 }
 
 void redraw() { teacher_host::go(teacher_host::View::EVALUATION); }
