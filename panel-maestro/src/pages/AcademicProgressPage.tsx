@@ -8,6 +8,8 @@ import { demoPanelService } from '../services/demoPanelService'
 import { academicLevelLabels, academicResult, aspectLabel, aspectLevel, aspects, aspectLabels, comprehensionTotal, dictationPercentage, readingLevel, schoolDateAt, type AcademicDraft, type AcademicKind, type AcademicRecord, type AcademicRules, type ComprehensionAspect, type SchoolApplication } from '../services/schoolDomain'
 import { movementDateFormatter } from '../services/movementQueries'
 import type { Student } from '../models/domain'
+import { ProgressOverview } from '../evaluation/ProgressOverview'
+import { useEvaluation } from '../evaluation/store'
 import { AcademicAnalytics, type AcademicFilters, type AcademicTab } from './AcademicAnalytics'
 
 type ViewState = { status: 'loading' } | { status: 'error' } | { status: 'ready'; students: readonly Student[]; records: AcademicRecord[]; applications: SchoolApplication[]; rules: AcademicRules }
@@ -22,6 +24,9 @@ export function AcademicProgressPage({ service = demoPanelService as DemoPanelDa
   const [tab, setTab] = useState<AcademicTab>('summary'); const [gradeFilter, setGradeFilter] = useState(''); const [groupFilter, setGroupFilter] = useState(''); const [mode, setMode] = useState<'group' | 'student'>('group'); const [chartStudentId, setChartStudentId] = useState(201); const [from, setFrom] = useState(''); const [through, setThrough] = useState('')
   const [draft, setDraft] = useState<AcademicDraft>(blankDraft(201)); const [selectedStudent, setSelectedStudent] = useState(201); const [selectedDate, setSelectedDate] = useState(today()); const [kind, setKind] = useState<AcademicKind>('READING')
   const [draftValues, setDraftValues] = useState<DraftInputs>(blankInputs); const draftCache = useRef(new Map<string, { values: DraftInputs; draft: AcademicDraft }>()); const [editorOpen, setEditorOpen] = useState(false); const [message, setMessage] = useState(''); const [error, setError] = useState(''); const [busy, setBusy] = useState(false)
+  const evaluation = useEvaluation()
+  const [records, setRecords] = useState(false)
+  const overview = evaluation !== null && !records
   const reload = () => setAttempt((value) => value + 1)
   useEffect(() => { let live = true; setState({ status: 'loading' }); Promise.all([service.getStudents(), service.getAcademicRecords(), service.getSchoolApplications(), service.getSchoolRules()]).then(([students, records, applications, rules]) => { if (live) setState({ status: 'ready', students, records, applications, rules: rules.academic }) }).catch(() => { if (live) setState({ status: 'error' }) }); return () => { live = false } }, [service, attempt])
   useEffect(() => {
@@ -65,7 +70,15 @@ export function AcademicProgressPage({ service = demoPanelService as DemoPanelDa
   const openRegistration = (requestedKind: AcademicKind | null) => { if (requestedKind) setKind(requestedKind); setEditorOpen(true) }
   const clearFilters = () => { setGradeFilter(''); setGroupFilter(''); setMode('group'); setFrom(''); setThrough('') }
   return <>
-    <PageHeader eyebrow="GESTIÓN" title="Progreso académico" description="Captura y consulta de evaluaciones. Guardar un resultado no modifica Áureos." />
+    {evaluation ? <>
+      <h1 className="eval-hidden">Progreso académico</h1>
+      <div className="eval-segment progress-views" role="group" aria-label="Qué consultar">
+        <button type="button" aria-pressed={overview} onClick={() => setRecords(false)}>Avance de los alumnos</button>
+        <button type="button" aria-pressed={records} onClick={() => setRecords(true)}>Capturas para Áureos</button>
+      </div>
+    </> : <PageHeader eyebrow="GESTIÓN" title="Progreso académico" description="Captura y consulta de evaluaciones. Guardar un resultado no modifica Áureos." />}
+    {overview && <ProgressOverview data={evaluation} />}
+    {!overview && <>
     {state.status === 'loading' && <Card role="status">Cargando registros y reglas…</Card>}
     {state.status === 'error' && <Card role="alert"><strong>No se pudo consultar el progreso académico.</strong><p>El error no se considera una colección vacía.</p><Button variant="primary" onClick={reload}>Reintentar</Button></Card>}
     {state.status === 'ready' && <>
@@ -109,6 +122,7 @@ export function AcademicProgressPage({ service = demoPanelService as DemoPanelDa
           </article>
         })}</div>}
       </Card>
+    </>}
     </>}
   </>
 }

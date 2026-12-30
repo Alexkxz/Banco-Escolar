@@ -14,7 +14,7 @@ function downloadText(text: string, name: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
-function backupFileName() { return `banco-escolar-respaldo-${new Date().toISOString().replace(/[:.]/g, '-')}.json` }
+function backupFileName() { return `edukdata-respaldo-${new Date().toISOString().replace(/[:.]/g, '-')}.json` }
 
 export function DemoBackupPanel() {
   const fileInput = useRef<HTMLInputElement>(null)

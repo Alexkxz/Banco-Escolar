@@ -21,6 +21,11 @@ int add(const char *name);
 // Numero 1-based de un nombre, o 0.
 uint8_t find(const char *name);
 // Nombre del campo n (1-based), o nullptr.
-const char *name_of(uint8_t number);
+const char *name_of(uint8_t number);  // nullptr si el numero no existe o el campo fue borrado
+// Un campo borrado conserva su numero (los demas numeros no cambian) y no se reutiliza; su nombre queda vacio.
+bool is_active(uint8_t number);
+uint8_t active_count();                       // campos que no estan borrados
+bool rename(uint8_t number, const char *name);  // false si el nombre esta vacio, es largo o ya existe
+bool remove(uint8_t number);
 
 }  // namespace activity_fields

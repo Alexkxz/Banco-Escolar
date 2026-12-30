@@ -1,0 +1,48 @@
+/* Lista compacta: un renglón por alumno. */
+.page-content:has(.att-card) { width: 100%; padding: 12px 16px 24px; }
+.att-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.card.att-card { max-width: 72rem; margin: 0 auto; padding: 12px 14px; }
+.att-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 8px; }
+.att-bar h2 { margin: 0; font-size: var(--type-section); }
+.att-bar label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-secondary); }
+.att-bar input, .att-extra input { min-height: 2.1rem; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
+.att-counts { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 0 auto; padding: 0; list-style: none; }
+.att-counts li { padding: 3px 10px; border-radius: 12px; background: var(--surface-soft); font-size: var(--type-secondary); }
+.att-counts .att-ok { background: rgb(69 167 127 / 22%); }
+.att-counts .att-late { background: rgb(216 165 61 / 25%); }
+.att-counts .att-bad { background: rgb(196 87 79 / 22%); }
+.att-list { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.att-list .attendance-row { display: grid; grid-template-columns: minmax(11rem, 18rem) auto minmax(0, 1fr); align-items: center; gap: 4px 14px; margin: 0; padding: 5px 10px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+.att-list .attendance-row:last-child { border-bottom: 0; }
+.att-list .attendance-row:nth-child(even) { background: var(--surface-soft); }
+.att-name { min-width: 0; line-height: 1.25; }
+.att-name strong { display: block; overflow: hidden; font-size: var(--type-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.att-name span { color: var(--muted); font-size: 0.75rem; }
+.att-status { display: inline-flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--surface); }
+.att-status button { min-width: 5.4rem; min-height: 2.1rem; padding: 0 10px; border: 0; border-right: 1px solid var(--line); background: none; color: var(--ink); font-size: var(--type-secondary); font-weight: 650; cursor: pointer; }
+.att-status button:last-child { border-right: 0; }
+.att-status button:disabled { color: var(--muted); opacity: .5; cursor: not-allowed; }
+.att-status button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+.att-status button.att-ok[aria-pressed="true"] { background: #17765a; }
+.att-status button.att-bad[aria-pressed="true"] { background: #b0453d; }
+.att-extra { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; font-size: var(--type-secondary); }
+.att-extra p { margin: 0; }
+.att-extra .button { min-height: 2.1rem; }
+.att-extra .school-application-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; }
+.att-extra:has(.school-application-review), .att-wide { grid-column: 1 / -1; }
+.att-amount { font-weight: 650; }
+.att-note { margin: 8px 2px 0; color: var(--muted); font-size: var(--type-secondary); }
+@media (max-width: 700px) { .att-list .attendance-row { grid-template-columns: minmax(0, 1fr); } .att-status { justify-self: stretch; } .att-status button { flex: 1; min-width: 0; } .att-counts { margin-left: 0; } .att-extra:empty { display: none; } }
+.att-list .attendance-row { grid-template-columns: minmax(12rem, 20rem) auto minmax(0, 1fr); }
+.att-status button.att-late[aria-pressed="true"] { background: #9a6a10; }
+.att-extra input { flex: 1 1 9rem; min-width: 0; max-width: 14rem; }
+.att-amount { min-width: 5.5rem; }
+@media (max-width: 700px) { .att-list .attendance-row { grid-template-columns: minmax(0, 1fr); } }
+/* Lista con líneas marcadas y nombres sobre su propio color. */
+.att-list { border: 2px solid #6f89bd; }
+.att-list .attendance-row { border-bottom: 2px solid #6f89bd; padding-top: 0; padding-bottom: 0; padding-left: 0; align-items: stretch; }
+.att-list .attendance-row > * { align-self: center; padding: 5px 0; }
+.att-list .attendance-row > .att-name { align-self: stretch; display: grid; align-content: center; padding: 5px 10px; border-right: 2px solid #6f89bd; background: #b6e3f7; }
+.att-list .attendance-row > .att-status { padding: 0; margin: 5px 0; }
+[data-theme="dark"] .att-list, [data-theme="dark"] .att-list .attendance-row, [data-theme="dark"] .att-list .attendance-row > .att-name { border-color: #3d5590; }
+[data-theme="dark"] .att-list .attendance-row > .att-name { background: #103a66; }

@@ -1,5 +1,6 @@
 /** Archivos con el mismo formato que la terminal lee en `banco_escolar/` y su registro de cambios. */
 import { dictationGrade } from './calc'
+import { catalogFiles, DIR } from './catalog'
 import type { EvaluationData } from './types'
 
 export function terminalFiles(data: EvaluationData): Record<string, unknown> {
@@ -26,6 +27,8 @@ export function terminalFiles(data: EvaluationData): Record<string, unknown> {
       comprension: (data.comprehension.scores[id] ?? []).flatMap((readings, t) => readings.flatMap((lic, i) => (lic.every((v) => v === null) || lic.every((v) => v === 0) ? [] : [{ trimestre: t + 1, lectura: i + 1, lic }]))),
     }
   }
+  // Sin asignaturas no se escribe nada: un índice vacío borraría la lista de la terminal.
+  if (data.catalog?.subjects.length) for (const [name, content] of Object.entries(catalogFiles(data.catalog))) files[`${DIR}/${name}`] = content
   return files
 }
 

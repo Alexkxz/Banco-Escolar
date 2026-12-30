@@ -35,7 +35,7 @@
 .eval-field th, .eval-field td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 .eval-field label { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; margin-top: 4px; font-weight: 500; }
 .eval-extra { font-size: var(--type-secondary); }
-.eval-average { float: right; min-width: 2.4rem; margin-left: 8px; padding: 1px 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); text-align: center; }
+.eval-average { display: inline-block; min-width: 2.4rem; margin-left: 8px; padding: 1px 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); text-align: center; }
 .eval-nodata { width: 100%; min-height: 2.25rem; border: 1px dashed var(--line); border-radius: 6px; background: var(--surface-soft); color: var(--muted); font: inherit; cursor: pointer; }
 .eval-title { min-height: var(--control-height); width: min(100%, 22rem); padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; }
 .eval-head { padding: 2px 4px; border: 0; background: none; color: inherit; font: inherit; font-weight: 700; cursor: pointer; white-space: nowrap; }
@@ -73,7 +73,7 @@
 .eval-views { flex-wrap: wrap; }
 .eval-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--muted); font-size: var(--type-secondary); }
 .eval-table .eval-group-start { border-left: 2px solid var(--line); }
-.eval-field-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.eval-field-head > div { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 10px; }
 .eval-total { color: var(--muted); font-weight: 500; }
 .eval-total-off { padding: 2px 8px; border-radius: 10px; background: var(--warning-soft); color: var(--ink); }
 .eval-mini { padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--accent); font: inherit; cursor: pointer; }
@@ -82,3 +82,178 @@
 .eval-weight .eval-cell input { width: 3.4rem; min-height: 1.9rem; }
 .eval-final { font-weight: 700; }
 .eval-dialog select { width: 100%; }
+
+/* Distribución compacta: la tabla usa todo el ancho y la captura se ve como hoja de cálculo. */
+.page-content:has(.eval-top) { width: 100%; padding: 12px 16px 24px; }
+.eval-top.card { margin-bottom: 8px; }
+.eval-bar { padding: 7px 10px; gap: 8px; }
+.eval-bar-tabs { padding-top: 0; padding-bottom: 0; }
+.eval-segment button { min-height: 1.9rem; padding: 0 11px; }
+.eval-tabs button { min-height: 2.5rem; }
+.eval-top .button { min-height: 2.15rem; padding: 0 11px; }
+.eval-add { padding: 4px 0; }
+.eval-note { margin: 4px 0; line-height: 1.4; }
+.eval-subtitle { margin: 10px 0 4px; }
+.eval-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin-bottom: 4px; }
+.eval-filters .eval-select { display: flex; align-items: center; gap: 8px; }
+.eval-filters select { min-height: 2.1rem; }
+.eval-filters .eval-note { flex: 1 1 24rem; }
+.eval-grade-bar { justify-content: flex-start; margin-bottom: 4px; }
+.eval-grade-bar .button { min-height: 2.3rem; }
+.eval-scope { margin-left: auto; gap: 6px; }
+.eval-table-scroll { max-height: calc(100vh / var(--text-zoom, 1) - 210px); min-height: 12rem; }
+.eval-table { min-width: 100%; }
+.eval-table thead { position: sticky; top: 0; z-index: 3; }
+.eval-table th, .eval-table td { padding: 2px 4px; }
+.eval-table thead th { padding: 4px 6px; }
+.eval-table tbody tr > * { height: 2.15rem; }
+.eval-table tbody tr:nth-child(even) > * { background: var(--surface-soft); }
+.eval-table tbody tr:hover > *, .eval-table tbody tr:focus-within > * { background: var(--accent-soft); }
+.eval-table .eval-name { min-width: 17rem; max-width: 22rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eval-table tbody .eval-cell input { width: 100%; min-width: 2.6rem; min-height: 1.9rem; border-color: transparent; background: transparent; }
+.eval-table tbody .eval-cell input:hover { border-color: var(--line); }
+.eval-table tbody .eval-cell input:focus { background: var(--surface); border-color: var(--accent); }
+.eval-table .eval-weight .eval-cell input { min-height: 1.6rem; width: 3rem; }
+.eval-table .eval-level { padding: 1px 8px; }
+.eval-nodata { min-height: 1.8rem; }
+@media (max-width: 800px) { .eval-scope { margin-left: 0; } .eval-table .eval-name { min-width: 9rem; max-width: 10rem; white-space: normal; } .eval-table-scroll { max-height: 70vh; } }
+.eval-table .eval-name { min-width: 11rem; max-width: 15rem; }
+.eval-top.card { grid-template-columns: minmax(0, 1fr); }
+#eval-panel section .eval-select { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+@media (max-width: 800px) { .eval-table .eval-name { min-width: 7.5rem; max-width: 9rem; } .eval-segment, .eval-downloads { box-sizing: border-box; min-width: 0; } .eval-segment button { min-width: 0; } }
+.eval-check { display: flex; align-items: center; gap: 8px; font-size: var(--type-secondary); }
+.eval-filters .button { display: inline-flex; align-items: center; gap: 6px; min-height: 2.15rem; }
+.eval-table .eval-long .eval-head { white-space: normal; }
+@media (min-width: 801px) { .eval-table .eval-name { max-width: none; white-space: nowrap; } }
+/* El ancho de la columna de alumno lo decide el maestro arrastrando su borde. */
+.eval-table .eval-name { min-width: 0; max-width: none; white-space: nowrap; overflow: visible; }
+.eval-table thead .eval-name { position: sticky; left: 0; }
+.eval-namebox { display: flex; align-items: center; gap: 6px; overflow: hidden; }
+.eval-namebox em { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-style: normal; }
+.eval-namebox .eval-average { flex: none; margin: 0; }
+.eval-resize { position: absolute; top: 0; right: -1px; width: 9px; height: 100%; border-right: 3px solid var(--accent); opacity: .35; cursor: col-resize; touch-action: none; }
+.eval-resize:hover, .eval-resize:focus-visible { opacity: 1; }
+/* Nombres centrados; el número queda a la izquierda. */
+.eval-table .eval-name .eval-namebox { justify-content: center; text-align: center; }
+.eval-namebox em { text-align: center; }
+.eval-dialog-wide { width: min(100%, 38rem); }
+.eval-block { min-width: 0; margin: 14px 0 0; padding: 0; border: 0; }
+.eval-block legend { padding: 0; margin-bottom: 8px; font-size: var(--type-secondary); font-weight: 700; }
+.eval-block > small { color: var(--muted); }
+.eval-dialog label.eval-block .eval-title { width: 9rem; justify-self: start; }
+.eval-kinds { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: 8px; }
+.eval-kind { position: relative; display: grid; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.eval-kind input { position: absolute; opacity: 0; pointer-events: none; }
+.eval-kind small { color: var(--muted); }
+.eval-kind-on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+.eval-kind:focus-within { outline: 3px solid var(--cyan-500); outline-offset: 1px; }
+.eval-percents { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 12px; margin-top: 8px; }
+.eval-percent { display: grid; justify-items: start; gap: 6px; }
+.eval-unit { display: flex; align-items: center; gap: 6px; }
+.eval-dialog .eval-unit .eval-title { width: 6rem; }
+.eval-sum { color: var(--muted); }
+.eval-sum-off { padding: 2px 8px; border-radius: 10px; background: var(--warning-soft); color: var(--ink); }
+.eval-dialog-wide header p { margin-bottom: 10px; }
+.eval-dialog-wide .eval-block { margin-top: 10px; }
+.eval-dialog-wide .eval-kind { padding: 7px 10px; line-height: 1.3; }
+.eval-dialog-wide .eval-title { min-height: 2.3rem; }
+.eval-dialog.card { padding: 20px 22px; }
+.eval-dialog-new { width: min(100%, 54rem); }
+.eval-columns { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 0 22px; align-items: start; }
+.eval-dialog-new .eval-kinds { grid-template-columns: 1fr 1fr; }
+@media (max-width: 700px) { .eval-columns { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 700px) { .eval-dialog-new .eval-kind small { display: none; } }
+/* Las ventanas crecen solo hasta 115 % para que sigan cabiendo sin barras de desplazamiento. */
+.eval-dialog { zoom: calc(min(var(--text-zoom, 1), 1.15) / var(--text-zoom, 1)); }
+/* Trimestres como pestañas grandes, cada uno con su color. */
+.eval-top [data-trimester="1"], .eval-top[data-trimester="1"] { --trimester: #00719b; }
+.eval-top [data-trimester="2"], .eval-top[data-trimester="2"] { --trimester: #1c2f6b; }
+.eval-top [data-trimester="3"], .eval-top[data-trimester="3"] { --trimester: #b25600; }
+.eval-top.card { border-top: 4px solid var(--trimester); }
+.eval-trimesters { display: flex; flex-wrap: wrap; gap: 6px; }
+.eval-trimesters button { min-height: 2.6rem; padding: 0 18px; border: 2px solid var(--trimester); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: var(--type-body); font-weight: 700; cursor: pointer; }
+.eval-trimesters button[aria-pressed="true"] { background: var(--trimester); color: #fff; }
+/* Pestañas de aspectos: se arrastran para acomodarlas. */
+.eval-bar-tabs { padding-top: 8px; background: var(--surface-soft); border-radius: 0 0 12px 12px; }
+.eval-tabs { gap: 4px; }
+.eval-tabs button { min-height: 2.6rem; border: 1px solid var(--line); border-bottom: 3px solid transparent; border-radius: 9px 9px 0 0; background: var(--surface); cursor: grab; }
+.eval-tabs button[aria-selected="true"] { border-color: var(--line); border-bottom-color: var(--trimester); color: var(--ink); box-shadow: inset 0 3px 0 var(--trimester); }
+@media (max-width: 800px) { .eval-trimesters { width: 100%; } .eval-trimesters button { flex: 1; padding: 0 4px; font-size: var(--type-secondary); } }
+.eval-trend { display: block; width: 5rem; height: 1.5rem; margin: 0 auto; }
+.eval-trend polyline { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.eval-up { color: #17765a; }
+.eval-down { color: #b0453d; }
+.eval-table tbody tr.eval-group-row > * { border-top: 2px solid var(--line); font-weight: 700; }
+.page-content:has(.progress-views) { width: 100%; padding: 12px 16px 24px; }
+.progress-views { margin-bottom: 8px; }
+/* El color de nivel gana al rayado de los renglones. */
+.eval-table tbody tr > td.level-RA { background: rgb(196 87 79 / 22%); }
+.eval-table tbody tr > td.level-CE { background: rgb(216 165 61 / 25%); }
+.eval-table tbody tr > td.level-E { background: rgb(69 167 127 / 22%); }
+[aria-label="Avance por alumno"] thead th:not(.eval-name) { min-width: 2.4rem; padding: 4px 3px; }
+[aria-label="Avance por alumno"] .eval-level { padding: 1px 6px; font-size: 0.75rem; }
+[aria-label="Avance por alumno"] .eval-trend { width: 4rem; }
+[data-theme="dark"] .eval-top [data-trimester="2"], [data-theme="dark"] .eval-top[data-trimester="2"] { --trimester: #4a67c4; }
+/* Cuadrícula marcada; encabezados en marino y nombres en celeste para separarlos de los datos. */
+.eval-table { --grid: #6f89bd; --head-bg: #001038; --head-line: #5a70a8; --name-bg: #b6e3f7; }
+[data-theme="dark"] .eval-table { --grid: #3d5590; --head-bg: #1c3477; --head-line: #5a76bd; --name-bg: #103a66; }
+.eval-table-scroll { border: 2px solid var(--grid, #6f89bd); }
+[data-theme="dark"] .eval-table-scroll { border-color: #3d5590; }
+.eval-table th, .eval-table td { border-right: 2px solid var(--grid); border-bottom: 2px solid var(--grid); }
+.eval-table thead th, .eval-table thead th.eval-name { border-color: var(--head-line); color: #fff; background: var(--head-bg); }
+.eval-table thead th small, .eval-table thead .eval-total { color: #c5d4f5; }
+.eval-table thead .eval-total-off { color: #001038; background: #ffd9ae; }
+.eval-table thead .eval-weight .eval-cell input { color: var(--ink); background: var(--surface); }
+.eval-table thead .eval-head:hover { color: #6fd8f7; }
+.eval-table tbody tr > th.eval-name { background: var(--name-bg); }
+.eval-table tbody tr:hover > th.eval-name, .eval-table tbody tr:focus-within > th.eval-name { box-shadow: inset 4px 0 var(--brand-orange); }
+.eval-table .eval-group-start { border-left: 3px solid var(--head-line, var(--grid)); }
+.eval-table tbody .eval-group-start { border-left-color: var(--grid); }
+.eval-table tbody tr.eval-group-row > * { border-top: 3px solid var(--grid); }
+/* Tema claro: renglones, niveles y casillas que se distingan a simple vista. */
+:root:not([data-theme="dark"]) .eval-table tbody tr:nth-child(even) > td { background: #e6eefb; }
+:root:not([data-theme="dark"]) .eval-table tbody tr:hover > td, :root:not([data-theme="dark"]) .eval-table tbody tr:focus-within > td { background: #ffefd9; }
+:root:not([data-theme="dark"]) .eval-table tbody tr > td.level-RA { background: #f6b9b2; }
+:root:not([data-theme="dark"]) .eval-table tbody tr > td.level-CE { background: #ffdf8a; }
+:root:not([data-theme="dark"]) .eval-table tbody tr > td.level-E { background: #aee3c4; }
+:root:not([data-theme="dark"]) .level-RA { background: #f6b9b2; }
+:root:not([data-theme="dark"]) .level-CE { background: #ffdf8a; }
+:root:not([data-theme="dark"]) .level-E { background: #aee3c4; }
+:root:not([data-theme="dark"]) .level-AV { background: #b4dcf8; }
+.eval-table tbody td { color: var(--ink); font-weight: 600; }
+.eval-nodata { border-color: var(--muted); color: var(--muted); }
+.eval-table tbody td.eval-up { color: #0d6b47; }
+.eval-table tbody td.eval-down { color: #a3271e; }
+[data-theme="dark"] .eval-table tbody td.eval-up { color: #6fd9a8; }
+[data-theme="dark"] .eval-table tbody td.eval-down { color: #ff9b91; }
+/* La columna de alumno mide lo que se arrastre; el espacio sobrante es para los datos. */
+.eval-table .eval-name { width: 1px; }
+.eval-table thead th.eval-narrow { width: 6.5rem; }
+.eval-table thead th.eval-rubro > * { display: inline-flex; vertical-align: middle; margin: 0 4px; }
+/* Asignaturas: las mismas fichas que la terminal. */
+.subjects-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 10px 0; }
+.subjects-bar .button { display: inline-flex; align-items: center; gap: 6px; }
+.subjects-bar p { flex: 1 1 18rem; margin: 0; color: var(--muted); font-size: var(--type-secondary); }
+.subjects-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 20rem), 1fr)); gap: 12px; align-items: start; }
+.subject.card { display: grid; gap: 8px; padding: 12px 14px; }
+.subject header { display: flex; align-items: center; gap: 10px; }
+.subject header h3 { flex: 1; margin: 0; font-size: var(--type-section); }
+.subject header small { display: block; color: var(--muted); font-size: var(--type-secondary); font-weight: 400; }
+.subject-badge { display: grid; flex: none; place-items: center; width: 2.8rem; height: 2.8rem; border-radius: 50%; font-weight: 800; }
+.subject-badge img { width: 1.8rem; height: 1.8rem; }
+.subject-total { display: flex; height: .6rem; overflow: hidden; border-radius: 6px; background: var(--surface-soft); }
+.subject ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.subject li button { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.subject li button span:nth-child(2) { flex: 1; }
+.subject li button small { display: block; color: var(--muted); }
+.subject-dot { flex: none; width: .8rem; height: .8rem; border-radius: 50%; }
+.subject-sum { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.subject-choices { display: flex; flex-wrap: wrap; gap: 6px; }
+.subject-choices label { position: relative; display: grid; place-items: center; min-width: 2.4rem; min-height: 2.4rem; border: 2px solid transparent; border-radius: 9px; cursor: pointer; }
+.subject-choices input { position: absolute; opacity: 0; pointer-events: none; }
+.subject-choices label:has(input:checked) { border-color: var(--ink); }
+.subject-choices label:focus-within { outline: 3px solid var(--cyan-500); outline-offset: 1px; }
+.subject-choices span.swatch { display: block; width: 1.7rem; height: 1.7rem; border-radius: 50%; }
+.subject-choices span.icon { display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: 8px; background: #334155; color: #fff; }
+.subject-choices span.icon img { width: 1.5rem; height: 1.5rem; }
+.eval-dialog .subject-new .eval-title { flex: 1; width: auto; }

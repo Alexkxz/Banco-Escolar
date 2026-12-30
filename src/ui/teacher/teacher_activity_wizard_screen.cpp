@@ -550,13 +550,26 @@ void build_step_subject(WizState *s)
             lv_obj_set_user_data(card, s);
             lv_obj_add_event_cb(card, subject_card_event, LV_EVENT_CLICKED,
                                 reinterpret_cast<void *>(static_cast<intptr_t>(index)));
-            lv_obj_t *badge = add_circle(card, 68, filled ? color.on_vivid : color.vivid, filled ? color.on_vivid : color.vivid);
-            lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 18);
-            char letter[5];
-            first_letter(subject.name, letter);
-            lv_obj_t *mark = create_label(badge, letter, filled ? color.vivid : color.on_vivid);
-            lv_obj_set_style_text_font(mark, ui_large_font(), 0);
-            lv_obj_center(mark);
+            const lv_img_dsc_t *icon_image = eval_icon_image(subject.icon);
+            if (icon_image != nullptr) {  // icono de la asignatura (blanco) teñido con el color de texto de la tarjeta
+                lv_obj_t *holder = lv_obj_create(card);
+                lv_obj_remove_style_all(holder);
+                lv_obj_set_size(holder, 68, 68);
+                lv_obj_align(holder, LV_ALIGN_TOP_MID, 0, 18);
+                lv_obj_clear_flag(holder, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+                lv_obj_t *img = add_art_image(holder, icon_image);
+                lv_img_set_zoom(img, 272);  // 64 -> 68 px
+                lv_obj_set_style_img_recolor(img, lv_color_hex(filled ? color.on_vivid : color.vivid), 0);
+                lv_obj_set_style_img_recolor_opa(img, LV_OPA_COVER, 0);
+            } else {
+                lv_obj_t *badge = add_circle(card, 68, filled ? color.on_vivid : color.vivid, filled ? color.on_vivid : color.vivid);
+                lv_obj_align(badge, LV_ALIGN_TOP_MID, 0, 18);
+                char letter[5];
+                first_letter(subject.name, letter);
+                lv_obj_t *mark = create_label(badge, letter, filled ? color.vivid : color.on_vivid);
+                lv_obj_set_style_text_font(mark, ui_large_font(), 0);
+                lv_obj_center(mark);
+            }
             lv_obj_t *name = create_label(card, subject.name != nullptr ? subject.name : "", filled ? color.on_vivid : COLOR_TEXT);
             lv_obj_set_style_text_font(name, ui_title_font(), 0);
             lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_CENTER, 0);

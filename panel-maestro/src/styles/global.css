@@ -467,3 +467,30 @@ body { font-size: var(--type-body); line-height: var(--line-body); }
 /* Startup is intentionally blocked until IndexedDB is ready. */
 .storage-gate{min-height:100vh;display:grid;align-content:center;justify-items:start;gap:.75rem;max-width:42rem;margin:auto;padding:2rem;color:var(--text-primary,#17202b);background:var(--surface,#fff)}
 .storage-gate h1,.storage-gate p{margin:0}.storage-gate h1{font-size:1.75rem}.storage-gate p{line-height:1.55}.storage-gate button{min-height:2.75rem;padding:.65rem 1rem;border:0;border-radius:.5rem;background:#1b5e50;color:#fff;font:inherit;font-weight:700;cursor:pointer}.storage-gate button:focus-visible{outline:3px solid #d69737;outline-offset:3px}
+/* Tamaño de letra elegido en la barra superior: agranda el contenido de la página. */
+.page-content { zoom: var(--text-zoom, 1); }
+
+/* Marca eduKdata: marino, celeste y naranja. */
+.sidebar { color: #dbe6ff; background: linear-gradient(165deg, var(--navy-950), var(--navy-900) 100%); }
+.brand-caption { color: #4fd0f4; }
+.sidebar .brand-logo-frame { display: grid; place-items: center; height: auto; min-height: 66px; padding: 8px 10px; border-radius: 12px; background: #fff; }
+.sidebar .brand-wordmark { width: 100%; max-width: 100%; margin: 0; }
+.sidebar .brand-emblem { display: none; }
+.nav-link.active { border-color: rgb(0 168 216 / 35%); background: linear-gradient(95deg, rgb(0 168 216 / 34%), rgb(0 168 216 / 10%)); box-shadow: inset 4px 0 var(--brand-orange); }
+.nav-link.active svg { color: #ff9a3c; }
+.topbar { border-bottom: 3px solid var(--cyan-500); }
+.button-primary { border-color: var(--brand-orange); color: #001038; background: var(--brand-orange); }
+.button-primary:hover { border-color: #ff9226; color: #001038; background: #ff9226; }
+.page-heading .eyebrow { color: var(--brand-orange); }
+.academic-tab.is-active { box-shadow: inset 0 3px 0 var(--brand-orange); }
+.card .section-header h2 { color: var(--ink); }
+@media (min-width: 801px) {
+  .sidebar-collapsed .sidebar .brand-logo-frame { min-height: 0; padding: 6px; }
+  .sidebar-collapsed .sidebar .brand-wordmark { display: none; }
+  .sidebar-collapsed .sidebar .brand-emblem { display: block; width: 44px; height: 44px; object-fit: contain; }
+}
+.academic-chart-table th, .academic-chart-table td { border-right: 2px solid var(--line); border-bottom: 2px solid var(--line); }
+.academic-chart-table thead th { color: #fff; background: var(--navy-900); }
+.academic-chart-table tbody th { background: var(--accent-soft); }
+:root:not([data-theme="dark"]) .page-heading .eyebrow { color: #a34e00; }
+:root:not([data-theme="dark"]) input::placeholder, :root:not([data-theme="dark"]) textarea::placeholder { color: #4a5878; }

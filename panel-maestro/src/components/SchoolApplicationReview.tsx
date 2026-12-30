@@ -4,7 +4,7 @@ import { Button } from './ui'
 import { DemoSchoolError, DemoPanelDataService, type SchoolApplicationPreview, type SchoolApplicationRequest } from '../services/DemoPanelDataService'
 import type { AcademicIndicator } from '../services/schoolDomain'
 
-export function SchoolApplicationReview({ service, recordType, recordId, studentId, indicator, alreadyApplied = false, onApplied }: { service: DemoPanelDataService; recordType: 'ACADEMIC' | 'ATTENDANCE'; recordId: number; studentId: number; indicator: AcademicIndicator | 'ATTENDANCE'; alreadyApplied?: boolean; onApplied: () => void }) {
+export function SchoolApplicationReview({ service, recordType, recordId, studentId, indicator, alreadyApplied = false, onApplied, linkLabel }: { service: DemoPanelDataService; recordType: 'ACADEMIC' | 'ATTENDANCE'; recordId: number; studentId: number; indicator: AcademicIndicator | 'ATTENDANCE'; alreadyApplied?: boolean; onApplied: () => void; /** Texto corto para listas compactas; el completo queda como ayuda. */ linkLabel?: string }) {
   const [preview, setPreview] = useState<SchoolApplicationPreview | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -42,6 +42,6 @@ export function SchoolApplicationReview({ service, recordType, recordId, student
       {preview.amount === 0 && <p className="school-help">El resultado es cero: se registrará la aplicación sin crear movimiento monetario.</p>}
       <div className="school-actions"><Button variant="primary" disabled={!preview.account || busy} onClick={confirm}>{busy ? 'Aplicando…' : 'Confirmar aplicación'}</Button><Button disabled={busy} onClick={cancel}>Cancelar</Button></div>
     </div>}
-    <Link className="school-manual-link" to={`/alumnos/${studentId}?schoolRecord=${recordId}&schoolIndicator=${indicator}&schoolRecordType=${recordType}`}>Ajuste manual PM.7A con referencia a este registro</Link>
+    <Link className="school-manual-link" to={`/alumnos/${studentId}?schoolRecord=${recordId}&schoolIndicator=${indicator}&schoolRecordType=${recordType}`} title={linkLabel ? 'Ajuste manual PM.7A con referencia a este registro' : undefined}>{linkLabel ?? 'Ajuste manual PM.7A con referencia a este registro'}</Link>
   </div>
 }

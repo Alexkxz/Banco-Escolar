@@ -110,7 +110,7 @@ function scaled(data: EvaluationData, trimester: number, id: string, source: Sou
     const raw = (value * 10) / best
     return raw > Math.round(raw) ? raw : Math.round(raw)
   }
-  const classmates = data.grades[trimester].enrolled.filter((other) => gradeOf(data, other) === grade)
+  const classmates = data.students.filter((s) => gradeOf(data, String(s.id)) === grade).map((s) => String(s.id))
   switch (source.type) {
     case 'dictation': { const value = dictationGrade(data, id, trimester); return value === null || !max ? null : (value * 10) / max }
     case 'comprehension': return comprehensionSummary(data, id, trimester).average
@@ -139,12 +139,33 @@ function scaled(data: EvaluationData, trimester: number, id: string, source: Sou
   }
 }
 
+/** ¿El alumno tiene algo capturado de este rubro en el propio trimestre? */
+function hasData(data: EvaluationData, trimester: number, id: string, source: Source): boolean {
+  const any = (values: Values | undefined, keys: string[]) => keys.some((key) => typeof values?.[key] === 'number')
+  const own = (dates: { key: string; trimester: number }[]) => dates.filter((d) => d.trimester === trimester + 1).map((d) => d.key)
+  const learned = (groups: string[], first?: number) => groups.some((name) => {
+    const group = data.learning[trimester]?.find((g) => g.key === name)
+    return !!group && any(group.values[id], group.items[gradeOf(data, id)].slice(0, first).map((i) => i.key))
+  })
+  switch (source.type) {
+    case 'dictation': return any(data.dictation.errors[id], own(data.dictation.dates))
+    case 'speed': return any(data.speed.values[id], own(data.speed.dates))
+    case 'comprehension': return comprehensionSummary(data, id, trimester).average !== null
+    case 'learning': return learned(source.group.split('+'))
+    case 'literacy3': return learned(['lenguaje'], 3)
+    case 'input': return typeof data.grades[trimester].inputs[id]?.[source.col] === 'number'
+    case 'average': return source.parts.some((part) => hasData(data, trimester, id, part))
+  }
+}
+
 export interface FieldResult { key: string; title: string; parts: { label: string; score: number | null; weight: number }[]; extra: number; grade: number | null; missing: string[] }
 
 export function fieldResults(data: EvaluationData, trimester: number, id: string): FieldResult[] {
   const grade = gradeOf(data, id)
+  // Quien ya tiene captura manual cuenta sus vacíos como el Excel; los demás solo muestran lo que sí tiene datos.
+  const enrolled = data.grades[trimester].enrolled.includes(id)
   return data.grades[trimester].fields.map((field) => {
-    const parts = field.parts.map((part) => ({ label: part.label, weight: part.weight[grade], score: scaled(data, trimester, id, part.source, part.max[grade]) }))
+    const parts = field.parts.map((part) => ({ label: part.label, weight: part.weight[grade], score: enrolled || hasData(data, trimester, id, part.source) ? scaled(data, trimester, id, part.source, part.max[grade]) : null }))
     const extra = data.grades[trimester].extra[id]?.[field.key] ?? 0
     const missing = parts.filter((p) => p.score === null && p.weight > 0).map((p) => p.label)
     const points = parts.reduce((sum, p) => sum + ((p.score ?? 0) * p.weight) / 10, 0)
@@ -154,6 +175,8 @@ export function fieldResults(data: EvaluationData, trimester: number, id: string
 }
 
 export function trimesterAverage(data: EvaluationData, trimester: number, id: string) {
-  if (!data.grades[trimester].enrolled.includes(id)) return null
-  return average(fieldResults(data, trimester, id).map((f) => f.grade))
+  const results = fieldResults(data, trimester, id)
+  // Sin captura manual solo hay promedio cuando todos los campos con rubros ya tienen calificación.
+  if (!data.grades[trimester].enrolled.includes(id) && results.some((f) => f.grade === null && f.parts.some((p) => p.weight > 0))) return null
+  return average(results.map((f) => f.grade))
 }

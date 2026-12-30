@@ -1,0 +1,130 @@
+[
+  {
+    "archivo": "png/prioridad_1/asig_01_libro.png",
+    "tamano": 64,
+    "original": "originales/asig_01_libro.png",
+    "tema": "Libro",
+    "identidad": "asig_01_libro",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_02_lapiz.png",
+    "tamano": 64,
+    "original": "originales/asig_02_lapiz.png",
+    "tema": "Escritura",
+    "identidad": "asig_02_lapiz",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_03_calculadora.png",
+    "tamano": 64,
+    "original": "originales/asig_03_calculadora.png",
+    "tema": "Matemáticas",
+    "identidad": "asig_03_calculadora",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_04_matraz.png",
+    "tamano": 64,
+    "original": "originales/asig_04_matraz.png",
+    "tema": "Ciencias naturales",
+    "identidad": "asig_04_matraz",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_05_globo.png",
+    "tamano": 64,
+    "original": "originales/asig_05_globo.png",
+    "tema": "Geografía",
+    "identidad": "asig_05_globo",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_06_reloj_arena.png",
+    "tamano": 64,
+    "original": "originales/asig_06_reloj_arena.png",
+    "tema": "Historia",
+    "identidad": "asig_06_reloj_arena",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_07_balanza.png",
+    "tamano": 64,
+    "original": "originales/asig_07_balanza.png",
+    "tema": "Formación cívica y ética",
+    "identidad": "asig_07_balanza",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_08_balon.png",
+    "tamano": 64,
+    "original": "originales/asig_08_balon.png",
+    "tema": "Educación física",
+    "identidad": "asig_08_balon",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_09_paleta.png",
+    "tamano": 64,
+    "original": "originales/asig_09_paleta.png",
+    "tema": "Artes",
+    "identidad": "asig_09_paleta",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_10_nota_musical.png",
+    "tamano": 64,
+    "original": "originales/asig_10_nota_musical.png",
+    "tema": "Música",
+    "identidad": "asig_10_nota_musical",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_11_dialogo.png",
+    "tamano": 64,
+    "original": "originales/asig_11_dialogo.png",
+    "tema": "Inglés",
+    "identidad": "asig_11_dialogo",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_12_engranaje.png",
+    "tamano": 64,
+    "original": "originales/asig_12_engranaje.png",
+    "tema": "Tecnología",
+    "identidad": "asig_12_engranaje",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_13_corazon.png",
+    "tamano": 64,
+    "original": "originales/asig_13_corazon.png",
+    "tema": "Vida saludable",
+    "identidad": "asig_13_corazon",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_14_bombilla.png",
+    "tamano": 64,
+    "original": "originales/asig_14_bombilla.png",
+    "tema": "Proyectos",
+    "identidad": "asig_14_bombilla",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_15_estrella.png",
+    "tamano": 64,
+    "original": "originales/asig_15_estrella.png",
+    "tema": "Otra",
+    "identidad": "asig_15_estrella",
+    "formato": "RGBA blanco puro con alfa"
+  },
+  {
+    "archivo": "png/prioridad_1/asig_16_hoja.png",
+    "tamano": 64,
+    "original": "originales/asig_16_hoja.png",
+    "tema": "Medio ambiente",
+    "identidad": "asig_16_hoja",
+    "formato": "RGBA blanco puro con alfa"
+  }
+]

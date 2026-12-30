@@ -42,6 +42,7 @@ struct TeacherActivityWizardSubject {
     uint8_t color;            // 0..7, como en Evaluacion
     uint16_t next_number;     // numero que tendra la proxima actividad de esta asignatura (1 si es la primera)
     uint8_t field = 0;        // campo formativo (1-based, 0 = ninguno); lo devuelve el borrador
+    uint8_t icon = 0;         // icono de la asignatura (0 = ninguno, 1..16 de evaluation_model.h)
 };
 
 struct TeacherActivityWizardStudent {

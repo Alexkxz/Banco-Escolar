@@ -1,0 +1,114 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/asig_01_libro.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3264,
+        "bytes":  1421
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_02_lapiz.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3566,
+        "bytes":  1213
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_03_calculadora.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2937,
+        "bytes":  1654
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_04_matraz.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3430,
+        "bytes":  1256
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_05_globo.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3347,
+        "bytes":  1640
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_06_reloj_arena.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  2960,
+        "bytes":  1688
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_07_balanza.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3022,
+        "bytes":  1828
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_08_balon.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3149,
+        "bytes":  1980
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_09_paleta.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3290,
+        "bytes":  1898
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_10_nota_musical.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3491,
+        "bytes":  1207
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_11_dialogo.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3344,
+        "bytes":  1479
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_12_engranaje.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3197,
+        "bytes":  1977
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_13_corazon.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3581,
+        "bytes":  1328
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_14_bombilla.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3575,
+        "bytes":  1310
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_15_estrella.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3447,
+        "bytes":  1497
+    },
+    {
+        "archivo":  "png/prioridad_1/asig_16_hoja.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  3440,
+        "bytes":  1511
+    }
+]

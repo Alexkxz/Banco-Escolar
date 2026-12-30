@@ -83,3 +83,23 @@ El resumen calcula la calificación sobre las **fechas de dictado del trimestre*
 2. Panel: importador del Excel a eventos y lectura de este formato (en demo, con datos ficticios).
 3. Terminal: escribir y leer `academico/` en la microSD; el módulo `roster` cambia por dentro y las pantallas no se rehacen.
 4. Sincronización real (PM.13): conflictos, orden de eventos, reintentos y recuperación tras cortes.
+
+## 8. Asignaturas y rubros (implementado, 2026-12-29)
+
+A diferencia de lo anterior, esto ya funciona: la terminal lo escribe (`src/services/evaluation_store.cpp`) y el Panel lo lee y lo escribe (`panel-maestro/src/evaluation/catalog.ts`). Carpeta `banco_escolar/evaluacion/`; los valores del ejemplo son inventados.
+
+```
+indice.json    {"v":1,"sig":3,"asig":[1,2]}
+asig_1.json    {"v":2,"id":1,"nombre":"Materia","color":0,"icono":"libro","campos":["Campo"],
+                "trim":[[{"n":"Rubro","p":60,"c":1,"k":"dictado"}],[],[]]}
+```
+
+- `id`: estable y nunca reutilizado; `sig` es el siguiente. `asig` define qué asignaturas existen y su orden.
+- `color` / `c`: 0 a 7 (rojo, azul, verde, amarillo, morado, turquesa, rosa, gris).
+- `icono`: se omite sin icono. `libro`, `lapiz`, `calculadora`, `matraz`, `globo`, `reloj_arena`, `balanza`, `balon`, `paleta`, `nota_musical`, `dialogo`, `engranaje`, `corazon`, `bombilla`, `estrella`, `hoja`.
+- `k`: se omite sin vínculo. `fluidez`, `dictado`, `comprension`, `operaciones`, `tablas`; uno por asignatura y trimestre.
+- `trim`: siempre tres listas. Un archivo `v:1` trae `rubros` y se lee como primer trimestre.
+- Límites: 40 asignaturas, 12 rubros por trimestre (suman 100 como máximo, enteros), 8 campos por asignatura; nombres de 31 bytes UTF-8 (campos, 39).
+- Los campos formativos viajan por nombre. La lista completa vive en la memoria interna de la terminal (`banco_fld`): un campo sin asignatura no llega al Panel, y renombrarlo en el Panel crea uno nuevo en la terminal.
+- El intercambio es manual (archivos por la microSD) y reemplaza la lista completa: no hay fusión ni detección de conflictos. Antes de editar en el Panel, cargar lo que tenga la terminal.
+

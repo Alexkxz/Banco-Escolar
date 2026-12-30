@@ -384,20 +384,20 @@ void build_schedule_card(DevState *s, lv_obj_t *group, bool weekly, lv_coord_t y
         lv_obj_set_pos(every, 20, row + 13);
     }
 
-    lv_obj_t *h_minus = add_button(card, "-1 h", 266, row, 76, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_t *h_minus = add_button(card, "-1 h", 256, row, 72, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     bind(h_minus, s, weekly ? C_W_HOUR : C_D_HOUR, LV_EVENT_CLICKED, -1);
-    lv_obj_t *h_plus = add_button(card, "+1 h", 342, row, 76, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_t *h_plus = add_button(card, "+1 h", 336, row, 72, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     bind(h_plus, s, weekly ? C_W_HOUR : C_D_HOUR, LV_EVENT_CLICKED, 1);
 
     lv_obj_t *time = create_label(card, "", COLOR_TEXT);
     lv_obj_set_style_text_font(time, ui_title_font(), 0);
-    set_single_line_label(time, 150);
+    set_single_line_label(time, 156);
     lv_obj_set_style_text_align(time, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(time, 418, row + 7);
+    lv_obj_set_pos(time, 412, row + 7);
 
-    lv_obj_t *m_minus = add_button(card, "-5 min", 574, row, 76, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_t *m_minus = add_button(card, "-5 min", 572, row, 76, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     bind(m_minus, s, weekly ? C_W_MIN : C_D_MIN, LV_EVENT_CLICKED, -5);
-    lv_obj_t *m_plus = add_button(card, "+5 min", 654, row, 76, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_t *m_plus = add_button(card, "+5 min", 656, row, 76, 44, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     bind(m_plus, s, weekly ? C_W_MIN : C_D_MIN, LV_EVENT_CLICKED, 5);
 
     if (weekly) {

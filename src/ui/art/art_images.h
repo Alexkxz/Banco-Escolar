@@ -64,6 +64,29 @@ extern const lv_img_dsc_t transferencia_error_96; // 96x96
 extern const lv_img_dsc_t transferencia_listo_96; // 96x96
 extern const lv_img_dsc_t icono_evaluacion; // 64x64
 extern const lv_img_dsc_t icono_respaldos; // 64x64
+extern const lv_img_dsc_t icono_asignaturas; // 64x64
+extern const lv_img_dsc_t icono_campos_formativos; // 64x64
+extern const lv_img_dsc_t asig_01_libro; // 64x64
+extern const lv_img_dsc_t asig_02_lapiz; // 64x64
+extern const lv_img_dsc_t asig_03_calculadora; // 64x64
+extern const lv_img_dsc_t asig_04_matraz; // 64x64
+extern const lv_img_dsc_t asig_05_globo; // 64x64
+extern const lv_img_dsc_t asig_06_reloj_arena; // 64x64
+extern const lv_img_dsc_t asig_07_balanza; // 64x64
+extern const lv_img_dsc_t asig_08_balon; // 64x64
+extern const lv_img_dsc_t asig_09_paleta; // 64x64
+extern const lv_img_dsc_t asig_10_nota_musical; // 64x64
+extern const lv_img_dsc_t asig_11_dialogo; // 64x64
+extern const lv_img_dsc_t asig_12_engranaje; // 64x64
+extern const lv_img_dsc_t asig_13_corazon; // 64x64
+extern const lv_img_dsc_t asig_14_bombilla; // 64x64
+extern const lv_img_dsc_t asig_15_estrella; // 64x64
+extern const lv_img_dsc_t asig_16_hoja; // 64x64
+extern const lv_img_dsc_t arranque_marca_edukdata; // 102x118
+extern const lv_img_dsc_t arranque_palabra_edukdata; // 285x62
+extern const lv_img_dsc_t logo_edukdata_fondo_claro; // 198x64
+extern const lv_img_dsc_t logo_edukdata_fondo_oscuro; // 198x64
+extern const lv_img_dsc_t marca_edukdata_34; // 25x34
 
 } // namespace art
 } // namespace banco_ui

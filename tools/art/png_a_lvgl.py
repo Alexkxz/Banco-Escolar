@@ -10,7 +10,7 @@ import sys
 from PIL import Image
 
 RAIZ = pathlib.Path(__file__).resolve().parents[2]
-ORIGENES = [RAIZ / "arte" / "lote_01" / "png", RAIZ / "arte" / "lote_02" / "png", RAIZ / "arte" / "lote_03" / "png", RAIZ / "arte" / "lote_04" / "png", RAIZ / "arte" / "lote_05" / "png", RAIZ / "arte" / "lote_06" / "png"]
+ORIGENES = [RAIZ / "arte" / "lote_01" / "png", RAIZ / "arte" / "lote_02" / "png", RAIZ / "arte" / "lote_03" / "png", RAIZ / "arte" / "lote_04" / "png", RAIZ / "arte" / "lote_05" / "png", RAIZ / "arte" / "lote_06" / "png", RAIZ / "arte" / "lote_07" / "png", RAIZ / "arte" / "lote_08" / "png", RAIZ / "arte" / "marca_edukdata" / "png"]
 DESTINO = RAIZ / "src" / "ui" / "art"
 
 

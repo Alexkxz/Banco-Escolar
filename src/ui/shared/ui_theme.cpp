@@ -190,6 +190,7 @@ lv_obj_t *add_badge_mark(lv_obj_t *badge, const char *code, uint32_t color)
         {"CFG", &art::icono_configuracion}, {"OTA", &art::icono_actualizaciones}, {"DEV", &art::icono_desarrollo},
         {"TRF", &art::icono_transferir}, {"MOD", &art::icono_modificar_datos},
         {"EVA", &art::icono_evaluacion}, {"RES", &art::icono_respaldos},
+        {"CFO", &art::icono_campos_formativos}, {"ASG", &art::icono_asignaturas},
     };
     for (const auto &icon : ICONS)
         if (strcmp(icon.code, code) == 0) return add_art_image(badge, icon.image);

@@ -9,10 +9,14 @@ import { DemoPanelDataService } from '../src/services/DemoPanelDataService'
 afterEach(cleanup)
 function at(path: string, element: React.ReactNode) { return render(<MemoryRouter initialEntries={[path]}><Routes><Route path={path} element={element} /></Routes></MemoryRouter>) }
 
+/** Con datos de Evaluación la página abre en el avance; las capturas están en la segunda vista. */
+const openRecords = () => { const button = screen.queryByRole('button', { name: 'Capturas para Áureos' }); if (button) fireEvent.click(button) }
+
 describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
   it('captura dictado, calcula porcentaje, conserva vacío como Sin evaluar y no mueve dinero al guardar', async () => {
     const service = new DemoPanelDataService()
     at('/progreso', <AcademicProgressPage service={service} />)
+    openRecords()
     await screen.findByRole('tab', { name: 'Resumen' })
     fireEvent.click(screen.getByText(/Capturar o corregir/))
     fireEvent.change(screen.getByLabelText('Evaluación'), { target: { value: 'DICTATION' } })
@@ -35,9 +39,8 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
     at('/asistencia', <AttendancePage service={service} />)
     await screen.findByRole('heading', { name: 'Lista del día escolar' })
     const row = document.querySelector('.attendance-row') as HTMLElement
-    fireEvent.change(within(row).getByLabelText('Estado'), { target: { value: 'ABSENT_UNJUSTIFIED' } })
-    fireEvent.click(within(row).getByRole('button', { name: 'Guardar estado' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('actualizada')
+    fireEvent.click(within(row).getByRole('button', { name: 'Falta' }))
+    expect(await screen.findByText(/actualizada/)).toBeInTheDocument()
     expect(await service.getAttendanceRecords()).toMatchObject([{ student_id: 201, status: 'ABSENT_UNJUSTIFIED' }])
     const apply = await screen.findByRole('button', { name: 'Aplicar Áureos' })
     fireEvent.click(apply)
@@ -64,6 +67,7 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
     await service.saveAcademicRecord({ student_id: 201, school_date: '2026-10-01', kind: 'READING', ppm: 80 })
     await service.saveAcademicRecord({ student_id: 202, school_date: '2026-10-02', kind: 'READING', ppm: 90 })
     at('/progreso', <AcademicProgressPage service={service} />)
+    openRecords()
     await screen.findByRole('tab', { name: 'Resumen' })
     fireEvent.click(screen.getByRole('tab', { name: 'Fluidez lectora' }))
     fireEvent.change(screen.getByLabelText('Grado'), { target: { value: '3' } })
@@ -88,6 +92,7 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
   it('presenta pendientes sin dibujar distribuciones vac?as y abre la captura del indicador de la subpesta?a', async () => {
     const service = new DemoPanelDataService()
     at('/progreso', <AcademicProgressPage service={service} />)
+    openRecords()
     await screen.findByRole('tab', { name: 'Resumen' })
     expect(screen.getAllByText('6 pendientes')).toHaveLength(3)
     expect(screen.getByText(/hay evaluaciones en este/)).toBeInTheDocument()
@@ -110,6 +115,7 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
     await service.saveAcademicRecord({ student_id: 201, school_date: '2026-10-01', kind: 'DICTATION', total_words: 10, correct_words: 0 })
     await service.saveAcademicRecord({ student_id: 201, school_date: '2026-10-02', kind: 'COMPREHENSION', scores: { LITERAL: 0, INFERENTIAL: null, CRITICAL: 2 } })
     at('/progreso', <AcademicProgressPage service={service} />)
+    openRecords()
     await screen.findByRole('tab', { name: 'Resumen' })
     fireEvent.click(screen.getByRole('tab', { name: 'Dictado' }))
     expect(await screen.findByRole('heading', { name: 'Porcentaje de palabras correctas' })).toBeInTheDocument()
@@ -125,6 +131,7 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
 
   it('permite recorrer subpesta?as con teclado y mantiene el foco en la pesta?a activada', async () => {
     at('/progreso', <AcademicProgressPage service={new DemoPanelDataService()} />)
+    openRecords()
     const summary = await screen.findByRole('tab', { name: /Resumen/ })
     summary.focus()
     fireEvent.keyDown(summary, { key: 'ArrowRight' })
@@ -137,4 +144,23 @@ describe('PM.8 interfaz de progreso, asistencia y reglas', () => {
     expect(document.activeElement).toBe(comprehension)
   })
 
+})
+
+describe('Progreso académico con datos de Evaluación', () => {
+  it('muestra el avance por alumno sin arrastrar dictados a trimestres sin capturas', async () => {
+    const { ProgressOverview } = await import('../src/evaluation/ProgressOverview')
+    const data = {
+      version: 1 as const, cycle: '2026-2027', events: [], students: [{ id: 1, grade: 3, name: 'PEREZ LOPEZ ANA' }],
+      comprehension: { readings: [0, 0, 0], scores: {} },
+      speed: { dates: [1, 2].map((x) => ({ key: `s${x}`, trimester: 1, month: '', label: `m${x}`, x, date: `2026-09-0${x}` })), values: { '1': { s1: 40, s2: 55 } }, levels: { '3': [60, 84, 99], '4': [85, 99, 114] } },
+      dictation: { dates: [{ key: 'd', trimester: 1, label: 'D1', words: 20, date: '2026-09-01' }], errors: { '1': { d: 5 } }, levels: { '3': [0.3, 0.2], '4': [0.2, 0.1] } },
+      math: { progress: { columns: [], values: {} }, operations: { columns: [], values: {} }, tables: { values: {} } },
+      learning: [[], [], []], grades: [0, 1, 2].map(() => ({ fields: [], inputs: {}, extra: {}, enrolled: [] })),
+    }
+    render(<ProgressOverview data={data} />)
+    expect(screen.getByRole('img', { name: 'Palabras por minuto: 40, 55' })).toBeInTheDocument()
+    const cells = within(screen.getByTitle('PEREZ LOPEZ ANA').closest('tr')!).getAllByRole('cell').map((c) => c.textContent)
+    expect(cells.slice(1, 4)).toEqual(['55', '▲ 15', 'Requiere apoyo'])
+    expect(cells.slice(7, 10)).toEqual(['7.5', '—', '—'])
+  })
 })

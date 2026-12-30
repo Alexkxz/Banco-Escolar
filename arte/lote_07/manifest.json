@@ -1,0 +1,16 @@
+[
+  {
+    "archivo": "png/prioridad_1/icono_campos_formativos.png",
+    "tamano": 64,
+    "original": "originales/icono_campos_formativos.png",
+    "descripcion": "Campos formativos",
+    "codigo": "CFO"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_asignaturas.png",
+    "tamano": 64,
+    "original": "originales/icono_asignaturas.png",
+    "descripcion": "Asignaturas",
+    "codigo": "ASG"
+  }
+]

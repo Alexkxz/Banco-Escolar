@@ -236,7 +236,6 @@ int8_t boot_check_state[BOOT_CHECK_COUNT] = {-1, -1, -1, -1};  // 0 comprobando,
 lv_timer_t *boot_display_timer = nullptr;
 lv_obj_t *boot_deferred_screen = nullptr;
 lv_timer_t *boot_progress_timer = nullptr;
-constexpr uint8_t BOOT_ARCADE_BLOCKS = 20;  // barra de bloques estilo arcade
 lv_timer_t *session_timeout_lv_timer = nullptr;
 uint8_t boot_bar_current_value = 0;
 uint32_t boot_wifi_started_ms = 0;
@@ -846,13 +845,9 @@ bool ota_prepare_boot_storage()
 void boot_apply_value(lv_obj_t *object, int32_t value)
 {
     if (object == nullptr) return;
-    const int lit = static_cast<int>(value * BOOT_ARCADE_BLOCKS / 100);
-    const uint32_t count = lv_obj_get_child_cnt(object);
-    for (uint32_t i = 0; i < count; ++i) {
-        const bool on = static_cast<int>(i) < lit;
-        lv_obj_set_style_bg_color(lv_obj_get_child(object, i),
-            lv_color_hex(on ? (i >= BOOT_ARCADE_BLOCKS - 4 ? 0x4BD37B : 0xF5B82E) : 0x1B3A6B), 0);
-    }
+    lv_bar_set_value(object, value, LV_ANIM_OFF);
+    // Celeste mientras avanza; el ultimo tramo pasa al naranja de la marca.
+    lv_obj_set_style_bg_color(object, lv_color_hex(value >= 85 ? 0xFF7E00 : 0x00ACE4), LV_PART_INDICATOR);
 }
 
 void boot_progress_animation_exec(void *object, int32_t value)
@@ -898,72 +893,131 @@ void boot_display_tick(lv_timer_t *)
     if (shown != boot_bar_current_value) boot_progress_animation_exec(boot_progress_bar, static_cast<int32_t>(shown));
 }
 
+// Franja diagonal en una esquina: banda entre x+y=a y x+y=b (esquina superior izquierda), o su espejo.
+void boot_stripe(lv_obj_t *parent, bool top_left, int a, int b, uint32_t color)
+{
+    // Se dibuja como una linea gruesa de 45 grados; el objeto es mas grande que la pantalla para que los extremos
+    // queden fuera y no dejen huecos triangulares en los bordes.
+    const int center = (a + b) / 2;
+    const int span = 700;
+    lv_obj_t *line = lv_line_create(parent);
+    static lv_point_t points[8][2];
+    static uint8_t used = 0;
+    lv_point_t *p = points[used++ % 8];
+    constexpr int OFFSET = 300;
+    if (top_left) {
+        p[0] = {static_cast<lv_coord_t>(OFFSET - 100), static_cast<lv_coord_t>(OFFSET + center + 100)};
+        p[1] = {static_cast<lv_coord_t>(OFFSET + center + 100), static_cast<lv_coord_t>(OFFSET - 100)};
+    } else {
+        const int cx = SCREEN_WIDTH, cy = SCREEN_HEIGHT;
+        p[0] = {static_cast<lv_coord_t>(OFFSET + cx + 100), static_cast<lv_coord_t>(OFFSET + cy - center - 100)};
+        p[1] = {static_cast<lv_coord_t>(OFFSET + cx - center - 100), static_cast<lv_coord_t>(OFFSET + cy + 100)};
+    }
+    lv_line_set_points(line, p, 2);
+    lv_obj_set_size(line, SCREEN_WIDTH + 2 * OFFSET, SCREEN_HEIGHT + 2 * OFFSET + span);
+    lv_obj_set_pos(line, -OFFSET, -OFFSET);
+    lv_obj_set_style_line_width(line, static_cast<lv_coord_t>((b - a) * 707 / 1000), 0);
+    lv_obj_set_style_line_color(line, lv_color_hex(color), 0);
+    lv_obj_set_style_line_rounded(line, false, 0);
+    lv_obj_clear_flag(line, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+}
+
+void boot_fade_exec(void *object, int32_t value)
+{
+    lv_obj_t *target = static_cast<lv_obj_t *>(object);
+    if (lv_obj_check_type(target, &lv_img_class)) lv_obj_set_style_img_opa(target, static_cast<lv_opa_t>(value), 0);
+    else lv_obj_set_style_opa(target, static_cast<lv_opa_t>(value), 0);
+}
+
+// Aparece con fundido: `delay` y `duration` en ms desde que se crea la pantalla.
+void boot_fade_in(lv_obj_t *object, uint32_t delay, uint32_t duration)
+{
+    boot_fade_exec(object, 0);
+    lv_anim_t animation;
+    lv_anim_init(&animation);
+    lv_anim_set_var(&animation, object);
+    lv_anim_set_exec_cb(&animation, boot_fade_exec);
+    lv_anim_set_values(&animation, 0, 255);
+    lv_anim_set_time(&animation, duration);
+    lv_anim_set_delay(&animation, delay);
+    lv_anim_set_path_cb(&animation, lv_anim_path_ease_out);
+    lv_anim_start(&animation);
+}
+
 void create_boot_splash()
 {
+    constexpr uint32_t NAVY_INK = 0x0F2A5C;
     boot_splash_screen = lv_obj_create(nullptr);
     lv_obj_remove_style_all(boot_splash_screen);
     lv_obj_set_size(boot_splash_screen, SCREEN_WIDTH, SCREEN_HEIGHT);
-    lv_obj_set_style_bg_color(boot_splash_screen, lv_color_hex(theme_palette().background), 0);
+    lv_obj_set_style_bg_color(boot_splash_screen, lv_color_hex(0xE6F4FD), 0);  // celeste muy claro, igual en tema claro u oscuro
     lv_obj_set_style_bg_opa(boot_splash_screen, LV_OPA_COVER, 0);
     lv_obj_clear_flag(boot_splash_screen, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t *logo_image = lv_img_create(boot_splash_screen);
-    lv_img_set_src(logo_image, &logo_y_nombre);
-    lv_obj_align(logo_image, LV_ALIGN_TOP_MID, 0, 12);
-
-    // Barra de bloques estilo arcade con el porcentaje a su derecha.
-    lv_obj_t *frame = lv_obj_create(boot_splash_screen);
-    lv_obj_remove_style_all(frame);
-    lv_obj_set_size(frame, 594, 56);
-    lv_obj_set_style_bg_color(frame, lv_color_hex(0x0F2A5C), 0);
-    lv_obj_set_style_bg_opa(frame, LV_OPA_COVER, 0);
-    lv_obj_set_style_radius(frame, 8, 0);
-    lv_obj_set_style_border_width(frame, 3, 0);
-    lv_obj_set_style_border_color(frame, lv_color_hex(0xF5B82E), 0);
-    lv_obj_clear_flag(frame, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_pos(frame, 56, 300);
-    boot_progress_bar = lv_obj_create(frame);
-    lv_obj_remove_style_all(boot_progress_bar);
-    lv_obj_set_size(boot_progress_bar, 558, 36);
-    lv_obj_center(boot_progress_bar);
-    for (uint8_t i = 0; i < BOOT_ARCADE_BLOCKS; ++i) {
-        lv_obj_t *block = lv_obj_create(boot_progress_bar);
-        lv_obj_remove_style_all(block);
-        lv_obj_set_size(block, 25, 36);
-        lv_obj_set_pos(block, i * 28, 0);
-        lv_obj_set_style_bg_opa(block, LV_OPA_COVER, 0);
-        lv_obj_set_style_radius(block, 3, 0);
+    // Franjas diagonales en las esquinas superior izquierda e inferior derecha (marino, celeste y naranja).
+    for (int corner = 0; corner < 2; ++corner) {
+        const bool top_left = corner == 0;
+        boot_stripe(boot_splash_screen, top_left, 0, 120, 0x0A1F4B);
+        boot_stripe(boot_splash_screen, top_left, 132, 190, 0x00ACE4);
+        boot_stripe(boot_splash_screen, top_left, 206, 232, 0xFF7E00);
     }
+
+    lv_obj_t *mark = lv_img_create(boot_splash_screen);
+    lv_img_set_src(mark, &banco_ui::art::arranque_marca_edukdata);
+    lv_obj_align(mark, LV_ALIGN_TOP_MID, 0, 46);
+    boot_fade_in(mark, 100, 700);
+    lv_obj_t *word = lv_img_create(boot_splash_screen);
+    lv_img_set_src(word, &banco_ui::art::arranque_palabra_edukdata);
+    lv_obj_align(word, LV_ALIGN_TOP_MID, 0, 176);
+    boot_fade_in(word, 900, 500);
+
+    // Todo lo que informa el avance aparece despues del logo.
+    lv_obj_t *info = lv_obj_create(boot_splash_screen);
+    lv_obj_remove_style_all(info);
+    lv_obj_set_size(info, SCREEN_WIDTH, 190);
+    lv_obj_set_pos(info, 0, 270);
+    lv_obj_clear_flag(info, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));
+    boot_fade_in(info, 1400, 400);
+
+    boot_progress_bar = lv_bar_create(info);
+    lv_obj_set_size(boot_progress_bar, 460, 14);
+    lv_obj_align(boot_progress_bar, LV_ALIGN_TOP_MID, 0, 0);
+    lv_bar_set_range(boot_progress_bar, 0, 100);
+    lv_obj_set_style_bg_color(boot_progress_bar, lv_color_hex(0xC9D6E3), LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(boot_progress_bar, LV_OPA_COVER, LV_PART_MAIN);
+    lv_obj_set_style_radius(boot_progress_bar, 7, LV_PART_MAIN);
+    lv_obj_set_style_bg_opa(boot_progress_bar, LV_OPA_COVER, LV_PART_INDICATOR);
+    lv_obj_set_style_radius(boot_progress_bar, 7, LV_PART_INDICATOR);
     boot_bar_current_value = 0;
     boot_apply_value(boot_progress_bar, 0);
 
-    boot_percent_label = lv_label_create(boot_splash_screen);
+    boot_percent_label = lv_label_create(info);
     lv_label_set_text(boot_percent_label, "0%");
-    lv_obj_set_style_text_font(boot_percent_label, &lv_font_montserrat_26, 0);
-    lv_obj_set_style_text_color(boot_percent_label, lv_color_hex(BLUE), 0);
-    lv_obj_set_width(boot_percent_label, 90);
+    lv_obj_set_style_text_font(boot_percent_label, &banco_escolar_font_16, 0);
+    lv_obj_set_style_text_color(boot_percent_label, lv_color_hex(NAVY_INK), 0);
+    lv_obj_set_width(boot_percent_label, 60);
     lv_obj_set_style_text_align(boot_percent_label, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_set_pos(boot_percent_label, 666, 313);
+    lv_obj_set_pos(boot_percent_label, 640, -2);
 
-    boot_state_label = lv_label_create(boot_splash_screen);
-    lv_label_set_text(boot_state_label, boot_progress_state.message);
+    boot_state_label = lv_label_create(info);
+    lv_label_set_text(boot_state_label, boot_progress_state.message[0] != '\0' ? boot_progress_state.message : "Cargando...");
     lv_obj_set_style_text_font(boot_state_label, &banco_escolar_font_16, 0);
-    lv_obj_set_style_text_color(boot_state_label, lv_color_hex(theme_palette().primary_text), 0);
+    lv_obj_set_style_text_color(boot_state_label, lv_color_hex(NAVY_INK), 0);
     lv_label_set_long_mode(boot_state_label, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(boot_state_label, 720);
+    lv_obj_set_width(boot_state_label, 560);
     lv_obj_set_style_text_align(boot_state_label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(boot_state_label, LV_ALIGN_TOP_MID, 0, 372);
+    lv_obj_align(boot_state_label, LV_ALIGN_TOP_MID, 0, 28);
 
     // Una sola fila con lo que se verifica; cada uno recibe su palomita al quedar listo.
-    static const char *const check_names[BOOT_CHECK_COUNT] = {"Wi-Fi", "Hora", "microSD", "NFC"};
-    lv_obj_t *row = lv_obj_create(boot_splash_screen);
+    static const char *const check_names[BOOT_CHECK_COUNT] = {"Wi-Fi", "Hora", "Almacenamiento", "NFC"};
+    lv_obj_t *row = lv_obj_create(info);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, 760, 30);
-    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 416);
+    lv_obj_align(row, LV_ALIGN_TOP_MID, 0, 78);
     lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_column(row, 44, 0);
+    lv_obj_set_style_pad_column(row, 36, 0);
     for (uint8_t i = 0; i < BOOT_CHECK_COUNT; ++i) {
         lv_obj_t *chip = lv_obj_create(row);
         lv_obj_remove_style_all(chip);
@@ -1138,10 +1192,9 @@ void update_boot_detail()
         const bool ok = next[i] == 1;
         const bool failed = next[i] == 2;
         lv_label_set_text(boot_check_icon[i], ok ? LV_SYMBOL_OK : (failed ? LV_SYMBOL_WARNING : LV_SYMBOL_REFRESH));
-        lv_obj_set_style_text_color(boot_check_icon[i],
-            lv_color_hex(ok ? 0x2E9E5B : (failed ? 0xD9A620 : theme_palette().secondary_text)), 0);
-        lv_obj_set_style_text_color(boot_check_text[i],
-            lv_color_hex(ok ? theme_palette().primary_text : theme_palette().secondary_text), 0);
+        // La pantalla de arranque tiene fondo claro fijo: colores propios, no los del tema.
+        lv_obj_set_style_text_color(boot_check_icon[i], lv_color_hex(ok ? 0x2E9E5B : (failed ? 0xC98A00 : 0x5B6B86)), 0);
+        lv_obj_set_style_text_color(boot_check_text[i], lv_color_hex(ok ? 0x0F2A5C : 0x5B6B86), 0);
     }
 }
 
@@ -2082,7 +2135,7 @@ void show_photo_area(bool shown)
 
 // Las pantallas nuevas dejan libre la franja superior (44 px). La etiqueta es de la pantalla,
 // asi que las ventanas que se abren despues la cubren.
-void add_top_clock(lv_obj_t *screen)
+void add_top_clock(lv_obj_t *screen, bool brand = true)
 {
     // Franja azul marino con linea dorada: la marca, el nombre y la fecha con la hora.
     lv_obj_t *band = lv_obj_create(screen);
@@ -2096,12 +2149,15 @@ void add_top_clock(lv_obj_t *screen)
     lv_obj_set_style_border_width(band, 3, 0);
     lv_obj_set_style_border_color(band, lv_color_hex(0xF5B82E), 0);
     const uint32_t text_color = 0xFFFFFF;
-    lv_obj_t *coin = lv_img_create(band);
-    lv_img_set_src(coin, &banco_ui::art::marca_banco_28);
-    lv_obj_align(coin, LV_ALIGN_LEFT_MID, 20, 0);
-    lv_obj_t *name = banco_ui::create_label(band, "Banco Escolar", text_color);
-    lv_obj_set_style_text_font(name, banco_ui::ui_title_font(), 0);
-    lv_obj_align(name, LV_ALIGN_LEFT_MID, 58, 0);
+    if (brand) {  // en «Bienvenido» el logo grande ya esta en la pantalla: la franja solo lleva la fecha y la hora
+        lv_obj_t *coin = lv_img_create(band);  // marca de eduKdata (version para fondo oscuro)
+        lv_img_set_src(coin, &banco_ui::art::marca_edukdata_34);
+        lv_obj_align(coin, LV_ALIGN_LEFT_MID, 20, 0);
+        lv_obj_t *name = banco_ui::create_label(band, "#FFFFFF edu##FF7E00 K##00ACE4 data#", text_color);
+        lv_label_set_recolor(name, true);  // «edu» blanco, «K» naranja y «data» celeste, como el logo
+        lv_obj_set_style_text_font(name, banco_ui::ui_title_font(), 0);
+        lv_obj_align(name, LV_ALIGN_LEFT_MID, 56, 0);
+    }
     top_clock_label = banco_ui::create_label(band, "", text_color);
     lv_obj_align(top_clock_label, LV_ALIGN_RIGHT_MID, -24, 0);
     update_top_clock();
@@ -3751,7 +3807,10 @@ void teacher_home_action(banco_ui::TeacherHomeAction action, void *)
     case banco_ui::TeacherHomeAction::STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
     case banco_ui::TeacherHomeAction::LOGOUT: mostrar_pantalla(PANTALLA_ESPERA); break;
     case banco_ui::TeacherHomeAction::DEV_TOOLS: teacher_host::go(teacher_host::View::DEV); break;
-    case banco_ui::TeacherHomeAction::EVALUATION: teacher_host::go(teacher_host::View::EVALUATION); break;
+    case banco_ui::TeacherHomeAction::EVALUATION:
+        teacher_evaluation::reset();  // siempre entra por el inicio de Evaluacion (campos formativos / asignaturas)
+        teacher_host::go(teacher_host::View::EVALUATION);
+        break;
     case banco_ui::TeacherHomeAction::EDIT_DATA: teacher_host::go(teacher_host::View::EDIT_DATA); break;
     case banco_ui::TeacherHomeAction::OTA: teacher_host::go(teacher_host::View::OTA); break;
     case banco_ui::TeacherHomeAction::NOTIFICATIONS:
@@ -4034,7 +4093,7 @@ void mostrar_pantalla(Pantalla pantalla)
         case PANTALLA_MASTER_MENU: create_master_menu_screen(next_screen); break;
     }
     if (access_screen) banco_ui::refresh_button_contrast(next_screen);
-    if (access_screen) add_top_clock(next_screen);
+    if (access_screen) add_top_clock(next_screen, pantalla != PANTALLA_ESPERA);
     show_photo_area(access_screen);
     if (pantalla == PANTALLA_ACTIVITY_SESSIONS || pantalla == PANTALLA_ACTIVITY_DETAIL)
         activity_ui_timer = lv_timer_create(activity_ui_timer_cb, 1000, nullptr);
@@ -4316,7 +4375,7 @@ void setup()
     }
     ota_background_io_mutex = xSemaphoreCreateMutex();
     Serial.println("================================");
-    Serial.println("BANCO ESCOLAR");
+    Serial.println("EDUKDATA");
     Serial.println("Sistema iniciado");
     Serial.print("Serial: ");
     Serial.print(SERIAL_BAUD_RATE);

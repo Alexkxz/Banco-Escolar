@@ -175,8 +175,10 @@ lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions, 
     lv_coord_t chips_y = 392;
     const bool bare = false;
 
-    create_page_heading(screen, "\xC2\xA1" "Bienvenido!",
-                        "Escuela Ignacio Allende \xC2\xB7 \xC2\xBF" "C\xC3\xB3mo quieres entrar?");
+    // Solo el logo de eduKdata, centrado (la franja superior de esta pantalla no lleva marca).
+    lv_obj_t *logo = lv_img_create(screen);
+    lv_img_set_src(logo, light_theme() ? &art::logo_edukdata_fondo_claro : &art::logo_edukdata_fondo_oscuro);
+    lv_obj_align(logo, LV_ALIGN_TOP_MID, 0, 52);
     add_choice(screen, {24, 124, 368, 236, false, 0, COLOR_BLUE, COLOR_NAVY, COLOR_MUTED, COLOR_BLUE, false},
                true, card_title, card_text, WelcomeAction::OPEN_CARD_LOGIN, actions);
     add_choice(screen, {408, 124, 368, 236, false, 0, COLOR_BLUE, COLOR_NAVY, COLOR_MUTED, COLOR_GOLD, false},

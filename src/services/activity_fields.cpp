@@ -9,6 +9,7 @@ namespace {
 
 constexpr char NAMESPACE[] = "banco_fld";
 constexpr char COUNT_KEY[] = "n";
+constexpr char DELETED_MARK[] = "\x7f";  // campo borrado: conserva su numero y no se reutiliza
 
 char s_names[MAX_FIELDS][NAME_BYTES];
 const char *s_pointers[MAX_FIELDS];
@@ -30,7 +31,7 @@ void load()
         key_for(i, key);
         String value = preferences.getString(key, "");
         if (value.isEmpty()) break;
-        snprintf(s_names[i], sizeof(s_names[i]), "%s", value.c_str());
+        snprintf(s_names[i], sizeof(s_names[i]), "%s", value == DELETED_MARK ? "" : value.c_str());
         s_pointers[i] = s_names[i];
         ++s_count;
     }
@@ -74,7 +75,63 @@ uint8_t find(const char *name)
 const char *name_of(uint8_t number)
 {
     load();
-    return number >= 1 && number <= s_count ? s_names[number - 1] : nullptr;
+    return number >= 1 && number <= s_count && s_names[number - 1][0] != '\0' ? s_names[number - 1] : nullptr;
+}
+
+bool is_active(uint8_t number) { return name_of(number) != nullptr; }
+
+uint8_t active_count()
+{
+    load();
+    uint8_t total = 0;
+    for (uint8_t i = 0; i < s_count; ++i) if (s_names[i][0] != '\0') ++total;
+    return total;
+}
+
+namespace {
+bool clean_name(const char *name, char (&clean)[NAME_BYTES])
+{
+    if (name == nullptr) return false;
+    while (*name == ' ') ++name;
+    size_t length = strlen(name);
+    while (length > 0 && name[length - 1] == ' ') --length;
+    if (length == 0 || length >= NAME_BYTES) return false;
+    memcpy(clean, name, length);
+    clean[length] = '\0';
+    return true;
+}
+
+bool store_slot(uint8_t index, const char *value)
+{
+    Preferences preferences;
+    if (!preferences.begin(NAMESPACE, false)) return false;
+    char key[8];
+    key_for(index, key);
+    const size_t length = strlen(value);
+    const bool written = preferences.putString(key, value) == length;
+    preferences.end();
+    return written;
+}
+}  // namespace
+
+bool rename(uint8_t number, const char *name)
+{
+    load();
+    char clean[NAME_BYTES];
+    if (!is_active(number) || !clean_name(name, clean)) return false;
+    const uint8_t other = find(clean);
+    if (other != 0 && other != number) return false;  // ya existe otro con ese nombre
+    if (!store_slot(static_cast<uint8_t>(number - 1), clean)) return false;
+    snprintf(s_names[number - 1], sizeof(s_names[number - 1]), "%s", clean);
+    return true;
+}
+
+bool remove(uint8_t number)
+{
+    load();
+    if (!is_active(number) || !store_slot(static_cast<uint8_t>(number - 1), DELETED_MARK)) return false;
+    s_names[number - 1][0] = '\0';
+    return true;
 }
 
 int add(const char *name)
@@ -88,7 +145,7 @@ int add(const char *name)
     char clean[NAME_BYTES];
     memcpy(clean, name, length);
     clean[length] = '\0';
-    if (find(clean) != 0) return s_count;
+    if (const uint8_t existing = find(clean)) return existing;
     if (s_count >= MAX_FIELDS) return 0;
     Preferences preferences;
     if (!preferences.begin(NAMESPACE, false)) return 0;

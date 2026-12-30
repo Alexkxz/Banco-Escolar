@@ -601,7 +601,8 @@ bool create_wizard(lv_obj_t *screen)
     for (uint8_t i = 0; i < subjects; ++i) {
         const char *name = teacher_evaluation::subject_name(i);
         s_data->wiz_subjects[i] = {name != nullptr ? name : "", teacher_evaluation::subject_color(i),
-                                   next_number_for(name != nullptr ? name : ""), teacher_evaluation::subject_field(i)};
+                                   next_number_for(name != nullptr ? name : ""), teacher_evaluation::subject_field(i),
+                                   teacher_evaluation::subject_icon(i)};
     }
     banco_ui::TeacherActivityWizardInfo info = {s_data->wiz_subjects, subjects, s_data->wizard,
                                                 s_data->wizard_count, DEFAULT_MINUTES};

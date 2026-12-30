@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+#include "lvgl.h"
+
 // Modelo de EVALUACION (etapa 1: solo tipos y colores para las pantallas, con datos de ejemplo).
 // No define archivos ni almacenamiento. Ciclo > 3 trimestres > asignaturas > rubros > calificaciones.
 // La asignatura (nombre, color, campos formativos) vale todo el ciclo; los rubros cambian por trimestre.
@@ -33,6 +35,15 @@ enum class EvalScale : uint8_t {
     TABLE,  // tabla (p. ej. palabras por minuto segun el grado -> calificacion)
 };
 
+// Tipo de rubro: lo que el rubro MIDE, sin importar como se llame en cada trimestre (p. ej. "Fluidez lectora" en el
+// trimestre 1 y "Velocidad" en el 3 son el mismo rubro: FLUENCY). Los primeros tres ya existen en "Modificar datos";
+// los otros dos se capturaran despues. Cada tipo se usa una sola vez por asignatura y trimestre.
+enum class EvalRubricKind : uint8_t { NONE, FLUENCY, DICTATION, COMPREHENSION, BASIC_OPS, TIMES_TABLES };
+constexpr uint8_t EVAL_KIND_COUNT = 6;                  // incluye NONE (rubro libre, sin vinculo)
+const char *eval_kind_name(uint8_t kind);               // "Fluidez lectora", ... ; NONE: "Sin v\xC3\xADnculo"
+const char *eval_kind_key(uint8_t kind);                // clave estable para la microSD ("fluidez", ...); NONE: ""
+uint8_t eval_kind_from_key(const char *key);            // 0 (NONE) si no se reconoce
+
 struct EvalRubric {
     char name[EVAL_NAME_BYTES];
     uint8_t percent;       // 0..100; los de un trimestre deben sumar 100
@@ -41,11 +52,20 @@ struct EvalRubric {
     int16_t range_max;     // solo RANGE
     bool decimals;         // permite decimales (p. ej. examen 8.5)
     uint8_t color;         // color del tramo en la barra del total (0..EVAL_COLOR_COUNT-1)
+    uint8_t kind;          // EvalRubricKind: a que dato esta vinculado el rubro (0 = ninguno)
 };
 
+// Iconos elegibles de asignatura (Lote 8 de Arte, blancos de 64x64). 0 = sin icono; 1..16 como en la lista.
+constexpr uint8_t EVAL_ICON_COUNT = 16;
+const lv_img_dsc_t *eval_icon_image(uint8_t icon);  // nullptr si icon es 0 o no existe
+const char *eval_icon_key(uint8_t icon);            // clave estable para la microSD ("libro", ...); "" si no hay
+uint8_t eval_icon_from_key(const char *key);        // 0 si no se reconoce
+
 struct EvalSubject {
+    uint16_t id;  // estable, nunca se reutiliza (lo asigna evaluation_store); las actividades se ligaran a este numero
     char name[EVAL_NAME_BYTES];
     uint8_t color;                              // 0..EVAL_COLOR_COUNT-1
+    uint8_t icon;                               // 0 = sin icono; 1..EVAL_ICON_COUNT
     uint8_t field_count;                        // campos formativos (0..EVAL_MAX_SUBJECT_FIELDS)
     uint8_t fields[EVAL_MAX_SUBJECT_FIELDS];    // numeros 1-based de activity_fields
     uint8_t rubric_count[EVAL_TRIMESTERS];      // rubros por trimestre

@@ -1,0 +1,114 @@
+{
+  "asig_01_libro": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": null,
+    "prompt": "Create ONE clean vector-like OPEN BOOK UI icon on actual transparent alpha background. Symmetric open book with two rounded pages, central spine and one short horizontal page stroke per side. Use SOLID DARK NAVY #142B49 strokes ONLY, uniform bold rounded monoline about 4px at final 64px. All inner spaces between strokes MUST be completely TRANSPARENT and clean, with NO speckles, dust, gray fills, texture or background residue. No white paint or white filled regions anywhere. This is a dark-ink alpha mask that will be recolored to white at export. Clean crisp edges. Centered square, 10 percent transparent padding. No frame, shadow, label or extra symbol. Simple professional outline icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_02_lapiz": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One diagonal pencil outline with a pointed nib and eraser cap. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_03_calculadora": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One simple calculator outline with a display slot and four large square keys. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_04_matraz": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One laboratory flask outline with narrow neck, wide triangular base and one horizontal liquid line. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_05_globo": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One globe outline, equator line, central elliptical meridian and short pedestal. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_06_reloj_arena": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One hourglass outline with straight top and bottom bars, narrowed waist and two simple sand triangles. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_07_balanza": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One symmetric balance scale outline, central stem and crossbar with two hanging pans. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_08_balon": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One soccer ball circular outline with central pentagon and five simple panel seams. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_09_paleta": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One artist palette outline with thumb opening and three round paint-dot openings. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_10_nota_musical": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One generic pair of beamed eighth notes, two round noteheads and upright stems connected by one beam. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_11_dialogo": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One rounded speech bubble outline with a small tail, containing exactly one centered capital letter A. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. Exactly one capital A in bubble, verbatim text: A. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_12_engranaje": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One symmetric eight-tooth rounded gear outline with a central circular opening. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_13_corazon": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One simple symmetric heart outline, no other decoration. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_14_bombilla": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One light bulb outline, short socket base and three short rays above. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_15_estrella": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One five-point star outline, rounded line joins, no inner decoration. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  },
+  "asig_16_hoja": {
+    "herramienta": "image_gen integrado",
+    "tipo_original": "mascara de tinta azul marino sobre transparencia",
+    "referencia": "arte/lote_08/originales/asig_01_libro.png",
+    "prompt": "Generate one clean vector-like UI subject-selection glyph. Subject: One tilted leaf outline with one central vein and two branch veins, no surrounding frame. Attached book is a LINE STYLE REFERENCE ONLY, replace the book subject entirely. Use SOLID DARK NAVY #142B49 strokes only, same uniform rounded monoline weight as reference (approximately 3.5 pixels at final 64x64). All inner spaces and spaces between strokes MUST be fully TRANSPARENT, not painted white. No white paint, white fill, gray fill, background residue, speckles, dust, texture or external shadow. Actual transparent alpha background. This is a dark-ink alpha mask that will be recolored pure white during export. Centered square with 10 percent transparent padding. Few large shapes, crisp edges, no gradients or highlights, no frame or surrounding badge. No letters, numbers or text. One complete standalone icon.",
+    "exportacion": "Remuestreo a 64x64. RGB=255/255/255 conservando alfa remuestreado."
+  }
+}

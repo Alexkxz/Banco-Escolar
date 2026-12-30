@@ -1,6 +1,7 @@
 /** Única vía para modificar la evaluación: cada cambio queda anotado con fecha, origen y versión. */
+import { emptyCatalog } from './catalog'
 import { updateEvaluation } from './store'
-import type { ChangeEvent, EvaluationData, Grade, GradePart, TrimesterGrades, Values } from './types'
+import type { ChangeEvent, EvaluationData, Catalog, Grade, GradePart, LearningGroup, Subject, TrimesterGrades, Values } from './types'
 
 const DEVICE_KEY = 'panel-device-id'
 function deviceId() {
@@ -29,9 +30,23 @@ const del = { del: true }
 
 export function setSpeed(id: string, key: string, ppm: number | null) {
   updateEvaluation((draft) => {
-    const change = put((draft.speed.values[id] ??= {}), key, ppm)
+    const values = (draft.speed.values[id] ??= {})
+    const change = put(values, key, ppm)
+    // Vaciar la celda también quita la marca «sin dato».
+    if (ppm === null) delete values[key]
     const date = draft.speed.dates.find((d) => d.key === key)!.date
     if (change) record(draft, { sid: Number(id), kind: 'READING', date, item: null, d: ppm === null ? del : { ppm } }, change.existed)
+  })
+}
+
+/** «-» o «/»: ese día no hubo medición. Queda marcado y no entra en ningún cálculo. */
+export function setSpeedMissing(id: string, key: string) {
+  updateEvaluation((draft) => {
+    const values = (draft.speed.values[id] ??= {})
+    const had = typeof values[key] === 'number'
+    values[key] = null
+    const date = draft.speed.dates.find((d) => d.key === key)!.date
+    if (had) record(draft, { sid: Number(id), kind: 'READING', date, item: null, d: del }, true)
   })
 }
 
@@ -269,5 +284,60 @@ export function removeField(trimester: number, key: string) {
     grades.fields = grades.fields.filter((f) => f.key !== key)
     for (const values of Object.values(grades.extra)) delete values[key]
     dropColumns(grades, columns)
+  })
+}
+
+// Aprendizajes: cada grado tiene su lista dentro de cada campo y trimestre.
+function editItems(trimester: number, group: string, d: Record<string, unknown>, change: (target: LearningGroup, draft: EvaluationData) => void) {
+  updateEvaluation((draft) => {
+    change(draft.learning[trimester].find((g) => g.key === group)!, draft)
+    record(draft, { sid: 0, kind: 'RUBRIC', date: null, item: `T${trimester + 1}-${group}-aprendizaje`, d }, true)
+  })
+}
+
+/** `key` null agrega un aprendizaje nuevo en los grados indicados. */
+export function saveItem(trimester: number, group: string, to: Grade[], key: string | null, label: string) {
+  const id = key ?? `n-${Date.now().toString(36)}`
+  editItems(trimester, group, { grados: to, aprendizaje: id, titulo: label }, (target) => {
+    for (const grade of to) {
+      const item = target.items[grade].find((i) => i.key === id)
+      if (item) item.label = label
+      else target.items[grade].push({ key: id, label })
+    }
+  })
+}
+
+export function removeItem(trimester: number, group: string, grade: Grade, key: string) {
+  editItems(trimester, group, { grados: [grade], aprendizaje: key, del: true }, (target, draft) => {
+    target.items[grade] = target.items[grade].filter((i) => i.key !== key)
+    for (const student of draft.students) if (String(student.grade) === grade) delete target.values[student.id]?.[key]
+  })
+}
+
+/** Crea (id 0) o reemplaza una asignatura. El id nunca se reutiliza, igual que en la terminal. */
+export function saveSubject(subject: Subject) {
+  updateEvaluation((draft) => {
+    const catalog = (draft.catalog ??= emptyCatalog())
+    const index = catalog.subjects.findIndex((s) => s.id === subject.id)
+    const saved = index < 0 ? { ...subject, id: catalog.next++ } : subject
+    if (index < 0) catalog.subjects.push(saved)
+    else catalog.subjects[index] = saved
+    record(draft, { sid: 0, kind: 'SUBJECT', date: null, item: `A-${saved.id}`, d: { ...saved } }, index >= 0)
+  })
+}
+
+export function removeSubject(id: number) {
+  updateEvaluation((draft) => {
+    if (!draft.catalog) return
+    draft.catalog.subjects = draft.catalog.subjects.filter((s) => s.id !== id)
+    record(draft, { sid: 0, kind: 'SUBJECT', date: null, item: `A-${id}`, d: del }, true)
+  })
+}
+
+/** Sustituye la lista por la leída de la tarjeta. No se anota como cambio: nadie corrigió nada. */
+export function importCatalog(catalog: Catalog) {
+  updateEvaluation((draft) => {
+    // El siguiente id nunca baja, para no repetir el de una asignatura borrada.
+    draft.catalog = { ...catalog, next: Math.max(catalog.next, draft.catalog?.next ?? 1) }
   })
 }

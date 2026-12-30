@@ -1,0 +1,12 @@
+{
+  "icono_campos_formativos": {
+    "herramienta": "image_gen integrado",
+    "referencia": "arte/lote_06/originales/icono_evaluacion.png",
+    "prompt": "Use case: stylized-concept. One Banco Escolar primary school banking UI menu icon. Subject: Four interlocking rounded puzzle pieces forming a compact square, electric blue, teal, gold and purple, representing connected knowledge areas. No letters or symbols. Attached image is STYLE REFERENCE ONLY; replace the gradebook subject entirely. Match thick navy #142B49 outlines, rounded friendly shapes, electric blue #2389E8, gold #F5BE3D, teal #11CBB9 and restrained purple. Flat polished illustration with slight bevel and simple highlights. Readable at 64x64 over pale and navy backgrounds. One centered square icon with 8 percent transparent padding. Actual alpha transparent background, no text, watermark, scene, circle frame, tiny details or external shadow."
+  },
+  "icono_asignaturas": {
+    "herramienta": "image_gen integrado",
+    "referencia": "arte/lote_06/originales/icono_evaluacion.png",
+    "prompt": "Use case: stylized-concept. One Banco Escolar primary school banking UI menu icon. Subject: A compact stack of three school books with blue, teal and gold spines, white page edges and a simple gold bookmark. Distinct from a gradebook, no text. Attached image is STYLE REFERENCE ONLY; replace the gradebook subject entirely. Match thick navy #142B49 outlines, rounded friendly shapes, electric blue #2389E8, gold #F5BE3D, teal #11CBB9 and restrained purple. Flat polished illustration with slight bevel and simple highlights. Readable at 64x64 over pale and navy backgrounds. One centered square icon with 8 percent transparent padding. Actual alpha transparent background, no text, watermark, scene, circle frame, tiny details or external shadow."
+  }
+}

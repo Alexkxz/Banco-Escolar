@@ -1,7 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-title Banco Escolar - Panel Maestro
+title eduKdata - Panel Maestro
 
 set "PANEL_ROOT=%~dp0"
 set "SERVER_FILE=%PANEL_ROOT%server\static-server.mjs"
@@ -24,10 +24,10 @@ if not defined NODE_EXE (
 )
 if not defined NODE_EXE goto missing_node
 
-echo Iniciando Banco Escolar - Panel Maestro...
+echo Iniciando eduKdata - Panel Maestro...
 echo Runtime: "%NODE_EXE%"
 echo Direccion local: http://127.0.0.1:4173/
-echo Para cerrar Banco Escolar, escribe salir y presiona Enter.
+echo Para cerrar eduKdata, escribe salir y presiona Enter.
 echo Los errores se registran en %%LOCALAPPDATA%%\BancoEscolar\logs\panel-server.log
 echo.
 

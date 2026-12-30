@@ -34,13 +34,18 @@ export interface LearningGroup {
   values: Record<string, Values>
 }
 
+/** Asignaturas y rubros con la misma forma que `banco_escolar/evaluacion/` de la terminal. */
+export interface Rubric { name: string; percent: number; color: number; /** '' = sin vínculo */ kind: string }
+export interface Subject { id: number; name: string; color: number; /** '' = sin icono */ icon: string; fields: string[]; /** Rubros de cada trimestre (3) */ trimesters: Rubric[][] }
+export interface Catalog { next: number; subjects: Subject[] }
+
 export interface ChangeEvent {
   v: 1
   op: string
   dev: string
   sid: number
   /** READING, DICTATION y COMPREHENSION los comparte la terminal; el resto solo existe en el Panel. */
-  kind: 'READING' | 'DICTATION' | 'COMPREHENSION' | 'LEARNING' | 'GRADE_INPUT' | 'EXTRA' | 'MATH' | 'READING_TITLE' | 'CALENDAR' | 'RUBRIC'
+  kind: 'READING' | 'DICTATION' | 'COMPREHENSION' | 'LEARNING' | 'GRADE_INPUT' | 'EXTRA' | 'MATH' | 'READING_TITLE' | 'CALENDAR' | 'RUBRIC' | 'SUBJECT'
   date: string | null
   item: string | null
   d: Record<string, unknown>
@@ -70,4 +75,5 @@ export interface EvaluationData {
   /** Índice 0 = 1.er trimestre */
   learning: LearningGroup[][]
   grades: TrimesterGrades[]
+  catalog?: Catalog
 }

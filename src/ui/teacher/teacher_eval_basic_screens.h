@@ -19,6 +19,7 @@ struct EvalBasicFormInfo {
     bool editing;
     const char *name;      // solo al editar
     uint8_t color;
+    uint8_t icon = 0;      // icono de asignatura (0 = ninguno, 1..EVAL_ICON_COUNT)
     // Campos formativos disponibles (nombres; el numero es la posicion + 1) y los ya elegidos (numeros 1-based).
     const char *const *fields = nullptr;
     uint8_t field_count = 0;
@@ -28,20 +29,23 @@ struct EvalBasicFormInfo {
 
 struct EvalBasicFormActions {
     // `name`, `color` y `fields` (numeros 1-based de campos formativos) solo valen en SAVE.
-    void (*action)(EvalBasicFormAction action, const char *name, uint8_t color, const uint8_t *fields,
+    void (*action)(EvalBasicFormAction action, const char *name, uint8_t color, uint8_t icon, const uint8_t *fields,
                    uint8_t field_count, void *context);
     void *context;
+    // Opcional: se llama despues de renombrar o borrar un campo formativo (para actualizar y guardar las asignaturas).
+    void (*fields_changed)(void *context) = nullptr;
 };
 
 lv_obj_t *create_teacher_eval_basic_form_screen(lv_obj_t *screen, const EvalBasicFormInfo &info,
                                                 EvalBasicFormActions actions);
 
 // ---- 3) Pantalla principal: fichas de asignatura arriba y sus rubros debajo (se guardan al aceptar) ----
-enum class EvalBasicRubricsAction : uint8_t { BACK, TIMEOUT, CHANGED, EDIT_SUBJECT, ADD_SUBJECT, SELECT_SUBJECT, CHANGE_VIEW };
+enum class EvalBasicRubricsAction : uint8_t { BACK, TIMEOUT, CHANGED, EDIT_SUBJECT, ADD_SUBJECT, SELECT_SUBJECT, CHANGE_VIEW, SELECT_TRIMESTER };
 
 struct EvalBasicItem {
     const char *name;
     uint8_t color;         // 0..EVAL_COLOR_COUNT-1
+    uint8_t icon = 0;      // 0 = ninguno
 };
 
 struct EvalBasicRubricsInfo {
@@ -50,15 +54,43 @@ struct EvalBasicRubricsInfo {
     uint8_t selected;                // ficha resaltada
     const EvalRubric *rubrics;       // rubros de la elegida: solo nombre y porcentaje; se COPIA (maximo EVAL_MAX_RUBRICS)
     uint8_t count;
+    uint8_t trimester = 0;           // trimestre mostrado (0..2); los rubros son los de ese trimestre
 };
 
 struct EvalBasicRubricsActions {
-    // CHANGED: `rubrics` y `count` = lista completa tras el cambio. SELECT_SUBJECT: `count` = indice de la ficha.
+    // CHANGED: `rubrics` y `count` = lista completa tras el cambio. SELECT_SUBJECT: `count` = indice de la ficha. SELECT_TRIMESTER: `count` = trimestre (0..2).
     void (*action)(EvalBasicRubricsAction action, const EvalRubric *rubrics, uint8_t count, void *context);
     void *context;
 };
 
 lv_obj_t *create_teacher_eval_basic_rubrics_screen(lv_obj_t *screen, const EvalBasicRubricsInfo &info,
                                                    EvalBasicRubricsActions actions);
+
+// ---- 4) Inicio de Evaluacion: dos opciones, campos formativos (izquierda) y asignaturas (derecha) ----
+enum class EvalHubAction : uint8_t { BACK, TIMEOUT, OPEN_FIELDS, OPEN_SUBJECTS };
+
+struct EvalHubInfo {
+    uint8_t field_count;    // campos formativos existentes
+    uint8_t subject_count;  // asignaturas existentes
+};
+
+struct EvalHubActions {
+    void (*action)(EvalHubAction action, void *context);
+    void *context;
+};
+
+lv_obj_t *create_teacher_eval_hub_screen(lv_obj_t *screen, const EvalHubInfo &info, EvalHubActions actions);
+
+// ---- 5) Campos formativos: lista con "+ Nuevo campo" y "Editar" (cambiar nombre o eliminar) en cada uno ----
+enum class EvalFieldsAction : uint8_t { BACK, TIMEOUT };
+
+struct EvalFieldsActions {
+    void (*action)(EvalFieldsAction action, void *context);
+    void *context;
+    // Se llama despues de renombrar o borrar un campo (las asignaturas deben actualizarse y guardarse).
+    void (*fields_changed)(void *context) = nullptr;
+};
+
+lv_obj_t *create_teacher_eval_fields_screen(lv_obj_t *screen, EvalFieldsActions actions);
 
 } // namespace banco_ui

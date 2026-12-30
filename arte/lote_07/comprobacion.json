@@ -1,0 +1,16 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/icono_campos_formativos.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1926,
+        "bytes":  5817
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_asignaturas.png",
+        "ancho":  64,
+        "alto":  64,
+        "pixeles_transparentes":  1664,
+        "bytes":  6939
+    }
+]

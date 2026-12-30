@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { comprehensionSummary } from '../calc'
 import { setReading } from '../edits'
 import { Cell, EvalTable, format, HeaderButton, type TabProps } from './shared'
+import { NameHead, StudentName } from '../nameColumn'
 
 const aspects = ['Literal', 'Inferencial', 'Crítica']
 
@@ -14,20 +15,22 @@ export function Lecturas({ data, trimester, students, save, onEdit }: TabProps) 
   const titleOf = (r: number) => data.comprehension.titles?.[`${trimester + 1}-${r + 1}`] ?? ''
   const nameOf = (r: number) => titleOf(r) || `Lectura ${r + 1}`
   return <>
+    <div className="eval-filters">
     <label className="eval-select">Ver<select value={only ?? 'all'} onChange={(event) => setOnly(event.target.value === 'all' ? null : Number(event.target.value))}>
       <option value="all">Todas las lecturas</option>
       {all.map((r) => <option key={r} value={r}>Lectura {r + 1}{titleOf(r) && ` · ${titleOf(r)}`}</option>)}
     </select></label>
     <p className="eval-note">Cada aspecto se califica de 0 a 3. L = literal, I = inferencial, C = crítica. Los promedios van de 0 a 10. «Sin datos» es una lectura en 0, 0, 0: cuenta como cero en el promedio.</p>
+    </div>
     <EvalTable label="Comprensión lectora" head={<>
-      <tr><th rowSpan={2} className="eval-name">Alumno · promedio</th>{readings.map((r) => <th key={r} colSpan={3} scope="colgroup"><HeaderButton name={`lectura ${r + 1}`} onClick={() => onEdit(String(r))}>{nameOf(r)}</HeaderButton></th>)}<th colSpan={3} scope="colgroup">Promedio del trimestre</th></tr>
+      <tr><NameHead rowSpan={2} >Alumno · promedio</NameHead>{readings.map((r) => <th key={r} colSpan={3} scope="colgroup"><HeaderButton name={`lectura ${r + 1}`} onClick={() => onEdit(String(r))}>{nameOf(r)}</HeaderButton></th>)}<th colSpan={3} scope="colgroup">Promedio del trimestre</th></tr>
       <tr>{readings.map((r) => aspects.map((a) => <th key={`${r}${a}`} title={a}>{a[0]}</th>))}{aspects.map((a) => <th key={a}>{a}</th>)}</tr>
     </>}>
       {students.map((student) => {
         const id = String(student.id)
         const summary = comprehensionSummary(data, id, trimester)
         return <tr key={id}>
-          <th scope="row" className="eval-name"><span>{student.id}</span>{student.name}<strong className="eval-average" aria-label={`Promedio de ${student.name}`}>{format(summary.average)}</strong></th>
+          <StudentName student={student} everyone={data.students}><strong className="eval-average" aria-label={`Promedio de ${student.name}`}>{format(summary.average)}</strong></StudentName>
           {readings.map((r) => {
             const row = data.comprehension.scores[id]?.[trimester]?.[r]
             const key = `${id}-${r}`
