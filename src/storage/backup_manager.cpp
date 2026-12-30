@@ -25,7 +25,10 @@ constexpr char BACKUP_DIR[] = "respaldos";
 constexpr char BACKUP_PREFIX[] = "datos_";
 constexpr char BACKUP_SUFFIX[] = ".respaldo";  // .bak/.tmp están reservados por SDManager
 constexpr char BACKUP_MAGIC[] = "BANCOBK1\n";
-constexpr size_t BACKUP_MAX_BYTES = 256U * 1024U;
+constexpr size_t BACKUP_MAX_BYTES = 256U * 1024U;          // respaldo de configuración (chico)
+constexpr size_t BACKUP_HARD_MAX_BYTES = 4U * 1024U * 1024U;  // respaldo diario: tope de seguridad en PSRAM
+constexpr size_t BACKUP_FILE_MAX_BYTES = 1U * 1024U * 1024U;  // un archivo extra (actividad, Evaluación)
+size_t g_backup_limit = BACKUP_MAX_BYTES;  // capacidad del respaldo que se está armando
 constexpr const char *SOURCE_FILES[] = {
     "/data/accounts.ndjson", "/data/movements.ndjson", "/data/activities.ndjson",
     "/data/activity_claims.ndjson", "/data/pending_transaction.json",
@@ -79,7 +82,7 @@ struct ReadCtx {
 bool read_start(void *context, uint64_t file_size)
 {
     auto *c = static_cast<ReadCtx *>(context);
-    if (file_size > BACKUP_MAX_BYTES + 512U) return false;
+    if (file_size > BACKUP_HARD_MAX_BYTES + 512U) return false;
     c->data = static_cast<uint8_t *>(heap_caps_malloc(file_size ? file_size : 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!c->data) return false;
     c->capacity = static_cast<size_t>(file_size);
@@ -235,7 +238,7 @@ bool export_nvs(std::string &out, const char *only_namespaces, int &lines)
 // Agrega una sección "#FILE nombre largo crc\ndatos\n" al contenedor en construcción.
 bool append_section(uint8_t *buffer, size_t &size, const char *name, const uint8_t *data, size_t length)
 {
-    if (size + length + 160U > BACKUP_MAX_BYTES) return false;
+    if (size + length + 160U > g_backup_limit) return false;
     char header[128];
     const int header_len = snprintf(header, sizeof(header), "#FILE %s %lu %08lX\n", name,
                                     static_cast<unsigned long>(length), static_cast<unsigned long>(crc32(data, length)));
@@ -301,6 +304,55 @@ const char *backup_result_name(BackupResult r)
     return "?";
 }
 
+namespace {
+struct CompareCtx {
+    const uint8_t *expected;
+    size_t expected_size;
+    size_t position;
+    bool equal;
+};
+bool compare_start(void *context, uint64_t file_size)
+{
+    auto *c = static_cast<CompareCtx *>(context);
+    c->equal = file_size == c->expected_size;
+    return true;
+}
+bool compare_chunk(void *context, const uint8_t *data, size_t length)
+{
+    auto *c = static_cast<CompareCtx *>(context);
+    if (c->position + length > c->expected_size || memcmp(c->expected + c->position, data, length) != 0) c->equal = false;
+    c->position += length;
+    return true;
+}
+// Relee el archivo de la SD y lo compara con lo que se escribió, sin segunda copia en memoria.
+bool file_matches(const char *path, const uint8_t *expected, size_t size)
+{
+    CompareCtx ctx = {expected, size, 0, false};
+    uint64_t file_size = 0, streamed = 0;
+    const SdFileResult r = sd_manager.streamFile(path, compare_start, compare_chunk, &ctx, false, file_size, streamed);
+    return r.ok() && ctx.equal && ctx.position == size;
+}
+// Nombres de las actividades del maestro (/data/tact_NN.bin) que existen, sin límite de cantidad.
+std::vector<std::string> list_activity_files(size_t &total_bytes)
+{
+    std::vector<std::string> names;
+    total_bytes = 0;
+    File dir = bank_littlefs.open("/data");
+    if (!dir || !dir.isDirectory()) return names;
+    for (File entry = dir.openNextFile(); entry; entry = dir.openNextFile()) {
+        const char *full = entry.name();
+        const char *base = strrchr(full, '/') ? strrchr(full, '/') + 1 : full;
+        const size_t length = strlen(base);
+        if (!entry.isDirectory() && strncmp(base, "tact_", 5) == 0 && length > 9 && strcmp(base + length - 4, ".bin") == 0 &&
+            length < 40 && entry.size() > 0 && entry.size() <= BACKUP_FILE_MAX_BYTES) {
+            names.emplace_back(base);
+            total_bytes += entry.size() + 160U;
+        }
+    }
+    return names;
+}
+}  // namespace
+
 BackupResult backup_run_now(bool verbose)
 {
     char name[40];
@@ -310,7 +362,25 @@ BackupResult backup_run_now(bool verbose)
     if (!storage_manager.flushDeferredNow()) return BackupResult::READ_FAILED;  // pasa lo pendiente del diario a la flash
     if (storage_manager.hasIncompleteTransactions()) return BackupResult::READ_FAILED;
 
-    uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc(BACKUP_MAX_BYTES + 512U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    // Tamaño necesario: se suma lo que hay ahora (sin límite de alumnos, movimientos ni actividades; solo el tope
+    // de seguridad de la PSRAM) y se reserva exactamente eso con un margen.
+    size_t estimate = 40U * 1024U;  // magic, hora, tarjetas NFC (NVS), cierre
+    for (const char *source : SOURCE_FILES) {
+        if (bank_littlefs.pathStatus(source) != BankLittleFsPathStatus::PRESENT) continue;
+        File sized = bank_littlefs.open(source, FILE_READ);
+        if (sized) { estimate += sized.size() + 160U; sized.close(); }
+    }
+    size_t activities_bytes = 0;
+    const std::vector<std::string> activity_names = list_activity_files(activities_bytes);
+    estimate += activities_bytes;
+    std::vector<SdFileInfo> eval_entries;
+    if (sd_manager.listDirectory("banco_escolar/evaluacion", eval_entries).ok()) {
+        for (const SdFileInfo &entry : eval_entries)
+            if (!entry.is_directory && entry.size_bytes > 0 && entry.size_bytes <= BACKUP_FILE_MAX_BYTES) estimate += entry.size_bytes + 160U;
+    }
+    if (estimate > BACKUP_HARD_MAX_BYTES) return BackupResult::TOO_LARGE;
+    g_backup_limit = estimate;
+    uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc(estimate + 512U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!buffer) return BackupResult::NO_MEMORY;
     size_t size = 0;
     memcpy(buffer, BACKUP_MAGIC, strlen(BACKUP_MAGIC));
@@ -325,7 +395,7 @@ BackupResult backup_run_now(bool verbose)
         File file = bank_littlefs.open(source, FILE_READ);
         if (!file) { result = BackupResult::READ_FAILED; break; }
         const size_t length = file.size();
-        if (size + length + 160U > BACKUP_MAX_BYTES) { file.close(); result = BackupResult::TOO_LARGE; break; }
+        if (size + length + 160U > g_backup_limit) { file.close(); result = BackupResult::TOO_LARGE; break; }
         char header[128];
         const char *short_name = strrchr(source, '/') + 1;
         // La cabecera lleva el CRC, que se conoce tras leer: se reserva el hueco y se rellena.
@@ -353,6 +423,37 @@ BackupResult backup_run_now(bool verbose)
                      created.tm_mday, created.tm_hour, created.tm_min);
             append_section(buffer, size, "creado", reinterpret_cast<const uint8_t *>(stamp), strlen(stamp));
         }
+        // Actividades del maestro (flash, /data/tact_NN.bin) y datos de Evaluación (microSD): son chicos y no
+        // tenían otra copia. Si alguno no cabe en el límite se omite con aviso, sin tirar todo el respaldo.
+        {
+            int extra_files = 0;
+            for (const std::string &base : activity_names) {
+                char source[64];
+                snprintf(source, sizeof(source), "/data/%s", base.c_str());
+                File file = bank_littlefs.open(source, FILE_READ);
+                if (!file) continue;
+                const size_t length = file.size();
+                std::vector<uint8_t> data(length ? length : 1);
+                const bool read_ok = length > 0 && file.read(data.data(), length) == length;
+                file.close();
+                if (read_ok && append_section(buffer, size, base.c_str(), data.data(), length)) ++extra_files;
+                else if (verbose) Serial.printf("[BACKUP] AVISO: %s no se incluyó\n", base.c_str());
+            }
+            for (const SdFileInfo &entry : eval_entries) {
+                if (entry.is_directory || entry.size_bytes == 0 || entry.size_bytes > BACKUP_FILE_MAX_BYTES || entry.name.length() > 40) continue;
+                char path[96];
+                snprintf(path, sizeof(path), "banco_escolar/evaluacion/%s", entry.name.c_str());
+                std::vector<uint8_t> data;
+                char name[64];
+                snprintf(name, sizeof(name), "eval_%s", entry.name.c_str());
+                bool clean_name = true;
+                for (const char *c = name; *c; ++c) if (*c == ' ' || *c == '/' || *c == '\\') clean_name = false;
+                if (clean_name && sd_manager.readFile(path, data).ok() && !data.empty() &&
+                    append_section(buffer, size, name, data.data(), data.size())) ++extra_files;
+                else if (verbose) Serial.printf("[BACKUP] AVISO: %s no se incluyó\n", entry.name.c_str());
+            }
+            included += extra_files;
+        }
         // Tabla de tarjetas NFC y claves de alumnos (están en NVS, no en LittleFS).
         std::string nvs_text;
         int nvs_lines = 0;
@@ -376,11 +477,7 @@ BackupResult backup_run_now(bool verbose)
             if (verbose) Serial.printf("[BACKUP] FALLO escritura %s: %s (errno=%d)\n", path, sd_file_error_name(w.error), w.system_error);
             result = BackupResult::WRITE_FAILED;
         } else {
-            ReadCtx rc;
-            uint64_t file_size = 0, streamed = 0;
-            const SdFileResult r = sd_manager.streamFile(path, read_start, read_chunk, &rc, false, file_size, streamed);
-            const bool same = r.ok() && rc.size == size && rc.data && memcmp(rc.data, buffer, size) == 0;
-            if (rc.data) heap_caps_free(rc.data);
+            const bool same = file_matches(path, buffer, size);
             if (!same) {
                 result = BackupResult::VERIFY_FAILED;
             } else {
@@ -456,6 +553,7 @@ BackupResult backup_config_now(bool verbose)
     std::string text;
     int lines = 0;
     if (!export_nvs(text, nullptr, lines)) return BackupResult::READ_FAILED;
+    g_backup_limit = BACKUP_MAX_BYTES;
     if (text.size() + 512U > BACKUP_MAX_BYTES) return BackupResult::TOO_LARGE;
     uint8_t *buffer = static_cast<uint8_t *>(heap_caps_malloc(BACKUP_MAX_BYTES + 512U, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!buffer) return BackupResult::NO_MEMORY;
