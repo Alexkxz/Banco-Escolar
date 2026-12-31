@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ArduinoJson.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -39,6 +40,10 @@ bool set_fluency(uint8_t id, int index, const char *date, int16_t ppm);
 bool set_dictation(uint8_t id, int index, const char *date, uint16_t words, int16_t errors);
 // Scores in tenths (0..30). `remove` deletes the record (reading not done).
 bool set_reading(uint8_t id, uint8_t term, uint8_t number, const int16_t (&score_x10)[3], bool remove);
+
+// Replaces whole files received from the teacher's Panel (keys relative to banco_escolar/), with the
+// same copies, journal and read-back as any other change. The caller decides which names are allowed.
+bool apply_files(JsonObjectConst files);
 
 const char *error();  // why the last call failed, in Spanish, for the teacher
 

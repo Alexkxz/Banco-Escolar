@@ -16,7 +16,8 @@ enum class SystemSettingsAction : uint8_t {
     LINK_CARD,    // "Vincular tarjeta": la tarjeta del maestro
     CHANGE_CODE,  // "Cambiar clave" del maestro
     TIMEOUT,
-    OPEN_BACKUPS  // tarjeta "Respaldos" (2.a pagina; se desliza con el dedo)
+    OPEN_BACKUPS, // tarjeta "Respaldos" (2.a pagina; se desliza con el dedo)
+    OPEN_SYNC     // tarjeta "Sincronizar" (2.a pagina)
 };
 
 struct SystemSettingsActions {

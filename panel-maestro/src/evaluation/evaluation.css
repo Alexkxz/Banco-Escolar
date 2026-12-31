@@ -3,6 +3,7 @@
 .eval-note { margin: 8px 0; color: var(--muted); font-size: var(--type-secondary); }
 .eval-warning, .eval-error { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--gold-500); border-radius: 8px; background: var(--warning-soft); font-size: var(--type-secondary); }
 .eval-error { border-color: #c4574f; }
+.eval-success { display: flex; align-items: center; gap: 10px; margin: 8px 0; padding: 12px 14px; border: 2px solid #2e9e6b; border-radius: 8px; background: rgb(46 158 107 / 16%); color: var(--ink); font-weight: 600; }
 .eval-subtitle { margin: 18px 0 8px; font-size: var(--type-section); }
 .eval-table-scroll { max-width: 100%; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .eval-table { border-collapse: separate; border-spacing: 0; font-size: var(--type-secondary); }
@@ -257,3 +258,15 @@
 .subject-choices span.icon { display: grid; place-items: center; width: 2.2rem; height: 2.2rem; border-radius: 8px; background: #334155; color: #fff; }
 .subject-choices span.icon img { width: 1.5rem; height: 1.5rem; }
 .eval-dialog .subject-new .eval-title { flex: 1; width: auto; }
+/* Comparar con la tarjeta. */
+.compare-card.card { display: grid; gap: 8px; margin: 10px 0; padding: 14px 16px; }
+.compare-card h3 { margin: 0; font-size: var(--type-section); }
+.compare-card p, .compare-card ol { margin: 0; color: var(--muted); font-size: var(--type-secondary); }
+.compare-card .button { justify-self: start; display: inline-flex; align-items: center; gap: 6px; }
+.compare-card table { width: 100%; border-collapse: collapse; font-size: var(--type-secondary); }
+.compare-card th, .compare-card td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; }
+.compare-card tr.compare-conflict > td { background: var(--warning-soft); }
+.compare-card select { min-width: 11rem; }
+.compare-photos { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.compare-connect { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
+.compare-connect .eval-title { width: 12rem; }

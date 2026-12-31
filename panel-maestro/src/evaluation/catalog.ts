@@ -29,7 +29,7 @@ export const percentSum = (rubrics: Rubric[]) => rubrics.reduce((sum, r) => sum 
 
 /** Lo que se escribe en la tarjeta: nombre de archivo (dentro de `evaluacion/`) -> contenido. */
 export function catalogFiles(catalog: Catalog): Record<string, unknown> {
-  const files: Record<string, unknown> = { 'indice.json': { v: 1, sig: catalog.next, asig: catalog.subjects.map((s) => s.id) } }
+  const files: Record<string, unknown> = { 'indice.json': { v: 1, sig: catalog.next, asig: [...catalog.subjects.map((s) => s.id), ...(catalog.unread ?? [])] } }
   for (const s of catalog.subjects) {
     files[`asig_${s.id}.json`] = {
       v: 2, id: s.id, nombre: s.name, color: s.color, ...(s.icon ? { icono: s.icon } : {}), campos: s.fields,
@@ -77,5 +77,8 @@ export function readCatalog(files: Record<string, string>): { catalog: Catalog; 
     catalog.subjects.push(subject)
     catalog.next = Math.max(catalog.next, id + 1)
   }
+  // Los ids que no se pudieron leer siguen en el índice, igual que hace la terminal.
+  if (skipped.length) catalog.unread = skipped
+  for (const id of skipped) catalog.next = Math.max(catalog.next, id + 1)
   return { catalog, skipped }
 }

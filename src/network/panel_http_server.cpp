@@ -7,6 +7,7 @@
 #include <string.h>
 
 #include "../storage/sd_manager.h"
+#include "panel_sync.h"
 
 namespace {
 constexpr uint16_t HTTP_PORT = 80;
@@ -188,6 +189,7 @@ void handle_file()
 
 void handle_not_found()
 {
+    if (panel_sync::handle(server)) return;
     if (server.uri() == "/status" &&
         (server.method() == HTTP_GET || server.method() == HTTP_HEAD)) {
         handle_status();
@@ -207,7 +209,7 @@ void PanelHttpServer::begin()
     server.onNotFound(handle_not_found);
     server.begin();
     server_started = true;
-    Serial.printf("[HTTP] Servidor de solo lectura iniciado en puerto %u\n", HTTP_PORT);
+    Serial.printf("[HTTP] Servidor iniciado en puerto %u\n", HTTP_PORT);
 }
 
 void PanelHttpServer::update()

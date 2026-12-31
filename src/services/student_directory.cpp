@@ -96,6 +96,25 @@ bool reload()
     return true;
 }
 
+bool load_photo(uint8_t id)
+{
+    if (!ready()) return false;
+    Student *student = nullptr;
+    for (size_t i = 0; i < s_directory->count; ++i)
+        if (s_directory->students[i].id == id) student = &s_directory->students[i];
+    if (student == nullptr) return false;
+    if (student->photo != nullptr) return true;
+    for (AvatarImage &slot : s_directory->photos) {
+        if (slot.pixels != nullptr) continue;
+        char path[48];
+        snprintf(path, sizeof(path), "banco_escolar/fotos/%u.jpg", static_cast<unsigned>(id));
+        if (!avatar_load(path, slot)) return false;
+        student->photo = &slot.dsc;
+        return true;
+    }
+    return false;
+}
+
 bool ready() { return s_ready.load(); }
 
 const roster::Roster *records() { return ready() ? &s_directory->records : nullptr; }

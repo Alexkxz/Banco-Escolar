@@ -310,9 +310,10 @@ describe('Asignaturas de la terminal', () => {
     const { catalogFiles, readCatalog } = await import('../src/evaluation/catalog')
     const { catalog, skipped } = readCatalog(card)
     expect(skipped).toEqual([9])
-    expect(catalog.next).toBe(3)
+    expect(catalog.next).toBe(10)
     expect(catalogFiles(catalog)['asig_2.json']).toEqual(JSON.parse(card['asig_2.json']))
-    expect(catalogFiles(catalog)['indice.json']).toEqual({ v: 1, sig: 3, asig: [2] })
+    // El id ilegible no se pierde y no se vuelve a usar.
+    expect(catalogFiles(catalog)['indice.json']).toEqual({ v: 1, sig: 10, asig: [2, 9] })
     expect(() => readCatalog({})).toThrow(/indice/)
   })
 

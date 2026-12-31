@@ -37,7 +37,7 @@ export interface LearningGroup {
 /** Asignaturas y rubros con la misma forma que `banco_escolar/evaluacion/` de la terminal. */
 export interface Rubric { name: string; percent: number; color: number; /** '' = sin vínculo */ kind: string }
 export interface Subject { id: number; name: string; color: number; /** '' = sin icono */ icon: string; fields: string[]; /** Rubros de cada trimestre (3) */ trimesters: Rubric[][] }
-export interface Catalog { next: number; subjects: Subject[] }
+export interface Catalog { next: number; subjects: Subject[]; /** Ids del índice cuyo archivo no se pudo leer */ unread?: number[] }
 
 export interface ChangeEvent {
   v: 1

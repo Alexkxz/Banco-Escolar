@@ -1,5 +1,6 @@
 /** Única vía para modificar la evaluación: cada cambio queda anotado con fecha, origen y versión. */
 import { emptyCatalog } from './catalog'
+import type { Card, Difference } from './compare'
 import { updateEvaluation } from './store'
 import type { ChangeEvent, EvaluationData, Catalog, Grade, GradePart, LearningGroup, Subject, TrimesterGrades, Values } from './types'
 
@@ -124,7 +125,10 @@ export function addReading(trimester: number, title: string) {
 
 /** Inserta por fecha; `x` es la posición que usa la proyección de velocidad. */
 export function addSpeedDate(trimester: number, date: string) {
-  updateEvaluation((draft) => {
+  updateEvaluation((draft) => { insertSpeedDate(draft, trimester, date) })
+}
+
+function insertSpeedDate(draft: EvaluationData, trimester: number, date: string) {
     const dates = draft.speed.dates
     const found = dates.findIndex((d) => d.date > date)
     const at = found < 0 ? dates.length : found
@@ -132,19 +136,62 @@ export function addSpeedDate(trimester: number, date: string) {
     const x = found < 0 ? before + 1 : (before + dates[at].x) / 2
     const [, month, day] = date.split('-').map(Number)
     const name = new Date(2000, month - 1, 1).toLocaleDateString('es-MX', { month: 'long' })
-    dates.splice(at, 0, { key: newKey(date), trimester: trimester + 1, month: name, label: `${day} ${name.slice(0, 3)}`, x, date })
+    const added = { key: newKey(date), trimester: trimester + 1, month: name, label: `${day} ${name.slice(0, 3)}`, x, date }
+    dates.splice(at, 0, added)
     record(draft, { sid: 0, kind: 'CALENDAR', date, item: 'SPEED', d: { trimester: trimester + 1 } }, false)
-  })
+    return added
 }
 
 /** Misma etiqueta que la terminal: D-DDMM. */
 export function addDictation(trimester: number, date: string, words: number) {
-  updateEvaluation((draft) => {
-    const dates = draft.dictation.dates
-    const found = dates.findIndex((d) => d.date > date)
-    dates.splice(found < 0 ? dates.length : found, 0, { key: newKey(date), trimester: trimester + 1, label: `D-${date.slice(8)}${date.slice(5, 7)}`, words, date })
-    record(draft, { sid: 0, kind: 'CALENDAR', date, item: 'DICTATION', d: { total_words: words, trimester: trimester + 1 } }, false)
-  })
+  updateEvaluation((draft) => { insertDictation(draft, trimester, date, words) })
+}
+
+function insertDictation(draft: EvaluationData, trimester: number, date: string, words: number) {
+  const dates = draft.dictation.dates
+  const found = dates.findIndex((d) => d.date > date)
+  const added = { key: newKey(date), trimester: trimester + 1, label: `D-${date.slice(8)}${date.slice(5, 7)}`, words, date }
+  dates.splice(found < 0 ? dates.length : found, 0, added)
+  record(draft, { sid: 0, kind: 'CALENDAR', date, item: 'DICTATION', d: { total_words: words, trimester: trimester + 1 } }, false)
+  return added
+}
+
+/** Copia al Panel los valores de la tarjeta que se eligieron. Se guarda todo junto o nada. */
+export function applyFromCard(chosen: Difference[], card: Card) {
+  updateEvaluation((draft) => { mergeFromCard(draft, chosen, card) })
+}
+
+/** Lo mismo sobre una copia, sin guardar: sirve para preparar lo que se envía a la terminal. */
+export function mergeFromCard(draft: EvaluationData, chosen: Difference[], card: Card) {
+    const nthOf = <T extends { date: string }>(dates: T[], d: Difference) => dates.filter((x) => x.date === d.date)[d.nth - 1]
+    for (const d of chosen) {
+      const id = String(d.panelId)
+      if (d.kind === 'words') {
+        const date = nthOf(draft.dictation.dates, d)!
+        date.words = d.card as number
+        record(draft, { sid: 0, kind: 'CALENDAR', date: d.date, item: 'DICTATION', d: { total_words: date.words } }, true)
+      } else if (d.kind === 'speed') {
+        const date = nthOf(draft.speed.dates, d) ?? insertSpeedDate(draft, d.trimester - 1, d.date)
+        const change = put((draft.speed.values[id] ??= {}), date.key, d.card as number)
+        if (change) record(draft, { sid: d.panelId, kind: 'READING', date: d.date, item: null, d: { ppm: d.card } }, change.existed)
+      } else if (d.kind === 'dictation') {
+        const words = card.manifest.dictados.filter((x) => x.fecha === d.date)[d.nth - 1].palabras
+        const date = nthOf(draft.dictation.dates, d) ?? insertDictation(draft, d.trimester - 1, d.date, words)
+        const change = put((draft.dictation.errors[id] ??= {}), date.key, d.card as number)
+        if (change) record(draft, { sid: d.panelId, kind: 'DICTATION', date: d.date, item: null, d: { total_words: date.words, correct_words: date.words - (d.card as number) } }, change.existed)
+      } else {
+        const t = d.trimester - 1
+        const empty = () => [null, null, null] as (number | null)[]
+        while (draft.comprehension.readings[t] < d.nth) {
+          draft.comprehension.readings[t]++
+          for (const scores of Object.values(draft.comprehension.scores)) scores[t].push(empty())
+        }
+        const all = (draft.comprehension.scores[id] ??= draft.comprehension.readings.map((n) => Array.from({ length: n }, empty)))
+        const lic = d.card as (number | null)[]
+        all[t][d.nth - 1] = [...lic]
+        record(draft, { sid: d.panelId, kind: 'COMPREHENSION', date: null, item: `T${d.trimester}-${d.nth}`, d: { scores: { L: lic[0], I: lic[1], C: lic[2] }, denominators: { L: 3, I: 3, C: 3 } } }, d.panel !== null)
+      }
+    }
 }
 
 const newKey = (date: string) => `n-${date}-${Math.random().toString(36).slice(2, 7)}`

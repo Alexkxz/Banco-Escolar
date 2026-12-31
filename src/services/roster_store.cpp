@@ -177,6 +177,21 @@ struct Transaction {
         return true;
     }
 
+    bool add(const char *path, JsonObjectConst object)
+    {
+        if (items == nullptr || count >= MAX_ITEMS) return fail("No hay memoria suficiente");
+        const size_t size = measureJson(object);
+        if (size == 0 || size > MAX_FILE_BYTES) return fail("Hay demasiados datos para guardar");
+        char *bytes = static_cast<char *>(heap_caps_malloc(size + 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (bytes == nullptr) return fail("No hay memoria suficiente");
+        serializeJson(object, bytes, size + 1);
+        Item &item = items[count++];
+        snprintf(item.path, sizeof(item.path), "%s", path);
+        item.bytes = bytes;
+        item.size = size;
+        return true;
+    }
+
     bool back_up()
     {
         const SdFileResult folder = sd_manager.createDirectory(BACKUP_FOLDER);
@@ -710,6 +725,19 @@ bool set_reading(uint8_t id, uint8_t term, uint8_t number, const int16_t (&score
     }
     Transaction change;
     return change.add(path, file) && change.commit(records->student_count);
+}
+
+bool apply_files(JsonObjectConst files)
+{
+    const roster::Roster *records = begin_change();
+    if (records == nullptr) return false;
+    Transaction change;
+    for (JsonPairConst file : files) {
+        char path[PATH_BYTES];
+        snprintf(path, sizeof(path), "%s%s", ROOT_PREFIX, file.key().c_str());
+        if (!change.add(path, file.value().as<JsonObjectConst>())) return false;
+    }
+    return change.commit(records->student_count);
 }
 
 const char *error() { return s_error[0] != '\0' ? s_error : "No se pudo guardar"; }

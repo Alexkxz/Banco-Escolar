@@ -13,7 +13,7 @@ constexpr lv_coord_t CARD_H = 110;
 constexpr lv_coord_t SWITCH_W = 64;
 constexpr lv_coord_t SWITCH_H = 32;
 
-enum CardId : intptr_t { CARD_WIFI = 0, CARD_TIME = 1, CARD_THEME = 2, CARD_STORAGE = 3, CARD_BACKUPS = 4 };
+enum CardId : intptr_t { CARD_WIFI = 0, CARD_TIME = 1, CARD_THEME = 2, CARD_STORAGE = 3, CARD_BACKUPS = 4, CARD_SYNC = 5 };
 
 struct SettingsState {
     SystemSettingsInfo info{};
@@ -57,6 +57,7 @@ void card_event(lv_event_t *event)
         break;
     case CARD_STORAGE: send_action(state, SystemSettingsAction::OPEN_STORAGE); break;
     case CARD_BACKUPS: send_action(state, SystemSettingsAction::OPEN_BACKUPS); break;
+    case CARD_SYNC: send_action(state, SystemSettingsAction::OPEN_SYNC); break;
     default: break;
     }
 }
@@ -227,6 +228,8 @@ lv_obj_t *create_system_settings_screen(lv_obj_t *screen, const SystemSettingsIn
              "Almacenamiento", info.storage_status, 296);
     add_card(pager, state, CARD_BACKUPS, 800 + left, top, COLOR_BLUE, COLOR_BLUE_PALE, "RES",
              "Respaldos", "Copias de seguridad y horarios", 296);
+    add_card(pager, state, CARD_SYNC, 800 + right, top, COLOR_GREEN, COLOR_GREEN_PALE, "WIF",
+             "Sincronizar", "Con el Panel, por Wi-Fi", 296);
 
     // LVGL marca los objetos como "snappable" por omision: solo los dos anclajes (hijos 0 y 1) deben serlo,
     // para que el deslizador se acomode en la pagina completa y no en cada tarjeta.

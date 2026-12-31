@@ -53,6 +53,7 @@ LV_IMG_DECLARE(logo_y_nombre);
 #include "ui/system/system_settings_screen.h"
 #include "ui/system/system_storage_screen.h"
 #include "ui/system/system_dev_screen.h"
+#include "ui/system/system_sync_screen.h"
 #include "app/teacher_evaluation.h"
 #include "ui/system/system_time_screen.h"
 #include "ui/system/system_wifi_screen.h"
@@ -3308,6 +3309,7 @@ void settings_action(banco_ui::SystemSettingsAction action, void *)
         break;
     case SystemSettingsAction::OPEN_STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
     case SystemSettingsAction::OPEN_BACKUPS: teacher_host::go(teacher_host::View::DEV); break;
+    case SystemSettingsAction::OPEN_SYNC: teacher_host::go(teacher_host::View::SYNC); break;
     case SystemSettingsAction::TIMEOUT: teacher_host::exit_session(); break;
     }
 }
@@ -3328,6 +3330,15 @@ void create_settings_view(lv_obj_t *screen)
     banco_ui::SystemSettingsInfo info = {settings_wifi_text, settings_time_text,
                                          current_theme == AppTheme::DARK, settings_storage_text};
     banco_ui::create_system_settings_screen(screen, info, {settings_action, nullptr});
+}
+
+void create_sync_view(lv_obj_t *screen)
+{
+    static char ip[16];
+    const WiFiSnapshot wifi = wifi_manager.snapshot();
+    snprintf(ip, sizeof(ip), "%s", wifi.ip);
+    banco_ui::create_system_sync_screen(screen, wifi.connected ? ip : nullptr, student_directory::ready(),
+        {[](void *) { teacher_host::go(teacher_host::View::SETTINGS); }, nullptr});
 }
 
 void storage_action(banco_ui::SystemStorageAction action, void *)
@@ -3834,6 +3845,7 @@ void create_master_menu_screen(lv_obj_t *screen)
     case teacher_host::View::STUDENT_FORM: teacher_data::create_form(screen); break;
     case teacher_host::View::EDIT_DATA: teacher_data::create_edit_data(screen); break;
     case teacher_host::View::SETTINGS: create_settings_view(screen); break;
+    case teacher_host::View::SYNC: create_sync_view(screen); break;
     case teacher_host::View::STORAGE: create_storage_view(screen); break;
     case teacher_host::View::DEV: create_dev_view(screen); break;
     case teacher_host::View::EVALUATION: teacher_evaluation::create(screen); break;

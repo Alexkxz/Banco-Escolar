@@ -25,6 +25,8 @@ bool load();
 // redraw any screen that lists students. Photos already loaded are kept by list number; a new
 // student's photo appears after a restart.
 bool reload();
+// Loads the photo of a student who had none. false if there is no photo or it cannot be shown.
+bool load_photo(uint8_t id);
 bool ready();
 size_t count();                                  // 0 until ready
 const Student *at(size_t index);                 // alphabetical order

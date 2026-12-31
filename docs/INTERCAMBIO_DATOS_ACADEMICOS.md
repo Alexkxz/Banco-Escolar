@@ -101,5 +101,19 @@ asig_1.json    {"v":2,"id":1,"nombre":"Materia","color":0,"icono":"libro","campo
 - `trim`: siempre tres listas. Un archivo `v:1` trae `rubros` y se lee como primer trimestre.
 - Límites: 40 asignaturas, 12 rubros por trimestre (suman 100 como máximo, enteros), 8 campos por asignatura; nombres de 31 bytes UTF-8 (campos, 39).
 - Los campos formativos viajan por nombre. La lista completa vive en la memoria interna de la terminal (`banco_fld`): un campo sin asignatura no llega al Panel, y renombrarlo en el Panel crea uno nuevo en la terminal.
+- Si un `asig_<id>.json` no se puede leer, su id se conserva en `asig` y `sig` no baja (terminal y Panel).
 - El intercambio es manual (archivos por la microSD) y reemplaza la lista completa: no hay fusión ni detección de conflictos. Antes de editar en el Panel, cargar lo que tenga la terminal.
+
+## 9. Sincronización por Wi-Fi (programada el 2026-12-30, SIN probar en la placa)
+
+Terminal: `src/network/panel_sync.cpp`; Panel: `panel-maestro/src/evaluation/wifi.ts`. Solo responde mientras el maestro tiene abierta Configuración > Sincronizar; cada entrada genera un código de 6 dígitos y 5 códigos erróneos la bloquean. HTTP sin cifrar: usar solo en la red de la escuela.
+
+| Ruta (`?code=`) | Qué hace |
+|---|---|
+| `GET /api/sync/data` | `{"v":1,"rev","files":{"manifiesto.json","alumnos.json","alumnos/NN.json"},"photos":[ids]}` |
+| `GET /api/sync/photo&id=N` | JPEG de la foto |
+| `POST /api/sync/apply&rev=R` | `{"files":{...}}` en texto plano. Solo manifiesto y alumnos existentes. 409 si los datos cambiaron desde `rev`. Todo o nada (copia, diario y relectura, como `roster_store`) |
+| `POST /api/sync/photo&id=N` | Cuerpo en base64. Solo si el alumno no tiene foto |
+
+No se comparten dinero, tarjetas, nombres ni asignaturas.
 

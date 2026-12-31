@@ -12,6 +12,7 @@ import { Aprendizajes } from './tabs/Aprendizajes'
 import { Calificaciones } from './tabs/Calificaciones'
 import { AddColumn, type AddKind } from './AddColumn'
 import { Asignaturas } from './tabs/Asignaturas'
+import { Comparar } from './tabs/Comparar'
 import './evaluation.css'
 
 /** `perGrade`: la tabla cambia según el grado, así que cada grado activo va en su propio bloque. */
@@ -23,6 +24,7 @@ const tabs: { key: string; label: string; view: ComponentType<TabProps>; perGrad
   { key: 'aprendizajes', label: 'Aprendizajes', view: Aprendizajes, perGrade: true },
   { key: 'calificaciones', label: 'Calificaciones', view: Calificaciones, perGrade: false },
   { key: 'asignaturas', label: 'Asignaturas', view: Asignaturas, perGrade: false },
+  { key: 'comparar', label: 'Comparar con la tarjeta', view: Comparar, perGrade: false },
 ]
 
 // Lo último que se eligió se vuelve a abrir, y las pestañas conservan el orden del maestro.
