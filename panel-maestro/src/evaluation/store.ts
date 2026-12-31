@@ -23,12 +23,27 @@ export function getEvaluation() { return current }
 /** Aplica un cambio sobre una copia y la guarda en este navegador. Lanza si no se pudo guardar. */
 export function updateEvaluation(change: (draft: EvaluationData) => void) {
   if (!current) return
-  const draft = structuredClone(current)
+  // Otra pestaña pudo guardar algo: se parte de lo último guardado, no de lo que esta tenía.
+  const draft = structuredClone(read() ?? current)
   change(draft)
   localStorage.setItem(KEY, JSON.stringify(draft))
   current = draft
   listeners.forEach((listener) => listener())
 }
+
+/** Cambia toda la evaluación por `data` (una copia restaurada). Lanza si no se pudo guardar. */
+export function replaceEvaluation(data: EvaluationData) {
+  localStorage.setItem(KEY, JSON.stringify(data))
+  current = data
+  listeners.forEach((listener) => listener())
+}
+
+// Lo que guarda otra pestaña se ve aquí de inmediato.
+window.addEventListener('storage', (event) => {
+  if (event.key !== KEY && event.key !== null) return
+  current = read()
+  listeners.forEach((listener) => listener())
+})
 
 export function useEvaluation() {
   return useSyncExternalStore((listener) => { listeners.add(listener); return () => listeners.delete(listener) }, getEvaluation)

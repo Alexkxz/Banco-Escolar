@@ -13,6 +13,8 @@ import { Calificaciones } from './tabs/Calificaciones'
 import { AddColumn, type AddKind } from './AddColumn'
 import { Asignaturas } from './tabs/Asignaturas'
 import { Comparar } from './tabs/Comparar'
+import { RestoreCopy } from './RestoreCopy'
+import { download } from './download'
 import './evaluation.css'
 
 /** `perGrade`: la tabla cambia según el grado, así que cada grado activo va en su propio bloque. */
@@ -37,15 +39,6 @@ function readOrder() {
   return [...known, ...tabs.map((t) => t.key).filter((key) => !known.includes(key))]
 }
 
-function download(name: string, content: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(content)], { type: 'application/json' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = name
-  link.click()
-  URL.revokeObjectURL(url)
-}
-
 export function EvaluationPage() {
   const data = useEvaluation()
   const [tabKey, setTabKey] = useState(readTab)
@@ -55,8 +48,10 @@ export function EvaluationPage() {
   const [dragged, setDragged] = useState('')
   const [editing, setEditing] = useState<string | null>(null)
   const [error, setError] = useState('')
+  const [restored, setRestored] = useState(0)
   const header = <PageHeader eyebrow="GESTIÓN" title="Evaluación" description="Lecturas, dictados, matemáticas y calificaciones por trimestre." />
-  if (!data) return <>{header}<Card><EmptyState title="Todavía no hay datos de evaluación" description="Falta el archivo local de la escuela (src/data/escuela.local.json). Sin él no hay alumnos que mostrar." /></Card></>
+  const restore = <RestoreCopy onRestored={() => { setRestored((n) => n + 1); setEditing(null) }} />
+  if (!data) return <>{header}<Card><EmptyState title="Todavía no hay datos de evaluación" description="Falta el archivo local de la escuela (src/data/escuela.local.json). Sin él no hay alumnos que mostrar." />{restore}</Card></>
 
   const tab = tabs.find((t) => t.key === tabKey)!
   const View = tab.view
@@ -94,6 +89,7 @@ export function EvaluationPage() {
         </div>
         <div className="eval-downloads">
           <Button onClick={() => download(`evaluacion-${today}.json`, data)} title="Descarga una copia de todos los datos de evaluación"><Download size={15} />Descargar copia</Button>
+          {restore}
           <Button onClick={() => download(`terminal-${today}.json`, { archivos: { ...terminalFiles(data), ...eventFiles(data) } })} title="Archivos para la terminal"><Download size={15} />Para la terminal</Button>
         </div>
       </div>
@@ -113,7 +109,7 @@ export function EvaluationPage() {
       </div>
     </div>
     {error && <p className="eval-error" role="alert">{error}</p>}
-    <div id="eval-panel" role="tabpanel" aria-labelledby={`eval-tab-${tab.key}`}>
+    <div key={restored} id="eval-panel" role="tabpanel" aria-labelledby={`eval-tab-${tab.key}`}>
       {tab.key === 'matematicas' && <p className="eval-note">Matemáticas se lleva por fechas del ciclo; no cambia con el trimestre.</p>}
       {!tab.perGrade ? <View key={`${tab.key}-${trimester}`} data={data} grade={active[0]} trimester={trimester} students={studentsOf(active)} grades={active} save={save} onEdit={setEditing} />
         : active.map((grade) => <section key={`${tab.key}-${grade}-${trimester}`} aria-label={`${grade}.º grado`}>
@@ -121,6 +117,6 @@ export function EvaluationPage() {
           <View data={data} grade={grade} trimester={trimester} students={studentsOf([grade])} grades={[grade]} save={save} onEdit={setEditing} />
         </section>)}
     </div>
-    <p className="eval-note eval-foot">Los cambios se guardan solo en este navegador y no se envían a la terminal. Cambios anotados: {data.events.length}.</p>
+    <p className="eval-note eval-foot">Los cambios se guardan en este navegador. A la terminal solo pasan velocidad, dictados y lecturas, desde «Comparar con la tarjeta». Cambios anotados: {data.events.length}.</p>
   </>
 }

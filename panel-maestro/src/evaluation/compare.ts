@@ -1,5 +1,4 @@
 /** Compara la evaluación del Panel con la carpeta `banco_escolar/` de la terminal. Módulo puro. */
-import { dictationGrade } from './calc'
 import type { EvaluationData } from './types'
 
 type Score = number | null
@@ -31,6 +30,8 @@ export interface Difference {
   panel: Value
   card: Value
   type: 'panel' | 'card' | 'conflict'
+  /** De qué lado se borró. Queda como conflicto: nunca se decide solo. */
+  deleted?: 'panel' | 'card'
 }
 
 const MAX_DATES = 64
@@ -86,8 +87,32 @@ function slots(dates: string[]) {
 /** Sin capturar o 0, 0, 0 cuenta como lectura no realizada (igual que al exportar). */
 const reading = (scores: Score[] | undefined): Score[] | null => (!scores || scores.every((v) => v === null || v === 0) ? null : [0, 1, 2].map((i) => scores[i] ?? null))
 
-export function differences(data: EvaluationData, card: Card): Difference[] {
+/** El registro del Panel dice que ese dato (o su columna) se quitó o se movió. */
+function removedInPanel(data: EvaluationData, d: Pick<Difference, 'kind' | 'panelId' | 'trimester' | 'date' | 'nth'>) {
+  return data.events.some((e) => {
+    const mine = e.sid === d.panelId
+    if (d.kind === 'reading') {
+      if (e.kind === 'COMPREHENSION') return mine && e.d.del === true && e.item === `T${d.trimester}-${d.nth}`
+      // Al quitar una lectura las siguientes se recorren: desde ese número puede faltar.
+      const column = /^READING-T(\d)-(\d+)$/.exec(e.item ?? '')
+      return e.kind === 'CALENDAR' && e.d.del === true && !!column && Number(column[1]) === d.trimester && Number(column[2]) <= d.nth
+    }
+    const item = d.kind === 'speed' ? 'SPEED' : 'DICTATION'
+    if (e.date !== d.date) return false
+    if (e.kind === 'CALENDAR') return e.item === item && (e.d.del === true || (typeof e.d.date === 'string' && e.d.date !== d.date))
+    return mine && e.d.del === true && e.kind === (d.kind === 'speed' ? 'READING' : 'DICTATION')
+  })
+}
+
+export function differences(data: EvaluationData, card: Card, known: Set<string> = new Set()): Difference[] {
+  return compare(data, card, known).list
+}
+
+/** `same`: lo que hoy es igual en ambos lados. `gone`: lo que ya no está en ninguno. */
+export function compare(data: EvaluationData, card: Card, known: Set<string> = new Set()) {
   const list: Difference[] = []
+  const same: string[] = []
+  const gone: string[] = []
   const panelSpeed = slots(data.speed.dates.map((d) => d.date))
   const cardSpeed = slots(card.manifest.velocidad.mediciones.map((d) => d.fecha))
   const panelDictation = slots(data.dictation.dates.map((d) => d.date))
@@ -95,10 +120,13 @@ export function differences(data: EvaluationData, card: Card): Difference[] {
   const union = (a: string[], b: string[]) => [...new Set([...a, ...b])].sort()
 
   const add = (entry: Omit<Difference, 'key' | 'type'>) => {
-    if (entry.panel === null && entry.card === null) return
-    if (JSON.stringify(entry.panel) === JSON.stringify(entry.card)) return
-    const type = entry.card === null ? 'panel' : entry.panel === null ? 'card' : 'conflict'
-    list.push({ ...entry, type, key: `${entry.kind}|${entry.panelId}|${entry.trimester}|${entry.date}|${entry.nth}` })
+    const key = `${entry.kind}|${entry.panelId}|${entry.trimester}|${entry.date}|${entry.nth}`
+    if (entry.panel === null && entry.card === null) { gone.push(key); return }
+    if (JSON.stringify(entry.panel) === JSON.stringify(entry.card)) { same.push(key); return }
+    const deleted = entry.panel === null && (known.has(key) || removedInPanel(data, entry)) ? 'panel' as const
+      : entry.card === null && known.has(key) ? 'card' as const : undefined
+    const type = deleted ? 'conflict' : entry.card === null ? 'panel' : entry.panel === null ? 'card' : 'conflict'
+    list.push({ ...entry, type, key, ...(deleted && { deleted }) })
   }
 
   for (const slot of union(panelDictation, cardDictation)) {
@@ -136,10 +164,48 @@ export function differences(data: EvaluationData, card: Card): Difference[] {
       }
     }
   }
-  return list.sort((a, b) => a.trimester - b.trimester || a.kind.localeCompare(b.kind) || a.date.localeCompare(b.date) || a.nth - b.nth || a.panelId - b.panelId)
+  list.sort((a, b) => a.trimester - b.trimester || a.kind.localeCompare(b.kind) || a.date.localeCompare(b.date) || a.nth - b.nth || a.panelId - b.panelId)
+  return { list, same, gone }
 }
 
 export const defaultChoice = (d: Difference): Choice => (d.type === 'conflict' ? 'skip' : d.type)
+
+/** Errores del 1.er trimestre; `null` si el alumno no tiene ninguno capturado. */
+function firstTermErrors(card: Card, student: CardStudent) {
+  const captured = card.manifest.dictados.flatMap((d, i) => { const errors = student.errores[i]; return d.trimestre === 1 && typeof errors === 'number' ? [errors] : [] })
+  return captured.length ? captured.reduce((sum, errors) => sum + errors, 0) : null
+}
+
+/**
+ * Recalcula la calificación de dictado del 1.er trimestre de todos, con la misma regla que la terminal
+ * (`graded_words` en roster_store.cpp): la hoja de la escuela puede contar dictados que la tarjeta no
+ * lista, así que el total es el que reproduce las calificaciones que ya estaban, más lo que cambió.
+ */
+function regradeDictation(before: Card, after: Card, changed: Set<string>) {
+  const listed = (card: Card) => card.manifest.dictados.reduce((sum, d) => sum + (d.trimestre === 1 ? d.palabras : 0), 0)
+  const of = (card: Card, id: number) => card.students.find((s) => s.id === id)!.file as unknown as CardStudent
+  const graded = before.students.flatMap((s) => { const file = of(before, s.id); const grade = file.calificacion_dictado_t1; return typeof grade === 'number' ? [{ grade, errors: firstTermErrors(before, file) ?? 0 }] : [] })
+  let extra = 0
+  if (graded.length) {
+    const start = listed(before)
+    for (let words = start || 1; words <= start + 600; words++) {
+      if (graded.every((g) => Math.abs((1000 * (words - g.errors)) / words - g.grade * 100) < 0.51)) { extra = words - start; break }
+    }
+  }
+  const total = listed(after) + extra
+  for (const s of after.students) {
+    const file = of(after, s.id)
+    const errors = firstTermErrors(after, file)
+    let grade: number | null
+    if (errors === null && firstTermErrors(before, of(before, s.id)) !== null) grade = null  // se borró lo capturado
+    else if (errors === null && typeof file.calificacion_dictado_t1 !== 'number') continue
+    else if (total <= 0 || (errors ?? 0) > total) continue
+    else grade = Math.round((1000 * (total - (errors ?? 0))) / total) / 100
+    if (file.calificacion_dictado_t1 === grade) continue
+    file.calificacion_dictado_t1 = grade
+    changed.add(s.path)
+  }
+}
 
 /** Pone en la tarjeta los valores del Panel que se eligieron. Devuelve solo los archivos que cambian. */
 export function updateCard(card: Card, chosen: Difference[], merged: EvaluationData): { files: Record<string, unknown>; skipped: string[] } {
@@ -164,7 +230,7 @@ export function updateCard(card: Card, chosen: Difference[], merged: EvaluationD
   }
   const panelDate = <T extends { date: string }>(dates: T[], d: Difference) => dates[slots(dates.map((x) => x.date)).indexOf(`${d.date}#${d.nth}`)]
   const mark = (id: number) => changed.add(next.students.find((s) => s.id === id)!.path)
-  const regrade = new Set<Difference>()
+  let regrade = false
 
   // Primero las palabras, para validar los errores contra el total que queda.
   for (const d of [...chosen].sort((a, b) => Number(b.kind === 'words') - Number(a.kind === 'words'))) {
@@ -173,6 +239,7 @@ export function updateCard(card: Card, chosen: Difference[], merged: EvaluationD
       const at = slots(dictations.map((x) => x.fecha)).indexOf(`${d.date}#${d.nth}`)
       if (next.students.some((s) => ((s.file as unknown as CardStudent).errores[at] ?? 0) > (d.panel as number))) { skipped.push(`${label}: hay más errores que palabras`); continue }
       dictations[at].palabras = d.panel as number
+      regrade ||= dictations[at].trimestre === 1
       changed.add('manifiesto.json')
     } else if (d.kind === 'speed') {
       const value = d.panel as number | null
@@ -183,19 +250,20 @@ export function updateCard(card: Card, chosen: Difference[], merged: EvaluationD
       mark(d.cardId)
     } else if (d.kind === 'dictation') {
       const mine = panelDate(merged.dictation.dates, d)
-      const errors = d.panel as number
+      const errors = d.panel as number | null
       const existing = dictations[slots(dictations.map((x) => x.fecha)).indexOf(`${d.date}#${d.nth}`)]
-      if (errors > (existing?.palabras ?? mine.words)) { skipped.push(`${label}: hay más errores que palabras`); continue }
+      if (errors !== null && errors > (existing?.palabras ?? mine.words)) { skipped.push(`${label}: hay más errores que palabras`); continue }
       const at = place(dictations, 'errores', d.date, d.nth, () => ({ etiqueta: `D-${d.date.slice(8)}${d.date.slice(5, 7)}`, fecha: d.date, palabras: mine.words, trimestre: d.trimester }))
       if (at < 0) { skipped.push(`${label}: la tarjeta ya no admite más dictados`); continue }
       file(d.cardId).errores[at] = errors
       mark(d.cardId)
-      if (d.trimester === 1) regrade.add(d)
+      regrade ||= dictations[at].trimestre === 1
     } else {
       const readings = file(d.cardId).comprension
       const at = readings.findIndex((r) => r.trimestre === d.trimester && r.lectura === d.nth)
       const entry = { trimestre: d.trimester, lectura: d.nth, lic: d.panel as Score[] }
-      if (at >= 0) readings[at] = entry
+      if (d.panel === null) { if (at >= 0) readings.splice(at, 1) }
+      else if (at >= 0) readings[at] = entry
       else if (readings.length >= MAX_READINGS) { skipped.push(`${label}: la tarjeta ya no admite más lecturas`); continue }
       else {
         const after = readings.findIndex((r) => r.trimestre * 100 + r.lectura > d.trimester * 100 + d.nth)
@@ -204,10 +272,7 @@ export function updateCard(card: Card, chosen: Difference[], merged: EvaluationD
       mark(d.cardId)
     }
   }
-  for (const d of regrade) {
-    const grade = dictationGrade(merged, String(d.panelId), 0)
-    if (grade !== null) file(d.cardId).calificacion_dictado_t1 = Math.round(grade * 100) / 100
-  }
+  if (regrade) regradeDictation(card, next, changed)
   const files: Record<string, unknown> = {}
   if (changed.has('manifiesto.json')) files['manifiesto.json'] = next.manifest
   for (const s of next.students) if (changed.has(s.path)) files[s.path] = s.file

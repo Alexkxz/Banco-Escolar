@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { differences, parseCard, updateCard, defaultChoice } from '../src/evaluation/compare'
+import { compare, differences, parseCard, updateCard, defaultChoice } from '../src/evaluation/compare'
 import type { EvaluationData } from '../src/evaluation/types'
 import { crc32, zip } from '../src/evaluation/zip'
 
@@ -69,6 +69,88 @@ describe('Copiar de la tarjeta al Panel', () => {
     const after = getEvaluation()!
     expect(after.speed.dates.map((d) => d.date)).toEqual(['2026-09-01', '2026-10-01', '2026-11-01'])
     expect(differences(after, card).filter((d) => d.card !== null)).toEqual([])
+  })
+})
+
+describe('Calificación de dictado', () => {
+  /** La tarjeta ya calificó sobre 40 palabras, aunque solo lista 20. */
+  const card = () => parseCard({
+    'x/manifiesto.json': JSON.stringify({ version: 1, velocidad: { mediciones: [] }, dictados: [{ etiqueta: 'D-0109', fecha: '2026-09-01', palabras: 20, trimestre: 1 }] }),
+    'x/alumnos.json': JSON.stringify([{ id: 5, grado: 3, nombre: 'Alumno Prueba Uno' }, { id: 9, grado: 3, nombre: 'Test' }]),
+    'x/alumnos/05.json': JSON.stringify({ id: 5, ppm: [], errores: [4], comprension: [], calificacion_dictado_t1: 9 }),
+    'x/alumnos/09.json': JSON.stringify({ id: 9, ppm: [], errores: [null], comprension: [], calificacion_dictado_t1: 10 }),
+  })
+  const grades = (files: Record<string, unknown>) => ['05', '09'].map((n) => (files[`alumnos/${n}.json`] as { calificacion_dictado_t1: number | null } | undefined)?.calificacion_dictado_t1)
+
+  it('al cambiar las palabras recalcula a todos sobre el total de la terminal', () => {
+    const mine = data()
+    mine.speed = { dates: [], values: {}, levels: mine.speed.levels }
+    mine.dictation.dates[0].words = 30
+    mine.dictation.errors = { '1': { A: 5 } }
+    const chosen = differences(mine, card())
+    const out = updateCard(card(), chosen.filter((d) => d.kind === 'words' || d.kind === 'dictation'), mine).files
+    // 40 + 10 palabras; el alumno 9 no tiene errores y conserva el 10.
+    expect(grades(out)).toEqual([9, undefined])
+    expect((out['alumnos/05.json'] as { errores: number[] }).errores).toEqual([5])
+  })
+
+  it('al borrar lo capturado deja al alumno sin calificación', () => {
+    const mine = data()
+    mine.dictation.errors = {}
+    const found = differences(mine, card(), new Set(['dictation|1|1|2026-09-01|1'])).filter((d) => d.kind === 'dictation')
+    expect(grades(updateCard(card(), found, mine).files)[0]).toBeNull()
+  })
+})
+
+describe('Borrados', () => {
+  const at = (list: ReturnType<typeof differences>, key: string) => list.find((d) => d.key === key)!
+  const speed = 'speed|1|1|2026-10-01|1'
+
+  it('lo borrado en el Panel no regresa solo y se puede borrar en la terminal', () => {
+    const mine = data()
+    delete mine.speed.values['1'].B
+    mine.events.push({ v: 1, op: 'x', dev: 'x', sid: 1, kind: 'READING', date: '2026-10-01', item: null, d: { del: true }, at: 0, origin: 'PANEL', ver: 2, base: 1 })
+    const card = parseCard(files())
+    const found = at(differences(mine, card), speed)
+    expect([found.deleted, defaultChoice(found)]).toEqual(['panel', 'skip'])
+    const out = updateCard(card, [found], mine).files
+    expect((out['alumnos/05.json'] as { ppm: unknown[] }).ppm).toEqual([null, 80])
+  })
+
+  it('una lectura quitada en el Panel tampoco regresa y se borra de la tarjeta', () => {
+    const contents: Record<string, string> = files()
+    contents['banco_escolar/alumnos/05.json'] = JSON.stringify({ id: 5, ppm: [75, 80], errores: [], comprension: [{ trimestre: 2, lectura: 6, lic: [3, 3, 3] }] })
+    const mine = data()
+    mine.events.push({ v: 1, op: 'x', dev: 'x', sid: 0, kind: 'CALENDAR', date: null, item: 'READING-T2-6', d: { del: true }, at: 0, origin: 'PANEL', ver: 2, base: 1 })
+    const card = parseCard(contents)
+    const found = at(differences(mine, card), 'reading|1|2||6')
+    expect(found.deleted).toBe('panel')
+    expect((updateCard(card, [found], mine).files['alumnos/05.json'] as { comprension: unknown[] }).comprension).toEqual([])
+  })
+
+  it('lo borrado en la terminal no se reescribe solo', () => {
+    const card = parseCard(files())
+    const found = at(differences(data(), card, new Set(['speed|1|1|2026-09-01|1'])), 'speed|1|1|2026-09-01|1')
+    expect([found.deleted, defaultChoice(found)]).toEqual(['card', 'skip'])
+  })
+
+  it('anota lo que coincide', () => {
+    const mine = data()
+    mine.speed.values['1'].B = 75
+    expect(compare(mine, parseCard(files())).same).toContain(speed)
+  })
+})
+
+describe('Dos pestañas', () => {
+  beforeEach(() => { vi.resetModules(); localStorage.clear(); localStorage.setItem('panel-evaluation-v1', JSON.stringify(data())) })
+
+  it('guardar no borra lo que guardó la otra', async () => {
+    const { setSpeed } = await import('../src/evaluation/edits')
+    const other = data()
+    other.speed.values['1'].B = 99
+    localStorage.setItem('panel-evaluation-v1', JSON.stringify(other))
+    setSpeed('1', 'A', 65)
+    expect(JSON.parse(localStorage.getItem('panel-evaluation-v1')!).speed.values['1']).toEqual({ A: 65, B: 99 })
   })
 })
 

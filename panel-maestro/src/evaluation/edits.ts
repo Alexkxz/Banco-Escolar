@@ -172,8 +172,12 @@ export function mergeFromCard(draft: EvaluationData, chosen: Difference[], card:
         record(draft, { sid: 0, kind: 'CALENDAR', date: d.date, item: 'DICTATION', d: { total_words: date.words } }, true)
       } else if (d.kind === 'speed') {
         const date = nthOf(draft.speed.dates, d) ?? insertSpeedDate(draft, d.trimester - 1, d.date)
-        const change = put((draft.speed.values[id] ??= {}), date.key, d.card as number)
-        if (change) record(draft, { sid: d.panelId, kind: 'READING', date: d.date, item: null, d: { ppm: d.card } }, change.existed)
+        const change = put((draft.speed.values[id] ??= {}), date.key, d.card as number | null)
+        if (change) record(draft, { sid: d.panelId, kind: 'READING', date: d.date, item: null, d: d.card === null ? del : { ppm: d.card } }, change.existed)
+      } else if (d.kind === 'dictation' && d.card === null) {
+        const date = nthOf(draft.dictation.dates, d)!
+        const change = put((draft.dictation.errors[id] ??= {}), date.key, null)
+        if (change) record(draft, { sid: d.panelId, kind: 'DICTATION', date: d.date, item: null, d: del }, change.existed)
       } else if (d.kind === 'dictation') {
         const words = card.manifest.dictados.filter((x) => x.fecha === d.date)[d.nth - 1].palabras
         const date = nthOf(draft.dictation.dates, d) ?? insertDictation(draft, d.trimester - 1, d.date, words)
@@ -187,9 +191,9 @@ export function mergeFromCard(draft: EvaluationData, chosen: Difference[], card:
           for (const scores of Object.values(draft.comprehension.scores)) scores[t].push(empty())
         }
         const all = (draft.comprehension.scores[id] ??= draft.comprehension.readings.map((n) => Array.from({ length: n }, empty)))
-        const lic = d.card as (number | null)[]
-        all[t][d.nth - 1] = [...lic]
-        record(draft, { sid: d.panelId, kind: 'COMPREHENSION', date: null, item: `T${d.trimester}-${d.nth}`, d: { scores: { L: lic[0], I: lic[1], C: lic[2] }, denominators: { L: 3, I: 3, C: 3 } } }, d.panel !== null)
+        const lic = d.card as (number | null)[] | null
+        all[t][d.nth - 1] = lic ? [...lic] : empty()
+        record(draft, { sid: d.panelId, kind: 'COMPREHENSION', date: null, item: `T${d.trimester}-${d.nth}`, d: lic ? { scores: { L: lic[0], I: lic[1], C: lic[2] }, denominators: { L: 3, I: 3, C: 3 } } : del }, d.panel !== null)
       }
     }
 }
