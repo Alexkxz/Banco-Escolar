@@ -37,9 +37,9 @@ struct MenuItem {
 // Page 1: daily work. Page 2: system. The order is a starting point to adjust on the board.
 const MenuItem PAGE_ONE[BUTTONS_PER_PAGE] = {
     {"ACT", "Actividades", "Iniciar y revisar cobros", TeacherHomeAction::ACTIVITIES, COLOR_BLUE_PALE},
-    {"ALU", "Alumnos", "Altas, claves y avatares", TeacherHomeAction::ACCOUNTS, COLOR_GREEN_PALE},
+    {"ALU", "Alumnos", "Altas, claves y tarjetas", TeacherHomeAction::ACCOUNTS, COLOR_GREEN_PALE},
     {"A$", "Finanzas", "Saldos y movimientos", TeacherHomeAction::FINANCES, COLOR_GOLD_PALE},
-    {"NFC", "Tarjetas NFC", "Vincular tarjetas", TeacherHomeAction::NFC, COLOR_BLUE_PALE},
+    {nullptr, nullptr, nullptr, TeacherHomeAction::ACCOUNTS, COLOR_BLUE_PALE}, // hueco vacio
 };
 const MenuItem PAGE_TWO[BUTTONS_PER_PAGE] = {
     {"CFG", "Configuración", "Wi-Fi, hora, almacenamiento", TeacherHomeAction::SETTINGS, COLOR_RED_PALE},
@@ -99,17 +99,7 @@ lv_obj_t *transparent_container(lv_obj_t *parent, lv_coord_t width, lv_coord_t h
 void add_menu_button(lv_obj_t *parent, const MenuItem &item, TeacherHomeActions actions,
                      lv_coord_t x, lv_coord_t y)
 {
-    if (item.title == nullptr) { // free slot
-        lv_obj_t *slot = create_panel(parent, BUTTON_WIDTH, BUTTON_HEIGHT);
-        lv_obj_set_pos(slot, x, y);
-        lv_obj_set_style_bg_opa(slot, LV_OPA_TRANSP, 0);
-        lv_obj_set_style_border_width(slot, 2, 0);
-        lv_obj_set_style_border_opa(slot, LV_OPA_50, 0);
-        lv_obj_set_style_pad_all(slot, 0, 0);
-        lv_obj_t *label = create_label(slot, "Espacio para crecer", COLOR_MUTED);
-        lv_obj_center(label);
-        return;
-    }
+    if (item.title == nullptr) return; // hueco sin nada dibujado
     lv_obj_t *button = create_button(parent, "");
     lv_obj_set_size(button, BUTTON_WIDTH, BUTTON_HEIGHT);
     lv_obj_set_pos(button, x, y);

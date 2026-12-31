@@ -14,7 +14,11 @@ void create(lv_obj_t *screen);  // dibuja el paso actual en `screen`
 uint8_t subject_count();
 const char *subject_name(uint8_t index);   // nullptr si no existe
 uint8_t subject_color(uint8_t index);      // 0..7
+uint16_t subject_id(uint8_t index);        // id estable de la asignatura (0 si no existe)
 uint8_t subject_icon(uint8_t index);       // 0 = sin icono; 1..16 (ver evaluation_model.h)
+// Rubros de una asignatura en un trimestre (1..3); `rubric` es 0-based.
+uint8_t rubric_count(uint8_t subject, uint8_t trimester);
+const char *rubric_name(uint8_t subject, uint8_t trimester, uint8_t rubric);
 uint8_t subject_field(uint8_t index);      // primer campo formativo (1-based) o 0
 
 }  // namespace teacher_evaluation

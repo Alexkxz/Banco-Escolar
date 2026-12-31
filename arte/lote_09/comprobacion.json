@@ -1,0 +1,37 @@
+﻿[
+    {
+        "archivo":  "png/prioridad_1/icono_asistencia.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  4033,
+        "bytes":  12284
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_presente.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  5117,
+        "bytes":  11317
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_retardo.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  4627,
+        "bytes":  12480
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_falta.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  5311,
+        "bytes":  10033
+    },
+    {
+        "archivo":  "png/prioridad_1/icono_pago_actividad.png",
+        "ancho":  96,
+        "alto":  96,
+        "pixeles_transparentes":  5339,
+        "bytes":  11169
+    }
+]

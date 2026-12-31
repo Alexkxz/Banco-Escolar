@@ -8,11 +8,12 @@
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
 #include "evaluation_model.h"
+#include "rubric_picker.h"
 
 namespace banco_ui {
 namespace {
 
-constexpr uint8_t MAX_STUDENTS = 64;
+constexpr uint16_t MAX_STUDENTS = 255;  // ids de alumno uint8_t 1..255
 constexpr uint8_t CELLS_PER_PAGE = 8;
 constexpr uint8_t MAX_DIGITS = 4;
 constexpr uint16_t MIN_MINUTES = 1;
@@ -46,7 +47,7 @@ struct WizState {
     bool by_grade = true;     // paso 3: por grado (true) o personalizado
     uint8_t grades[MAX_GRADES] = {0};  // grados que existen entre los alumnos (1..6), en orden
     uint8_t grade_total = 0;
-    uint8_t student_total = 0;
+    uint16_t student_total = 0;
     uint8_t selected[MAX_STUDENTS] = {0};
     bool timed = false;
     uint16_t minutes = 20;
@@ -76,6 +77,10 @@ struct WizState {
     lv_obj_t *plus_jump = nullptr;
     lv_obj_t *minutes_panel = nullptr;
     lv_obj_t *minutes_number = nullptr;
+    lv_obj_t *rubric_label = nullptr;
+    int16_t link_subject = -1;  // asignatura para la que vale el vinculo de abajo
+    uint8_t link_trimester = 0;
+    uint8_t link_rubric = 0;
     // paso 3 (alumnos)
     lv_obj_t *mode_grade = nullptr;
     lv_obj_t *mode_custom = nullptr;
@@ -112,7 +117,7 @@ void title_text(const WizState *s, char *out, size_t size)
 uint16_t selected_count(const WizState *s)
 {
     uint16_t count = 0;
-    for (uint8_t i = 0; i < s->student_total; ++i)
+    for (uint16_t i = 0; i < s->student_total; ++i)
         if (s->selected[i] != 0) ++count;
     return count;
 }
@@ -344,13 +349,55 @@ void clear_name_event(lv_event_t *event)
     refresh_name(s);
 }
 
+// ---- Rubro (paso 2) ----
+uint8_t picker_count(uint8_t trimester, void *ctx)
+{
+    auto *s = static_cast<WizState *>(ctx);
+    if (s->info.rubric_count == nullptr || s->subject < 0) return 0;
+    return s->info.rubric_count(static_cast<uint8_t>(s->subject), trimester, s->info.rubric_ctx);
+}
+
+const char *picker_name(uint8_t trimester, uint8_t index, void *ctx)
+{
+    auto *s = static_cast<WizState *>(ctx);
+    if (s->info.rubric_name == nullptr || s->subject < 0) return nullptr;
+    return s->info.rubric_name(static_cast<uint8_t>(s->subject), trimester, index, s->info.rubric_ctx);
+}
+
+void refresh_rubric(WizState *s)
+{
+    if (s->rubric_label == nullptr) return;
+    const RubricSource source = {picker_count, picker_name, s};
+    char text[96];
+    rubric_link_text(&source, s->link_trimester, s->link_rubric, text, sizeof(text));
+    lv_label_set_text(s->rubric_label, text);
+}
+
+void rubric_picked(uint8_t trimester, uint8_t rubric, void *user)
+{
+    auto *s = static_cast<WizState *>(user);
+    s->link_trimester = trimester;
+    s->link_rubric = rubric;
+    refresh_rubric(s);
+}
+
+void rubric_open_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<WizState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->overlay != nullptr || s->info.rubric_count == nullptr) return;
+    const RubricSource source = {picker_count, picker_name, s};
+    // La ventana cubre toda la pantalla: no se guarda en s->overlay (al cancelar nadie avisaria para soltarlo).
+    open_rubric_picker(lv_obj_get_screen(s->body), source, s->link_trimester, s->link_rubric, rubric_picked, s);
+}
+
 void build_step_details(WizState *s)
 {
     const EvalColor &color = subject_color(s, s->subject);
     lv_obj_t *caption = create_label(s->body, "Actividad (n\xC3\xBAmero autom\xC3\xA1tico)", COLOR_MUTED);
     lv_obj_set_pos(caption, 0, 0);
-    lv_obj_t *panel = create_panel(s->body, 752, 64);
-    lv_obj_set_pos(panel, 0, 22);
+    lv_obj_t *panel = create_panel(s->body, 752, 52);
+    lv_obj_set_pos(panel, 0, 20);
     lv_obj_set_style_pad_all(panel, 0, 0);
     lv_obj_set_style_radius(panel, 16, 0);
     lv_obj_set_style_border_color(panel, lv_color_hex(color.vivid), 0);
@@ -361,8 +408,8 @@ void build_step_details(WizState *s)
     }
     lv_obj_t *bar = lv_obj_create(panel);
     lv_obj_remove_style_all(bar);
-    lv_obj_set_size(bar, 10, 40);
-    lv_obj_set_pos(bar, 16, 12);
+    lv_obj_set_size(bar, 10, 30);
+    lv_obj_set_pos(bar, 16, 11);
     lv_obj_set_style_radius(bar, 5, 0);
     lv_obj_set_style_bg_color(bar, lv_color_hex(g_style ? color.on_vivid : color.vivid), 0);
     lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
@@ -375,9 +422,9 @@ void build_step_details(WizState *s)
     lv_obj_align(title_label, LV_ALIGN_LEFT_MID, 40, 0);
 
     lv_obj_t *name_caption = create_label(s->body, "Nombre (opcional)", COLOR_MUTED);
-    lv_obj_set_pos(name_caption, 0, 98);
-    lv_obj_t *field = create_panel(s->body, 752, 48);
-    lv_obj_set_pos(field, 0, 120);
+    lv_obj_set_pos(name_caption, 0, 78);
+    lv_obj_t *field = create_panel(s->body, 752, 44);
+    lv_obj_set_pos(field, 0, 98);
     lv_obj_set_style_pad_all(field, 0, 0);
     lv_obj_set_style_radius(field, 14, 0);
     lv_obj_set_style_border_color(field, lv_color_hex(COLOR_BLUE), 0);
@@ -386,17 +433,17 @@ void build_step_details(WizState *s)
     lv_obj_set_style_text_font(s->name_label, ui_title_font(), 0);
     set_single_line_label(s->name_label, 470);
     lv_obj_align(s->name_label, LV_ALIGN_LEFT_MID, 18, 0);
-    s->name_clear = add_button(field, "Quitar", 508, 4, 100, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    s->name_clear = add_button(field, "Quitar", 508, 3, 100, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_add_event_cb(s->name_clear, clear_name_event, LV_EVENT_CLICKED, s);
-    lv_obj_t *change = add_button(field, "Cambiar", 616, 4, 124, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+    lv_obj_t *change = add_button(field, "Cambiar", 616, 3, 124, 38, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
     lv_obj_add_event_cb(change, change_name_event, LV_EVENT_CLICKED, s);
     refresh_name(s);
 
-    lv_obj_t *time_caption = create_label(s->body, "Tiempo de la actividad", COLOR_MUTED);
-    lv_obj_set_pos(time_caption, 0, 180);
-    s->chip_untimed = add_button(s->body, "Sin tiempo", 0, 202, 160, 52,
+    lv_obj_t *time_caption = create_label(s->body, "Tiempo (al terminar recibes un aviso; t\xC3\xBA decides cu\xC3\xA1ndo finalizarla)", COLOR_MUTED);
+    lv_obj_set_pos(time_caption, 0, 150);
+    s->chip_untimed = add_button(s->body, "Sin tiempo", 0, 172, 160, 46,
                                  COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
-    s->chip_timed = add_button(s->body, "Con tiempo", 168, 202, 160, 52,
+    s->chip_timed = add_button(s->body, "Con tiempo", 168, 172, 160, 46,
                                COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
     lv_obj_set_style_border_width(s->chip_untimed, 2, LV_PART_MAIN);
     lv_obj_set_style_border_width(s->chip_timed, 2, LV_PART_MAIN);
@@ -412,7 +459,7 @@ void build_step_details(WizState *s)
     const Step steps[] = {{&s->minus_jump, "-5", 344, -MINUTE_JUMP}, {&s->minus, "-1", 414, -1},
                           {&s->plus, "+1", 614, 1}, {&s->plus_jump, "+5", 684, MINUTE_JUMP}};
     for (const Step &step : steps) {
-        lv_obj_t *button = add_button(s->body, step.text, step.x, 202, 64, 52,
+        lv_obj_t *button = add_button(s->body, step.text, step.x, 172, 64, 46,
                                       COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
         set_button_font(button, ui_title_font());
         lv_obj_set_style_border_width(button, 1, LV_PART_MAIN);
@@ -422,16 +469,30 @@ void build_step_details(WizState *s)
         *step.button = button;
     }
 
-    s->minutes_panel = create_panel(s->body, 124, 52);
-    lv_obj_set_pos(s->minutes_panel, 484, 202);
+    s->minutes_panel = create_panel(s->body, 124, 46);
+    lv_obj_set_pos(s->minutes_panel, 484, 172);
     lv_obj_set_style_pad_all(s->minutes_panel, 0, 0);
     lv_obj_set_style_radius(s->minutes_panel, 14, 0);
     s->minutes_number = create_label(s->minutes_panel, "20 min", COLOR_GOLD);
     lv_obj_set_style_text_font(s->minutes_number, ui_title_font(), 0);
     lv_obj_center(s->minutes_number);
-    lv_obj_t *hint = create_label(s->body,
-        "Al terminar el tiempo recibes un aviso; t\xC3\xBA decides cu\xC3\xA1ndo finalizarla.", COLOR_MUTED);
-    lv_obj_set_pos(hint, 0, 264);
+    lv_obj_t *rubric_caption = create_label(s->body, "Rubro al que cuenta (se recuerda para esta asignatura)", COLOR_MUTED);
+    lv_obj_set_pos(rubric_caption, 0, 228);
+    lv_obj_t *rubric_button = add_button(s->body, "", 0, 248, 752, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    lv_obj_set_style_border_width(rubric_button, 2, LV_PART_MAIN);
+    lv_obj_set_style_border_color(rubric_button, lv_color_hex(COLOR_BLUE), LV_PART_MAIN);
+    s->rubric_label = lv_obj_get_child(rubric_button, 0);
+    lv_obj_set_style_text_font(s->rubric_label, ui_title_font(), 0);
+    lv_obj_add_event_cb(rubric_button, rubric_open_event, LV_EVENT_CLICKED, s);
+    if (s->link_subject != s->subject) {  // otra asignatura: el vinculo anterior ya no vale
+        s->link_subject = s->subject;
+        s->link_trimester = 0;
+        s->link_rubric = 0;
+        if (s->info.rubric_default != nullptr && s->subject >= 0)
+            s->info.rubric_default(static_cast<uint8_t>(s->subject), &s->link_trimester, &s->link_rubric,
+                                   s->info.rubric_ctx);
+    }
+    refresh_rubric(s);
 
     refresh_time(s);
 }
@@ -714,7 +775,7 @@ void select_all_event(lv_event_t *event)
         static_cast<lv_obj_t *>(lv_event_get_target(event))));
     if (s == nullptr) return;
     const uint8_t value = reinterpret_cast<intptr_t>(lv_event_get_user_data(event)) != 0 ? 1 : 0;
-    for (uint8_t i = 0; i < s->student_total; ++i) s->selected[i] = value;
+    for (uint16_t i = 0; i < s->student_total; ++i) s->selected[i] = value;
     build_grid(s);
     refresh_counter(s);
 }
@@ -735,7 +796,7 @@ void wizard_page_event(lv_event_t *event)
 void count_grade(const WizState *s, uint8_t grade, uint16_t &total, uint16_t &chosen)
 {
     total = chosen = 0;
-    for (uint8_t i = 0; i < s->student_total; ++i) {
+    for (uint16_t i = 0; i < s->student_total; ++i) {
         if (s->info.students[i].grade != grade) continue;
         ++total;
         if (s->selected[i] != 0) ++chosen;
@@ -794,7 +855,7 @@ void grade_card_event(lv_event_t *event)
     uint16_t total = 0, chosen = 0;
     count_grade(s, grade, total, chosen);
     const uint8_t value = (total > 0 && chosen == total) ? 0 : 1;  // completo: quitar; si no: seleccionar todo el grado
-    for (uint8_t i = 0; i < s->student_total; ++i)
+    for (uint16_t i = 0; i < s->student_total; ++i)
         if (s->info.students[i].grade == grade) s->selected[i] = value;
     build_grade_cards(s);
     refresh_counter(s);
@@ -1058,8 +1119,12 @@ void next_event(lv_event_t *event)
             draft.minutes = static_cast<uint16_t>(s->timed ? s->minutes : 0);
             draft.amount = amount_of(s);
             draft.field = subject.field;
-            for (uint8_t i = 0; i < s->student_total; ++i)
-                if (s->selected[i] != 0) draft.selected |= 1ULL << i;
+            if (s->link_subject == s->subject) {
+                draft.trimester = s->link_trimester;
+                draft.rubric = s->link_rubric;
+            }
+            draft.selected_flags = s->selected;
+            draft.selected_total = s->student_total;
             if (!s->actions.save(draft, s->actions.context)) return;
         }
         open_saved_window(s, lv_obj_get_screen(s->next_button));
@@ -1109,9 +1174,9 @@ lv_obj_t *create_teacher_activity_wizard_screen(lv_obj_t *screen,
     if (s->info.subjects == nullptr) s->info.subject_count = 0;
     s->actions = actions;
     s->student_total = info.students == nullptr ? 0
-        : static_cast<uint8_t>(info.student_count > MAX_STUDENTS ? MAX_STUDENTS : info.student_count);
+        : (info.student_count > MAX_STUDENTS ? MAX_STUDENTS : info.student_count);
     bool present[MAX_GRADES + 1] = {false};
-    for (uint8_t i = 0; i < s->student_total; ++i)
+    for (uint16_t i = 0; i < s->student_total; ++i)
         if (info.students[i].grade >= 1 && info.students[i].grade <= MAX_GRADES) present[info.students[i].grade] = true;
     for (uint8_t g = 1; g <= MAX_GRADES; ++g)
         if (present[g]) s->grades[s->grade_total++] = g;

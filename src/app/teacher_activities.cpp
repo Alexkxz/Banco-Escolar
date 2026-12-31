@@ -38,8 +38,8 @@ using banco_ui::TeacherActivityListAction;
 using banco_ui::TeacherActivityStatus;
 using banco_ui::TeacherActivityWizardAction;
 
-constexpr uint8_t MAX_ITEMS = activity_store::MAX_ACTIVITIES;
-constexpr uint8_t MAX_PEOPLE = activity_store::MAX_PARTICIPANTS;
+// Sin limite de actividades. Los alumnos se identifican con un numero de 1 byte (1..255): ese es el tope.
+constexpr uint16_t MAX_PEOPLE = 255;
 constexpr uint16_t DEFAULT_MINUTES = 20;
 constexpr size_t REASON_BYTES = MOVEMENT_REASON_MAX_LENGTH + 1;
 
@@ -51,23 +51,24 @@ enum class Step : uint8_t { LIST, WIZARD, DETAIL };
 // Lives in PSRAM; the screens keep pointers into it.
 struct Data {
     // list
-    banco_ui::TeacherActivityItem items[MAX_ITEMS];
-    uint32_t item_ids[MAX_ITEMS];
-    char time_text[MAX_ITEMS][40];
-    uint8_t item_count;
+    banco_ui::TeacherActivityItem *items;  // PSRAM, tantas como actividades
+    uint32_t *item_ids;
+    char (*time_text)[40];
+    uint16_t item_count;
+    uint16_t item_capacity;
     // new activity
     banco_ui::TeacherActivityWizardStudent wizard[MAX_PEOPLE];
-    uint8_t wizard_ids[MAX_PEOPLE];
+    uint16_t wizard_ids[MAX_PEOPLE];
     char wizard_names[MAX_PEOPLE][64];
     char wizard_initials[MAX_PEOPLE][12];
-    uint8_t wizard_count;
+    uint16_t wizard_count;
     banco_ui::TeacherActivityWizardSubject wiz_subjects[banco_ui::EVAL_MAX_SUBJECTS];
     // students of one activity
     banco_ui::TeacherActivityChargeStudent rows[MAX_PEOPLE];
     char row_names[MAX_PEOPLE][64];
     char title[activity_store::NAME_BYTES];
     char detail_text[48];
-    uint8_t row_count;
+    uint16_t row_count;
     // balances by student id, valid while no new movement exists
     uint32_t balance[256];
     bool balance_known[256];
@@ -161,34 +162,19 @@ void format_date(int64_t timestamp, char *out, size_t size)
 }
 
 // ---- Store changes ----
-bool set_mark(uint8_t slot, uint8_t person, Mark mark, uint64_t movement_id)
-{
-    const Activity *stored = activity_store::slot(slot);
-    if (stored == nullptr || s_data == nullptr || person >= stored->count) return false;
-    memcpy(&s_data->work, stored, sizeof(Activity));
-    s_data->work.participants[person].mark = mark;
-    s_data->work.participants[person].movement_id = movement_id;
-    return activity_store::save(slot, s_data->work);
-}
-
-bool set_status(uint8_t slot, Status status, int64_t closed_at)
-{
-    const Activity *stored = activity_store::slot(slot);
-    if (stored == nullptr || s_data == nullptr) return false;
-    memcpy(&s_data->work, stored, sizeof(Activity));
-    s_data->work.status = status;
-    s_data->work.closed_at = closed_at;
-    return activity_store::save(slot, s_data->work);
-}
-
-// The movement text, also shown in Movimientos; the activity number makes it unique.
+// El texto del movimiento (se ve en Movimientos). Las actividades nuevas (con asignatura) usan solo su nombre,
+// p. ej. "Matematicas 3", que ya lleva el numero. Las viejas (sin asignatura) conservan "(act. N)" con el id
+// interno, porque sus movimientos ya guardados se reconocen por ese texto.
 void reason_for(const Activity &activity, char (&out)[REASON_BYTES])
 {
-    snprintf(out, sizeof(out), "%s (act. %lu)", activity.name, static_cast<unsigned long>(activity.id));
+    if (activity.subject_id != 0)
+        snprintf(out, sizeof(out), "%s", activity.name);
+    else
+        snprintf(out, sizeof(out), "%s (act. %lu)", activity.name, static_cast<unsigned long>(activity.id));
 }
 
 // Settles a PENDING participant and returns its mark afterwards.
-Mark resolve(uint8_t slot, uint8_t person)
+Mark resolve(uint16_t slot, uint32_t person)
 {
     const Activity *activity = activity_store::slot(slot);
     if (activity == nullptr || person >= activity->count) return Mark::PENDING;
@@ -214,33 +200,33 @@ Mark resolve(uint8_t slot, uint8_t person)
         if (record.student_id != participant.student_id || record.amount != amount || record.type != type ||
             strcmp(record.reason, reason) != 0)
             continue;
-        return set_mark(slot, person, Mark::DONE, id) ? Mark::DONE : Mark::PENDING;
+        return activity_store::set_mark(slot, person, Mark::DONE, id) ? Mark::DONE : Mark::PENDING;
     }
-    return set_mark(slot, person, Mark::NONE, 0) ? Mark::NONE : Mark::PENDING;
+    return activity_store::set_mark(slot, person, Mark::NONE, 0) ? Mark::NONE : Mark::PENDING;
 }
 
 // Settles what a power cut left pending. The time limit only warns: the teacher closes.
 void maintain()
 {
-    for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
         const Activity *activity = activity_store::slot(slot);
         if (activity == nullptr) continue;
-        for (uint8_t person = 0; person < activity->count; ++person)
+        for (uint32_t person = 0; person < activity->count; ++person)
             if (activity->participants[person].mark == Mark::PENDING) resolve(slot, person);
     }
 }
 
 // ---- Paying and charging ----
 // Leaves the problem, if there is one, in s_message. Success is silent: the row shows it.
-void move_money(uint8_t person)
+void move_money(uint32_t person)
 {
     const int found = activity_store::find(s_activity);
-    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint8_t>(found));
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
     if (activity == nullptr || person >= activity->count) {
         set_message("No se encontr\xC3\xB3 la actividad. No se movi\xC3\xB3 nada.");
         return;
     }
-    const uint8_t slot = static_cast<uint8_t>(found);
+    const uint16_t slot = static_cast<uint16_t>(found);
     const Participant &participant = activity->participants[person];
     if (participant.mark == Mark::DONE) {
         set_message("Ya estaba registrado. No se repiti\xC3\xB3.");
@@ -267,7 +253,11 @@ void move_money(uint8_t person)
         set_message("No se movi\xC3\xB3 nada: la hora no est\xC3\xA1 sincronizada.");
         return;
     }
-    const uint8_t id = participant.student_id;
+    if (participant.student_id > 255) {
+        set_message("El alumno no es v\xC3\xA1lido. No se movi\xC3\xB3 nada.");
+        return;
+    }
+    const uint8_t id = static_cast<uint8_t>(participant.student_id);
     if (student_directory::find(id) == nullptr) {
         set_message("El alumno ya no est\xC3\xA1 en la lista. No se movi\xC3\xB3 nada.");
         return;
@@ -292,7 +282,7 @@ void move_money(uint8_t person)
     char reason[REASON_BYTES];
     reason_for(*activity, reason);
     const uint64_t before = storage_manager.nextMovementId();
-    if (!set_mark(slot, person, Mark::PENDING, before)) {
+    if (!activity_store::set_mark(slot, person, Mark::PENDING, before)) {
         set_message("No se movi\xC3\xB3 nada: no se pudo guardar en la actividad.");
         return;
     }
@@ -309,7 +299,7 @@ void move_money(uint8_t person)
             s_data->balance_known[id] = true;
             s_data->balance_stamp = storage_manager.nextMovementId();
         }
-        if (!set_mark(slot, person, Mark::DONE, movement))
+        if (!activity_store::set_mark(slot, person, Mark::DONE, movement))
             set_message("El movimiento S\xC3\x8D se hizo, pero no se pudo marcar aqu\xC3\xAD. No lo repitas.");
         return;
     }
@@ -328,11 +318,11 @@ void move_money(uint8_t person)
 void close_activity(Status status)
 {
     const int found = activity_store::find(s_activity);
-    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint8_t>(found));
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
     if (activity == nullptr || activity->status != Status::ACTIVE) return;
     int64_t now = 0;
     clock_now(now);  // without a clock the closing date stays empty
-    if (!set_status(static_cast<uint8_t>(found), status, now)) {
+    if (!activity_store::set_status(static_cast<uint16_t>(found), status, now)) {
         set_message("No se pudo guardar. La actividad sigue activa.");
         return;
     }
@@ -347,10 +337,10 @@ void delete_activity()
         s_step = Step::LIST;
         return;
     }
-    const uint8_t slot = static_cast<uint8_t>(found);
-    const uint8_t count = activity_store::slot(slot)->count;
+    const uint16_t slot = static_cast<uint16_t>(found);
+    const uint32_t count = activity_store::slot(slot)->count;
     bool pending = false;
-    for (uint8_t person = 0; person < count; ++person)
+    for (uint32_t person = 0; person < count; ++person)
         if (resolve(slot, person) == Mark::PENDING) pending = true;
     if (pending) {
         set_message("No se elimin\xC3\xB3: hay un movimiento sin confirmar. Reinicia el equipo.");
@@ -405,7 +395,7 @@ uint16_t next_number_for(const char *subject)
 {
     const size_t length = strlen(subject);
     uint16_t highest = 0;
-    for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
         const Activity *activity = activity_store::slot(slot);
         if (activity == nullptr) continue;
         const char *name = activity->name;
@@ -443,34 +433,32 @@ bool save_activity(const banco_ui::TeacherActivityWizardDraft &draft, void *)
         teacher_host::note("No se guard\xC3\xB3: la hora no est\xC3\xA1 sincronizada");
         return false;
     }
-    const int slot = activity_store::free_slot();
-    if (slot < 0) {
-        teacher_host::note("No se guard\xC3\xB3: hay demasiadas actividades activas");
-        return false;
-    }
-    Activity &activity = s_data->work;
-    memset(&activity, 0, sizeof(activity));
-    activity.id = activity_store::next_id();
+    Activity activity = {};
     activity.amount = draft.amount;
     activity.created_at = now;
     activity.duration_minutes = draft.minutes;
     activity.kind = draft.reward ? Kind::REWARD : Kind::CHARGE;
-    activity.status = Status::ACTIVE;
     activity.field = draft.field <= activity_fields::count() ? draft.field : 0;
     const char *subject = teacher_evaluation::subject_name(draft.subject);
     if (subject == nullptr) {
         teacher_host::note("No se guard\xC3\xB3: la asignatura ya no existe");
         return false;
     }
-    const uint16_t number = next_number_for(subject);
+    activity.subject_id = teacher_evaluation::subject_id(draft.subject);
+    activity.number = next_number_for(subject);
+    activity.trimester = draft.trimester;  // vinculo con el rubro (0 = sin vincular)
+    activity.rubric = draft.rubric;
+    const uint16_t number = activity.number;
     if (draft.name != nullptr && draft.name[0] != '\0')
         snprintf(activity.name, sizeof(activity.name), "%s %u \xC2\xB7 %s", subject, static_cast<unsigned>(number), draft.name);
     else
         snprintf(activity.name, sizeof(activity.name), "%s %u", subject, static_cast<unsigned>(number));
     trim_utf8(activity.name);
-    for (uint8_t i = 0; i < s_data->wizard_count; ++i)
-        if ((draft.selected >> i) & 1) activity.participants[activity.count++].student_id = s_data->wizard_ids[i];
-    if (activity.count == 0 || !activity_store::save(static_cast<uint8_t>(slot), activity)) {
+    uint16_t ids[MAX_PEOPLE];
+    uint32_t count = 0;
+    for (uint16_t i = 0; i < s_data->wizard_count && i < draft.selected_total; ++i)
+        if (draft.selected_flags[i] != 0 && count < MAX_PEOPLE) ids[count++] = s_data->wizard_ids[i];
+    if (count == 0 || activity_store::create(activity, ids, count) < 0) {
         teacher_host::note("No se pudo guardar la actividad");
         return false;
     }
@@ -490,6 +478,92 @@ void wizard_action(TeacherActivityWizardAction action, uint16_t, uint32_t, void 
     }
 }
 
+// Asignatura de una actividad: por su id; las viejas (sin id) por el nombre "<Asignatura> <numero>". -1 si no se sabe.
+int subject_index_of(const Activity &activity)
+{
+    const uint8_t total = teacher_evaluation::subject_count();
+    if (activity.subject_id != 0) {
+        for (uint8_t i = 0; i < total; ++i)
+            if (teacher_evaluation::subject_id(i) == activity.subject_id) return i;
+        return -1;
+    }
+    int best = -1;
+    size_t best_length = 0;
+    for (uint8_t i = 0; i < total; ++i) {
+        const char *name = teacher_evaluation::subject_name(i);
+        const size_t length = name != nullptr ? strlen(name) : 0;
+        if (length > best_length && strncmp(activity.name, name, length) == 0 && activity.name[length] == ' ') {
+            best = i;
+            best_length = length;
+        }
+    }
+    return best;
+}
+
+int s_detail_subject = -1;  // asignatura de la actividad abierta (para el selector de rubro)
+
+uint8_t detail_rubric_count(uint8_t trimester, void *)
+{
+    return s_detail_subject < 0 ? 0 : teacher_evaluation::rubric_count(static_cast<uint8_t>(s_detail_subject), trimester);
+}
+
+const char *detail_rubric_name(uint8_t trimester, uint8_t index, void *)
+{
+    return s_detail_subject < 0 ? nullptr
+                                : teacher_evaluation::rubric_name(static_cast<uint8_t>(s_detail_subject), trimester, index);
+}
+
+banco_ui::RubricSource s_detail_source = {detail_rubric_count, detail_rubric_name, nullptr};
+
+// El rubro de una asignatura es el de su actividad mas reciente que tenga uno.
+void default_rubric(uint8_t subject, uint8_t *trimester, uint8_t *rubric, void *)
+{
+    if (!activity_store::load()) return;
+    uint32_t newest = 0;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const Activity *activity = activity_store::slot(slot);
+        if (activity == nullptr || activity->rubric == 0 || activity->id <= newest) continue;
+        if (subject_index_of(*activity) != subject) continue;
+        if (activity->rubric > teacher_evaluation::rubric_count(subject, activity->trimester)) continue;
+        newest = activity->id;
+        *trimester = activity->trimester;
+        *rubric = activity->rubric;
+    }
+}
+
+// Elegir un rubro en una actividad lo aplica a todas las de la asignatura que tenian el mismo vinculo
+// anterior o ninguno (corregir un error las mueve juntas; las de otro rubro no se tocan).
+// "Sin vincular" solo cambia la actividad abierta.
+void link_rubric(uint8_t trimester, uint8_t rubric)
+{
+    const int found = activity_store::find(s_activity);
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
+    if (activity == nullptr) return;
+    const int subject = subject_index_of(*activity);
+    if (subject < 0) {
+        teacher_host::note("No se encontr\xC3\xB3 la asignatura de esta actividad");
+        return;
+    }
+    const uint16_t subject_id = teacher_evaluation::subject_id(static_cast<uint8_t>(subject));
+    const uint8_t old_trimester = activity->trimester, old_rubric = activity->rubric;
+    if (!activity_store::set_link(static_cast<uint16_t>(found), subject_id, trimester, rubric)) {
+        set_message("No se pudo guardar el v\xC3\xADnculo con el rubro.");
+        return;
+    }
+    if (rubric == 0) return;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const Activity *other = activity_store::slot(slot);
+        if (other == nullptr || slot == found || subject_index_of(*other) != subject) continue;
+        const bool unlinked = other->rubric == 0;
+        const bool same_as_before = old_rubric != 0 && other->rubric == old_rubric && other->trimester == old_trimester;
+        if (!unlinked && !same_as_before) continue;
+        if (!activity_store::set_link(slot, subject_id, trimester, rubric)) {
+            set_message("Algunas actividades no se pudieron vincular.");
+            return;
+        }
+    }
+}
+
 void detail_action(TeacherActivityChargeAction action, uint16_t index, void *)
 {
     switch (action) {
@@ -501,7 +575,7 @@ void detail_action(TeacherActivityChargeAction action, uint16_t index, void *)
     case TeacherActivityChargeAction::CHARGED:
         if (s_data == nullptr || index >= s_data->row_count) break;
         s_page = index / banco_ui::TEACHER_ACTIVITY_ROWS_PER_PAGE;
-        move_money(static_cast<uint8_t>(index));
+        move_money(index);
         lv_disp_trig_activity(nullptr);  // the writes take a while: restart the inactivity count
         redraw();
         break;
@@ -515,6 +589,10 @@ void detail_action(TeacherActivityChargeAction action, uint16_t index, void *)
         break;
     case TeacherActivityChargeAction::REMOVE:
         delete_activity();
+        redraw();
+        break;
+    case TeacherActivityChargeAction::LINK_RUBRIC:
+        link_rubric(static_cast<uint8_t>(index >> 8), static_cast<uint8_t>(index & 0xFF));
         redraw();
         break;
     }
@@ -546,16 +624,35 @@ void create_list(lv_obj_t *screen)
         else if (activity_store::damaged_count() > 0)
             problem = "Hay actividades que no se pudieron leer";
 
+        // Memoria para tantas actividades como existan (sin tope).
+        uint16_t total = 0;
+        for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot)
+            if (activity_store::slot(slot) != nullptr) ++total;
+        if (total > s_data->item_capacity) {
+            heap_caps_free(s_data->items);
+            heap_caps_free(s_data->item_ids);
+            heap_caps_free(s_data->time_text);
+            s_data->item_capacity = 0;
+            s_data->items = static_cast<banco_ui::TeacherActivityItem *>(
+                heap_caps_calloc(total, sizeof(banco_ui::TeacherActivityItem), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            s_data->item_ids = static_cast<uint32_t *>(
+                heap_caps_calloc(total, sizeof(uint32_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            s_data->time_text = static_cast<char(*)[40]>(heap_caps_calloc(total, 40, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (s_data->items != nullptr && s_data->item_ids != nullptr && s_data->time_text != nullptr)
+                s_data->item_capacity = total;
+        }
+        if (total > s_data->item_capacity) problem = "No hay memoria para mostrar todas las actividades";
+
         // Newest first.
         uint32_t last = UINT32_MAX;
         for (;;) {
             const Activity *next = nullptr;
-            for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+            for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
                 const Activity *activity = activity_store::slot(slot);
                 if (activity != nullptr && activity->id < last && (next == nullptr || activity->id > next->id))
                     next = activity;
             }
-            if (next == nullptr || s_data->item_count >= MAX_ITEMS) break;
+            if (next == nullptr || s_data->item_count >= s_data->item_capacity) break;
             last = next->id;
             const uint8_t n = s_data->item_count++;
             char date[24];
@@ -569,10 +666,10 @@ void create_list(lv_obj_t *screen)
             else
                 snprintf(s_data->time_text[n], sizeof(s_data->time_text[n]), "%s - sin tiempo", date);
             uint16_t done = 0;
-            for (uint8_t p = 0; p < next->count; ++p)
+            for (uint32_t p = 0; p < next->count; ++p)
                 if (next->participants[p].mark == Mark::DONE) ++done;
             s_data->item_ids[n] = next->id;
-            s_data->items[n] = {next->name, s_data->time_text[n], next->count, shown_status(next->status),
+            s_data->items[n] = {next->name, s_data->time_text[n], static_cast<uint16_t>(next->count > 65535 ? 65535 : next->count), shown_status(next->status),
                                 next->kind == Kind::REWARD, done};
         }
         info.items = s_data->items;
@@ -589,7 +686,7 @@ bool create_wizard(lv_obj_t *screen)
     for (size_t i = 0; i < student_directory::count() && s_data->wizard_count < MAX_PEOPLE; ++i) {
         const student_directory::Student *student = student_directory::at(i);
         if (student == nullptr || student->id == 0) continue;
-        const uint8_t n = s_data->wizard_count++;
+        const uint16_t n = s_data->wizard_count++;
         s_data->wizard_ids[n] = student->id;
         snprintf(s_data->wizard_names[n], sizeof(s_data->wizard_names[n]), "%s", student->name);
         make_initials(student->name, s_data->wizard_initials[n], sizeof(s_data->wizard_initials[n]));
@@ -606,6 +703,11 @@ bool create_wizard(lv_obj_t *screen)
     }
     banco_ui::TeacherActivityWizardInfo info = {s_data->wiz_subjects, subjects, s_data->wizard,
                                                 s_data->wizard_count, DEFAULT_MINUTES};
+    info.rubric_count = [](uint8_t subject, uint8_t trimester, void *) { return teacher_evaluation::rubric_count(subject, trimester); };
+    info.rubric_name = [](uint8_t subject, uint8_t trimester, uint8_t index, void *) {
+        return teacher_evaluation::rubric_name(subject, trimester, index);
+    };
+    info.rubric_default = default_rubric;
     banco_ui::TeacherActivityWizardActions actions = {wizard_action, nullptr, save_activity};
     banco_ui::create_teacher_activity_wizard_screen(screen, info, actions);
     return true;
@@ -615,7 +717,7 @@ bool create_detail(lv_obj_t *screen)
 {
     if (s_data == nullptr || !activity_store::load()) return false;
     const int found = activity_store::find(s_activity);
-    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint8_t>(found));
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
     if (activity == nullptr) return false;
 
     const uint64_t stamp = storage_manager.nextMovementId();
@@ -623,9 +725,10 @@ bool create_detail(lv_obj_t *screen)
         memset(s_data->balance_known, 0, sizeof(s_data->balance_known));
         s_data->balance_stamp = stamp;
     }
-    for (uint8_t p = 0; p < activity->count; ++p) {
+    const uint32_t shown = activity->count > MAX_PEOPLE ? MAX_PEOPLE : activity->count;
+    for (uint32_t p = 0; p < shown; ++p) {
         const Participant &participant = activity->participants[p];
-        const uint8_t id = participant.student_id;
+        const uint8_t id = participant.student_id > 255 ? 0 : static_cast<uint8_t>(participant.student_id);
         const student_directory::Student *student = student_directory::find(id);
         if (student != nullptr)
             snprintf(s_data->row_names[p], sizeof(s_data->row_names[p]), "%s", student->name);
@@ -645,7 +748,7 @@ bool create_detail(lv_obj_t *screen)
         s_data->rows[p] = {s_data->row_names[p], s_data->balance_known[id] ? s_data->balance[id] : 0,
                            participant.mark == Mark::DONE, blocked};
     }
-    s_data->row_count = activity->count;
+    s_data->row_count = static_cast<uint16_t>(shown);
 
     snprintf(s_data->title, sizeof(s_data->title), "%s", activity->name);
     const bool closed = activity->status != Status::ACTIVE;
@@ -675,6 +778,12 @@ bool create_detail(lv_obj_t *screen)
     info.student_count = s_data->row_count;
     info.reward = activity->kind == Kind::REWARD;
     info.closed = closed;
+    s_detail_subject = subject_index_of(*activity);
+    if (s_detail_subject >= 0) {
+        info.rubric_source = &s_detail_source;
+        info.trimester = activity->trimester;
+        info.rubric = activity->rubric;
+    }
     info.page = s_page;
     info.message = s_message;
     banco_ui::create_teacher_activity_charge_screen(screen, info, {detail_action, nullptr});
@@ -686,8 +795,8 @@ bool create_detail(lv_obj_t *screen)
 
 bool take_time_notice()
 {
-    // Ids already warned about, kept per slot so a restart does not warn twice.
-    static uint32_t warned[MAX_ITEMS];
+    // Ultimos ids avisados (NVS), para no avisar dos veces tras un reinicio. Son los 16 mas recientes.
+    static uint32_t warned[16];
     static bool warned_loaded = false;
     int64_t now = 0;
     if (!clock_now(now) || !storage_manager.isReady() || !activity_store::load()) return false;
@@ -695,18 +804,22 @@ bool take_time_notice()
         warned_loaded = true;
         Preferences preferences;
         if (preferences.begin("banco_actwarn", true)) {
-            if (preferences.getBytesLength("ids") == sizeof(warned)) preferences.getBytes("ids", warned, sizeof(warned));
+            if (preferences.getBytesLength("ids16") == sizeof(warned)) preferences.getBytes("ids16", warned, sizeof(warned));
             preferences.end();
         }
     }
-    for (uint8_t slot = 0; slot < MAX_ITEMS; ++slot) {
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
         const Activity *activity = activity_store::slot(slot);
-        if (activity == nullptr || activity->status != Status::ACTIVE || !expired(*activity, now) ||
-            warned[slot] == activity->id) continue;
-        warned[slot] = activity->id;
+        if (activity == nullptr || activity->status != Status::ACTIVE || !expired(*activity, now)) continue;
+        bool known = false;
+        for (uint8_t i = 0; i < 16; ++i)
+            if (warned[i] == activity->id) known = true;
+        if (known) continue;
+        memmove(warned + 1, warned, sizeof(warned) - sizeof(warned[0]));
+        warned[0] = activity->id;
         Preferences preferences;
         if (preferences.begin("banco_actwarn", false)) {
-            preferences.putBytes("ids", warned, sizeof(warned));
+            preferences.putBytes("ids16", warned, sizeof(warned));
             preferences.end();
         }
         return true;

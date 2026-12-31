@@ -7,6 +7,7 @@
 // Must be called from the LVGL task.
 namespace teacher_students {
 
-void create(lv_obj_t *screen);
+void create_menu(lv_obj_t *screen);  // View::STUDENTS_MENU
+void create(lv_obj_t *screen);       // View::STUDENTS
 
 }  // namespace teacher_students

@@ -10,11 +10,13 @@
 namespace banco_ui {
 namespace {
 
-constexpr uint8_t ROWS_PER_PAGE = 4;
+constexpr uint8_t ROWS_PER_PAGE = 8;   // tarjetas por pagina: 4 columnas x 2 filas
+constexpr lv_coord_t CARD_W = 182;
+constexpr lv_coord_t CARD_H = 126;
+constexpr lv_coord_t CARD_PITCH_X = 190;
+constexpr lv_coord_t CARD_PITCH_Y = 132;
+constexpr lv_coord_t ROWS_Y = 132;
 constexpr uint16_t MAX_ROWS = 64;
-constexpr lv_coord_t ROW_HEIGHT = 52;
-constexpr lv_coord_t ROW_PITCH = 58;
-constexpr lv_coord_t ROWS_Y = 152;
 constexpr uint8_t MAX_GRADES = 6;
 constexpr uint32_t BLUE_SOLID = 0x1D4ED8;
 constexpr uint32_t GREEN_SOLID = 0x15803D;
@@ -28,9 +30,7 @@ struct ListState {
     char grades[MAX_GRADES][16] = {};  // distinct grade texts
     uint8_t grade_count = 0;
     uint8_t grade_filter = 0;          // 0 = Todos, n = grades[n - 1]
-    bool by_list = false;              // false: alphabetical, true: by list number
     lv_obj_t *grade_chips[MAX_GRADES + 1] = {};
-    lv_obj_t *sort_chips[2] = {};
     uint8_t page = 0;
     lv_obj_t *screen = nullptr;
     lv_obj_t *rows = nullptr;
@@ -67,13 +67,9 @@ bool matches_filter(const ListState *s, uint16_t index)
     return grade != nullptr && strcmp(grade, s->grades[s->grade_filter - 1]) == 0;
 }
 
-// True when `a` goes after `b` with the chosen order (ties by name).
+// True when `a` goes after `b` (alphabetical).
 bool goes_after(const ListState *s, uint16_t a, uint16_t b)
 {
-    if (s->by_list) {
-        const uint8_t na = s->info.students[a].list_number, nb = s->info.students[b].list_number;
-        if (na != nb) return na > nb;
-    }
     return compare_names(name_of(s, a), name_of(s, b)) > 0;
 }
 
@@ -133,17 +129,17 @@ void fill_rows(ListState *s)
     if (s->rows != nullptr) lv_obj_del(s->rows);
     s->rows = lv_obj_create(s->screen);
     lv_obj_remove_style_all(s->rows);
-    lv_obj_set_size(s->rows, 752, ROWS_PER_PAGE * ROW_PITCH);
+    lv_obj_set_size(s->rows, 752, 2 * CARD_PITCH_Y);
     lv_obj_set_pos(s->rows, 24, ROWS_Y);
     lv_obj_clear_flag(s->rows, LV_OBJ_FLAG_SCROLLABLE);
 
     if (s->count == 0) {
-        lv_obj_t *empty = create_label(s->rows, "Aún no hay alumnos. Toca \"Agregar alumno\".",
+        lv_obj_t *empty = create_label(s->rows, "Aún no hay alumnos. Toca \"+ Agregar\".",
                                        COLOR_MUTED);
         lv_obj_set_style_text_font(empty, ui_title_font(), 0);
         lv_obj_set_width(empty, 752);
         lv_obj_set_style_text_align(empty, LV_TEXT_ALIGN_CENTER, 0);
-        lv_obj_set_pos(empty, 0, 100);
+        lv_obj_set_pos(empty, 0, 110);
     }
 
     const size_t first = static_cast<size_t>(s->page) * ROWS_PER_PAGE;
@@ -152,47 +148,33 @@ void fill_rows(ListState *s)
         const TeacherStudentRow &student = s->info.students[index];
         const char *name = name_of(s, index);
 
-        lv_obj_t *row = create_panel(s->rows, 752, ROW_HEIGHT);
-        lv_obj_set_pos(row, 0, slot * ROW_PITCH);
+        const bool linked = student.card_linked;
+        lv_obj_t *row = create_panel(s->rows, CARD_W, CARD_H);
+        lv_obj_set_pos(row, (slot % 4) * CARD_PITCH_X, (slot / 4) * CARD_PITCH_Y);
         lv_obj_set_style_pad_all(row, 0, 0);
-        lv_obj_set_style_radius(row, 14, 0);
+        lv_obj_set_style_radius(row, 16, 0);
+        lv_obj_set_style_border_width(row, 2, 0);
+        // Borde verde: con tarjeta vinculada; naranja: sin tarjeta.
+        lv_obj_set_style_border_color(row, lv_color_hex(linked ? COLOR_GREEN : COLOR_GOLD), 0);
         lv_obj_set_style_bg_color(row, lv_color_hex(COLOR_BLUE_PALE), LV_PART_MAIN | LV_STATE_PRESSED);
+        lv_obj_clear_flag(row, LV_OBJ_FLAG_SCROLLABLE);
         lv_obj_add_flag(row, LV_OBJ_FLAG_CLICKABLE);
 
-        lv_obj_t *avatar = student_avatar_create(row, 44, student.photo);
-        lv_obj_set_pos(avatar, 10, (ROW_HEIGHT - 44) / 2);
+        lv_obj_t *avatar = student_avatar_create(row, 56, student.photo);
+        lv_obj_align(avatar, LV_ALIGN_TOP_MID, 0, 3);
 
         lv_obj_t *name_label = create_label(row, name, COLOR_TEXT);
-        lv_obj_set_style_text_font(name_label, ui_title_font(), 0);
-        set_name_label(name_label, name, 270, 44);
-        lv_obj_align(name_label, LV_ALIGN_LEFT_MID, 66, 0);
+        set_name_label(name_label, name, 170, 40);
+        lv_obj_set_style_text_align(name_label, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(name_label, LV_ALIGN_TOP_MID, 0, 61);
 
-        lv_obj_t *grade = create_label(row, student.grade_group != nullptr ? student.grade_group : "",
-                                       COLOR_GOLD);
-        lv_obj_set_style_text_font(grade, ui_title_font(), 0);
-        set_single_line_label(grade, 90);
-        lv_obj_align(grade, LV_ALIGN_LEFT_MID, 348, 0);
-
-        char number[16];
-        lv_snprintf(number, sizeof(number), "Lista %u", static_cast<unsigned>(student.list_number));
-        lv_obj_t *list = create_label(row, number, COLOR_MUTED);
-        set_single_line_label(list, 90);
-        lv_obj_align(list, LV_ALIGN_LEFT_MID, 450, 0);
-
-        const bool linked = student.card_linked;
-        lv_obj_t *chip = lv_obj_create(row);
-        lv_obj_remove_style_all(chip);
-        lv_obj_set_size(chip, 150, 34);
-        lv_obj_align(chip, LV_ALIGN_RIGHT_MID, -12, 0);
-        lv_obj_set_style_radius(chip, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_color(chip, lv_color_hex(linked ? COLOR_GREEN_PALE : COLOR_GOLD_PALE), 0);
-        lv_obj_set_style_bg_opa(chip, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(chip, lv_color_hex(linked ? COLOR_GREEN : COLOR_GOLD), 0);
-        lv_obj_set_style_border_width(chip, 1, 0);
-        lv_obj_clear_flag(chip, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_t *chip_label = create_label(chip, linked ? "Vinculada" : "Sin vincular",
-                                            linked ? COLOR_GREEN : COLOR_GOLD);
-        lv_obj_center(chip_label);
+        char detail[32];
+        lv_snprintf(detail, sizeof(detail), "Lista %u  \xC2\xB7  %s", static_cast<unsigned>(student.list_number),
+                    student.grade_group != nullptr ? student.grade_group : "");
+        lv_obj_t *list = create_label(row, detail, COLOR_MUTED);
+        set_single_line_label(list, 170);
+        lv_obj_set_style_text_align(list, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_align(list, LV_ALIGN_BOTTOM_MID, 0, -1);
 
         lv_obj_set_user_data(row, s);
         lv_obj_add_event_cb(row, row_event, LV_EVENT_CLICKED,
@@ -213,8 +195,6 @@ void style_chip(lv_obj_t *chip, bool active)
 void apply_filters(ListState *s)
 {
     for (uint8_t i = 0; i <= s->grade_count; ++i) style_chip(s->grade_chips[i], i == s->grade_filter);
-    style_chip(s->sort_chips[0], !s->by_list);
-    style_chip(s->sort_chips[1], s->by_list);
     refresh_button_contrast(s->screen);
     sort_rows(s);
     s->page = 0;
@@ -228,8 +208,7 @@ void filter_event(lv_event_t *event)
         static_cast<lv_obj_t *>(lv_event_get_target(event))));
     if (s == nullptr) return;
     const intptr_t code = reinterpret_cast<intptr_t>(lv_event_get_user_data(event));
-    if (code >= 100) s->by_list = code == 101;        // order chips: 100 A-Z, 101 Lista
-    else s->grade_filter = static_cast<uint8_t>(code); // grade chips: 0 Todos, n = grade n
+    s->grade_filter = static_cast<uint8_t>(code); // grade chips: 0 Todos, n = grade n
     apply_filters(s);
 }
 
@@ -237,7 +216,7 @@ lv_obj_t *add_chip(ListState *s, const char *text, lv_coord_t x, lv_coord_t w, i
 {
     lv_obj_t *chip = create_button(s->screen, text);
     lv_obj_set_size(chip, w, 36);
-    lv_obj_set_pos(chip, x, 108);
+    lv_obj_set_pos(chip, x, 66);
     lv_obj_set_user_data(chip, s);
     lv_obj_add_event_cb(chip, filter_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(code));
     return chip;
@@ -261,19 +240,13 @@ void add_filters(ListState *s)
             memcpy(s->grades[j], s->grades[j - 1], sizeof(swap));
             memcpy(s->grades[j - 1], swap, sizeof(swap));
         }
-    lv_obj_t *label = create_label(s->screen, "Grado", COLOR_MUTED);
-    lv_obj_set_pos(label, 28, 116);
-    lv_coord_t x = 84;
+    lv_coord_t x = 196;
     s->grade_chips[0] = add_chip(s, "Todos", x, 76, 0);
     x += 82;
     for (uint8_t g = 0; g < s->grade_count; ++g) {
-        s->grade_chips[g + 1] = add_chip(s, s->grades[g], x, 64, g + 1);
-        x += 70;
+        s->grade_chips[g + 1] = add_chip(s, s->grades[g], x, 52, g + 1);
+        x += 56;
     }
-    lv_obj_t *order = create_label(s->screen, "Orden", COLOR_MUTED);
-    lv_obj_set_pos(order, 562, 116);
-    s->sort_chips[0] = add_chip(s, "A-Z", 628, 66, 100);
-    s->sort_chips[1] = add_chip(s, "Lista", 700, 76, 101);
 }
 
 void page_event(lv_event_t *event)
@@ -354,24 +327,20 @@ lv_obj_t *create_teacher_students_screen(lv_obj_t *screen, const TeacherStudents
     // Heading: title and counter.
     lv_obj_t *title = create_label(screen, "Alumnos", COLOR_NAVY);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
-    set_single_line_label(title, 500);
+    set_single_line_label(title, 160);
     lv_obj_align(title, LV_ALIGN_TOP_LEFT, 28, 52);
     const bool full = info.max_students > 0 && s->count >= info.max_students;
     char text[64];
-    if (info.max_students > 0)
-        lv_snprintf(text, sizeof(text), "%u alumno%s  ·  máximo %u", static_cast<unsigned>(s->count),
-                    s->count == 1 ? "" : "s", static_cast<unsigned>(info.max_students));
-    else
-        lv_snprintf(text, sizeof(text), "%u alumno%s", static_cast<unsigned>(s->count),
-                    s->count == 1 ? "" : "s");
+    lv_snprintf(text, sizeof(text), "%u alumno%s%s  \xC2\xB7  borde naranja: sin tarjeta",
+                static_cast<unsigned>(s->count), s->count == 1 ? "" : "s", full ? "  (lista llena)" : "");
     lv_obj_t *counter = create_label(screen, text, full ? COLOR_GOLD : COLOR_MUTED);
-    set_single_line_label(counter, 500);
-    lv_obj_align(counter, LV_ALIGN_TOP_LEFT, 30, 84);
+    set_single_line_label(counter, 560);
+    lv_obj_align(counter, LV_ALIGN_TOP_LEFT, 30, 108);
 
-    lv_obj_t *add = create_button(screen, "Agregar alumno");
+    lv_obj_t *add = create_button(screen, "+ Agregar");
     style_solid(add, GREEN_SOLID, 0x166534);
-    lv_obj_set_size(add, 220, 44);
-    lv_obj_set_pos(add, 556, 54);
+    lv_obj_set_size(add, 156, 44);
+    lv_obj_set_pos(add, 620, 62);
     lv_obj_set_style_text_font(lv_obj_get_child(add, 0), ui_title_font(), 0);
     lv_obj_set_user_data(add, s);
     lv_obj_add_event_cb(add, simple_event, LV_EVENT_CLICKED,

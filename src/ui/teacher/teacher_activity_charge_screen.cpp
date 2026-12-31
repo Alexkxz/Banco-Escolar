@@ -9,7 +9,7 @@
 namespace banco_ui {
 namespace {
 
-constexpr uint8_t MAX_STUDENTS = 64;
+constexpr uint16_t MAX_STUDENTS = 255;
 constexpr uint8_t ROWS_PER_PAGE = TEACHER_ACTIVITY_ROWS_PER_PAGE;
 constexpr lv_coord_t ROW_HEIGHT = 48;
 constexpr lv_coord_t ROW_STEP = 54;
@@ -27,7 +27,7 @@ constexpr uint32_t RED_PRESSED = 0x7F1D1D;
 struct ChargeState {
     TeacherActivityChargeInfo info{};
     TeacherActivityChargeActions actions{nullptr, nullptr};
-    uint8_t total = 0;
+    uint16_t total = 0;
     uint16_t page = 0;
     uint16_t pending_index = 0;
     TeacherActivityChargeAction pending_close = TeacherActivityChargeAction::FINISH;
@@ -56,7 +56,7 @@ lv_obj_t *add_button(lv_obj_t *parent, const char *text, lv_coord_t x, lv_coord_
 uint16_t charged_count(const ChargeState *s)
 {
     uint16_t count = 0;
-    for (uint8_t i = 0; i < s->total; ++i)
+    for (uint16_t i = 0; i < s->total; ++i)
         if (s->info.students[i].charged) ++count;
     return count;
 }
@@ -410,7 +410,25 @@ lv_obj_t *add_pager_button(lv_obj_t *parent, const char *symbol, lv_coord_t x, i
     return button;
 }
 
-void add_activity_card(lv_obj_t *screen, const ChargeState *s)
+void rubric_picked(uint8_t trimester, uint8_t rubric, void *user)
+{
+    auto *s = static_cast<ChargeState *>(user);
+    if (s != nullptr && s->actions.action != nullptr)
+        s->actions.action(TeacherActivityChargeAction::LINK_RUBRIC,
+                          static_cast<uint16_t>((static_cast<uint16_t>(trimester) << 8) | rubric),
+                          s->actions.context);
+}
+
+void rubric_button_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->overlay != nullptr || s->info.rubric_source == nullptr) return;
+    open_rubric_picker(lv_obj_get_screen(s->list), *s->info.rubric_source, s->info.trimester,
+                       s->info.rubric, rubric_picked, s);
+}
+
+void add_activity_card(lv_obj_t *screen, ChargeState *s)
 {
     lv_obj_t *card = create_panel(screen, 752, 76);
     lv_obj_set_pos(card, 24, 52);
@@ -434,6 +452,14 @@ void add_activity_card(lv_obj_t *screen, const ChargeState *s)
     set_single_line_label(amount, 200);
     lv_obj_set_style_text_align(amount, LV_TEXT_ALIGN_RIGHT, 0);
     lv_obj_align(amount, LV_ALIGN_TOP_RIGHT, -20, 10);
+    if (s->info.rubric_source != nullptr) {
+        char link[64];
+        rubric_link_text(s->info.rubric_source, s->info.trimester, s->info.rubric, link, sizeof(link));
+        lv_obj_t *button = add_button(card, link, 372, 18, 200, 40, COLOR_BUTTON_SECONDARY, COLOR_BLUE_PALE);
+        lv_obj_t *button_label = lv_obj_get_child(button, 0);
+        if (button_label != nullptr) set_single_line_label(button_label, 184);
+        lv_obj_add_event_cb(button, rubric_button_event, LV_EVENT_CLICKED, s);
+    }
     lv_obj_t *caption = create_label(card, s->info.reward ? "premio por alumno" : "cobro por alumno", COLOR_MUTED);
     set_single_line_label(caption, 200);
     lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_RIGHT, 0);
@@ -454,7 +480,7 @@ lv_obj_t *create_teacher_activity_charge_screen(lv_obj_t *screen, const TeacherA
     s->info = info;
     s->actions = actions;
     s->total = info.students == nullptr ? 0
-        : static_cast<uint8_t>(info.student_count > MAX_STUDENTS ? MAX_STUDENTS : info.student_count);
+        : (info.student_count > MAX_STUDENTS ? MAX_STUDENTS : info.student_count);
     s->page = info.page;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);
 

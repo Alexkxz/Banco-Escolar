@@ -3,7 +3,7 @@
 #include <new>
 #include <string.h>
 
-#include "../art/art_images.h"
+#include "../shared/student_avatar.h"
 #include "../shared/text_keyboard.h"
 #include "../shared/ui_theme.h"
 #include "../student/student_idle_guard.h"
@@ -49,8 +49,8 @@ struct FormState {
     bool pin_changed = false;
 
     // form widgets
-    lv_obj_t *avatar_label = nullptr;
-    lv_obj_t *avatar_image = nullptr;
+    lv_obj_t *preview_name = nullptr;
+    lv_obj_t *preview_detail = nullptr;
     lv_obj_t *name_label = nullptr;
     lv_obj_t *grade_label = nullptr;
     lv_obj_t *group_label = nullptr;
@@ -100,31 +100,6 @@ void set_enabled(lv_obj_t *button, bool enabled)
     else lv_obj_add_state(button, LV_STATE_DISABLED);
 }
 
-// First character of up to two words, UTF-8 aware, ASCII letters upper-cased.
-void make_initials(const char *name, char *out, size_t size)
-{
-    out[0] = '\0';
-    if (name == nullptr || size < 9) return;
-    size_t used = 0;
-    bool word_start = true;
-    uint8_t words = 0;
-    for (const char *p = name; *p != '\0' && words < 2;) {
-        const uint8_t lead = static_cast<uint8_t>(*p);
-        const size_t len = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : lead >= 0xC0 ? 2 : 1;
-        if (lead == ' ') { word_start = true; ++p; continue; }
-        if (word_start && used + len < size) {
-            for (size_t i = 0; i < len && p[i] != '\0'; ++i) out[used++] = p[i];
-            if (len == 1 && out[used - 1] >= 'a' && out[used - 1] <= 'z') out[used - 1] -= 32;
-            out[used] = '\0';
-            ++words;
-            word_start = false;
-        }
-        size_t advance = 0;
-        while (advance < len && p[advance] != '\0') ++advance; // never step past the terminator
-        p += advance != 0 ? advance : 1;
-    }
-}
-
 // Removes the last UTF-8 character of a buffer.
 void erase_last_char(char *text)
 {
@@ -139,26 +114,22 @@ void erase_last_char(char *text)
 
 void refresh_form(FormState *s)
 {
-    char initials[12];
-    make_initials(s->name, initials, sizeof(initials));
-    const bool named = initials[0] != '\0';
-    const bool picture = s->avatar_image != nullptr;
-    lv_label_set_text(s->avatar_label, !named ? "?" : picture ? "" : initials);
-    if (picture) {
-        if (named) lv_obj_clear_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
-        else lv_obj_add_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
-    }
-
     const bool has_name = s->name[0] != '\0';
     lv_label_set_text(s->name_label, has_name ? s->name : "Toca para escribir");
     lv_obj_set_style_text_font(s->name_label, ui_title_font(), 0);
-    set_name_label(s->name_label, has_name ? s->name : "Toca para escribir", 364, 40);
+    set_name_label(s->name_label, has_name ? s->name : "Toca para escribir", 444, 48);
     lv_obj_set_style_text_color(s->name_label, lv_color_hex(has_name ? COLOR_TEXT : COLOR_MUTED), 0);
 
     lv_label_set_text_fmt(s->grade_label, "%u.º", static_cast<unsigned>(s->grade));
     char group[2] = {s->group, '\0'};
     if (s->group_label != nullptr) lv_label_set_text(s->group_label, group);
     lv_label_set_text_fmt(s->list_label, "%u", static_cast<unsigned>(s->list_number));
+
+    lv_label_set_text(s->preview_name, has_name ? s->name : "Sin nombre");
+    lv_obj_set_style_text_font(s->preview_name, ui_title_font(), 0);
+    set_name_label(s->preview_name, has_name ? s->name : "Sin nombre", 232, 52);
+    lv_label_set_text_fmt(s->preview_detail, "%u.\xC2\xBA%s%s  \xC2\xB7  Lista %u", static_cast<unsigned>(s->grade),
+                          s->group != '\0' ? " " : "", group, static_cast<unsigned>(s->list_number));
 
     if (s->info.real) {  // students have no password
         set_enabled(s->save, has_name);
@@ -450,55 +421,56 @@ void free_state_event(lv_event_t *event)
 
 // ---- form construction ----
 
-constexpr lv_coord_t ROW_Y0 = 112;
-constexpr lv_coord_t ROW_PITCH = 68;
-constexpr lv_coord_t FIELD_X = 384;
+constexpr lv_coord_t FIELD_X = 304;
+constexpr lv_coord_t FIELD_W = 472;
+constexpr lv_coord_t NAME_Y = 124;
+constexpr lv_coord_t GRADE_Y = 210;
+constexpr lv_coord_t LIST_Y = 276;
+constexpr lv_coord_t EXTRA_Y = 336;
 
-lv_coord_t row_y(int row) { return static_cast<lv_coord_t>(ROW_Y0 + row * ROW_PITCH); }
-
-void add_row_label(lv_obj_t *screen, const char *text, int row)
+void add_caption(lv_obj_t *screen, const char *text, lv_coord_t x, lv_coord_t y, lv_coord_t w)
 {
-    lv_obj_t *label = create_label(screen, text, COLOR_TEXT);
-    set_single_line_label(label, 186);
-    lv_obj_set_pos(label, 190, row_y(row) + 14);
+    lv_obj_t *label = create_label(screen, text, COLOR_MUTED);
+    set_single_line_label(label, w);
+    lv_obj_set_pos(label, x, y);
 }
 
 // Tappable field that looks like an input box; returns the button, `text` is its first child.
-lv_obj_t *add_field(lv_obj_t *screen, int row, lv_coord_t width, lv_obj_t **text_out)
+lv_obj_t *add_field(lv_obj_t *screen, lv_coord_t y, lv_obj_t **text_out)
 {
     lv_obj_t *field = create_button(screen, "");
     paint_button(field, COLOR_SURFACE, COLOR_BLUE_PALE);
     lv_obj_set_style_border_color(field, lv_color_hex(COLOR_BLUE), LV_PART_MAIN);
     lv_obj_set_style_border_width(field, 1, LV_PART_MAIN);
-    lv_obj_set_size(field, width, 48);
-    lv_obj_set_pos(field, FIELD_X, row_y(row));
+    lv_obj_set_size(field, FIELD_W, 56);
+    lv_obj_set_pos(field, FIELD_X, y);
     lv_obj_t *label = lv_obj_get_child(field, 0);
     lv_obj_set_style_text_font(label, ui_title_font(), 0);
     lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(label, width - 28);
+    lv_obj_set_width(label, FIELD_W - 28);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_center(label);
     *text_out = label;
     return field;
 }
 
-lv_obj_t *add_stepper(FormState *s, lv_obj_t *screen, const char *text, lv_coord_t x, int row,
+lv_obj_t *add_stepper(FormState *s, lv_obj_t *screen, const char *text, lv_coord_t x, lv_coord_t y,
                       intptr_t code)
 {
-    lv_obj_t *button = add_button(screen, text, x, row_y(row), 56, 48, BLUE_SOLID, BLUE_PRESSED);
+    lv_obj_t *button = add_button(screen, text, x, y, 64, 52, BLUE_SOLID, BLUE_PRESSED);
     lv_obj_set_style_text_font(lv_obj_get_child(button, 0), ui_title_font(), 0);
     lv_obj_set_user_data(button, s);
     lv_obj_add_event_cb(button, step_event, LV_EVENT_CLICKED, reinterpret_cast<void *>(code));
     return button;
 }
 
-lv_obj_t *add_value_label(lv_obj_t *screen, lv_coord_t x, int row)
+lv_obj_t *add_value_label(lv_obj_t *screen, lv_coord_t x, lv_coord_t y)
 {
     lv_obj_t *label = create_label(screen, "", COLOR_GOLD);
     lv_obj_set_style_text_font(label, ui_title_font(), 0);
-    lv_obj_set_width(label, 64);
+    lv_obj_set_width(label, 80);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(label, x, row_y(row) + 9);
+    lv_obj_set_pos(label, x, y + 12);
     return label;
 }
 
@@ -523,88 +495,59 @@ lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStud
     s->pin_set = info.has_pin;
     lv_obj_add_event_cb(screen, free_state_event, LV_EVENT_DELETE, s);
 
-    // Heading.
+    // Vista previa del alumno: foto grande y sus datos.
+    lv_obj_t *card = create_panel(screen, 256, 332);
+    lv_obj_set_pos(card, 24, 60);
+    lv_obj_set_style_pad_all(card, 0, 0);
+    lv_obj_set_style_border_width(card, 3, 0);
+    lv_obj_set_style_border_color(card, lv_color_hex(COLOR_BLUE), 0);
+    lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_t *avatar = student_avatar_create(card, 180, info.photo);
+    lv_obj_align(avatar, LV_ALIGN_TOP_MID, 0, 12);
+    s->preview_name = create_label(card, "", COLOR_TEXT);
+    lv_obj_set_style_text_align(s->preview_name, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s->preview_name, LV_ALIGN_TOP_MID, 0, 200);
+    s->preview_detail = create_label(card, "", COLOR_MUTED);
+    lv_obj_set_width(s->preview_detail, 240);
+    lv_obj_set_style_text_align(s->preview_detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(s->preview_detail, LV_ALIGN_TOP_MID, 0, 258);
+    if (info.editing) {
+        lv_obj_t *state = create_label(card, info.card_linked ? "Tarjeta vinculada" : "Sin tarjeta",
+                                       info.card_linked ? COLOR_GREEN : COLOR_GOLD);
+        lv_obj_align(state, LV_ALIGN_BOTTOM_MID, 0, -10);
+    }
+
     lv_obj_t *title = create_label(screen, info.editing ? "Editar alumno" : "Alta de alumno", COLOR_NAVY);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
-    set_single_line_label(title, 500);
-    lv_obj_align(title, LV_ALIGN_TOP_LEFT, 28, 52);
+    set_single_line_label(title, FIELD_W);
+    lv_obj_set_pos(title, FIELD_X, 62);
 
-    // Avatar preview (96 px) on the left.
-    lv_obj_t *avatar = lv_obj_create(screen);
-    lv_obj_remove_style_all(avatar);
-    lv_obj_set_size(avatar, 96, 96);
-    lv_obj_set_pos(avatar, 40, 108);
-    lv_obj_set_style_radius(avatar, LV_RADIUS_CIRCLE, 0);
-    lv_obj_set_style_bg_color(avatar, lv_color_hex(COLOR_BLUE_PALE), 0);
-    lv_obj_set_style_bg_opa(avatar, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(avatar, lv_color_hex(COLOR_BLUE), 0);
-    lv_obj_set_style_border_width(avatar, 3, 0);
-    lv_obj_clear_flag(avatar, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    s->avatar_label = create_label(avatar, "", COLOR_BLUE);
-    lv_obj_set_style_text_font(s->avatar_label, ui_title_font(), 0);
-    lv_obj_center(s->avatar_label);
-    if (info.photo != nullptr && info.photo->header.w > 0) {
-        // Square photo slightly larger than the circle: the mask trims it and the ring goes on top.
-        lv_obj_set_style_clip_corner(avatar, true, 0);
-        lv_obj_set_style_border_post(avatar, true, 0);
-        s->avatar_image = lv_img_create(avatar);
-        lv_img_set_src(s->avatar_image, info.photo);
-        lv_img_set_zoom(s->avatar_image, static_cast<uint16_t>(256 * 98 / info.photo->header.w));
-    } else if (!info.real) {
-        s->avatar_image = lv_img_create(avatar);
-        lv_img_set_src(s->avatar_image, &art::avatar_alumno_128);
-        lv_img_set_zoom(s->avatar_image, static_cast<uint16_t>(256 * 90 / 128));
-    }
-    if (s->avatar_image != nullptr) {
-        lv_obj_center(s->avatar_image);
-        lv_obj_clear_flag(s->avatar_image, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_flag(s->avatar_image, LV_OBJ_FLAG_HIDDEN);
-    }
-    lv_obj_t *caption = create_label(screen, "Vista previa", COLOR_MUTED);
-    lv_obj_set_width(caption, 136);
-    lv_obj_set_style_text_align(caption, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_pos(caption, 20, 212);
-
-    // Row 0: display name (opens the keyboard).
-    add_row_label(screen, "Nombre para mostrar", 0);
-    lv_obj_t *name_field = add_field(screen, 0, 392, &s->name_label);
+    add_caption(screen, "Nombre (toca para escribir)", FIELD_X, NAME_Y - 22, FIELD_W);
+    lv_obj_t *name_field = add_field(screen, NAME_Y, &s->name_label);
     lv_obj_add_event_cb(name_field, name_field_event, LV_EVENT_CLICKED, s);
 
-    // Row 1: grade and group.
-    add_row_label(screen, s->group != '\0' ? "Grado y grupo" : "Grado", 1);
-    add_stepper(s, screen, "-", FIELD_X, 1, STEP_GRADE_DOWN);
-    s->grade_label = add_value_label(screen, FIELD_X + 56, 1);
-    add_stepper(s, screen, "+", FIELD_X + 120, 1, STEP_GRADE_UP);
+    add_caption(screen, "Grado", FIELD_X, GRADE_Y - 22, 224);
+    add_stepper(s, screen, "-", FIELD_X, GRADE_Y, STEP_GRADE_DOWN);
+    s->grade_label = add_value_label(screen, FIELD_X + 68, GRADE_Y);
+    add_stepper(s, screen, "+", FIELD_X + 152, GRADE_Y, STEP_GRADE_UP);
     if (s->group != '\0') {
-        add_stepper(s, screen, "-", FIELD_X + 208, 1, STEP_GROUP_DOWN);
-        s->group_label = add_value_label(screen, FIELD_X + 264, 1);
-        add_stepper(s, screen, "+", FIELD_X + 328, 1, STEP_GROUP_UP);
+        add_caption(screen, "Grupo", FIELD_X + 256, GRADE_Y - 22, 216);
+        add_stepper(s, screen, "-", FIELD_X + 256, GRADE_Y, STEP_GROUP_DOWN);
+        s->group_label = add_value_label(screen, FIELD_X + 324, GRADE_Y);
+        add_stepper(s, screen, "+", FIELD_X + 408, GRADE_Y, STEP_GROUP_UP);
     }
 
-    // Row 2: list number.
-    add_row_label(screen, "Número de lista", 2);
-    const bool fixed_number = info.real && info.editing; // money, cards and photo follow the number
-    if (!fixed_number) add_stepper(s, screen, "-", FIELD_X, 2, STEP_LIST_DOWN);
-    s->list_label = add_value_label(screen, FIELD_X + 56, 2);
-    if (!fixed_number) add_stepper(s, screen, "+", FIELD_X + 120, 2, STEP_LIST_UP);
-    if (!info.real) {
-        char limit[16];
-        lv_snprintf(limit, sizeof(limit), "de %u", static_cast<unsigned>(max_list));
-        lv_obj_t *limit_label = create_label(screen, limit, COLOR_MUTED);
-        lv_obj_set_pos(limit_label, FIELD_X + 196, row_y(2) + 14);
-    } else {
-        lv_obj_t *hint = create_label(screen, info.editing ? "El n\xC3\xBAmero de lista no se puede cambiar"
-                                                          : "Despu\xC3\xA9s no se podr\xC3\xA1 cambiar el n\xC3\xBAmero",
-                                      COLOR_MUTED);
-        set_single_line_label(hint, 392);
-        lv_obj_set_pos(hint, FIELD_X, row_y(3) + 6);
-    }
+    // Numero de lista: el dinero, la tarjeta y la foto lo siguen, asi que no cambia al editar.
+    const bool fixed_number = info.real && info.editing;
+    add_caption(screen, fixed_number ? "N\xC3\xBAmero de lista (no se puede cambiar)"
+                        : info.real ? "N\xC3\xBAmero de lista (despu\xC3\xA9s no se cambia)" : "N\xC3\xBAmero de lista",
+                FIELD_X, LIST_Y + 14, 250);
+    if (!fixed_number) add_stepper(s, screen, "-", FIELD_X + 256, LIST_Y, STEP_LIST_DOWN);
+    s->list_label = add_value_label(screen, FIELD_X + 324, LIST_Y);
+    if (!fixed_number) add_stepper(s, screen, "+", FIELD_X + 408, LIST_Y, STEP_LIST_UP);
 
-    if (!info.real) {
-        // Row 3: 8-digit password (masked, own key pad). Photos follow the list number,
-        // so the old "avatar file" row is gone.
-        add_row_label(screen, "Clave de 8 dígitos", 3);
-        lv_obj_t *pin_field = add_field(screen, 3, 392, &s->pin_label);
+    if (!info.real) { // demostracion: clave de 8 digitos con su propio teclado
+        lv_obj_t *pin_field = add_field(screen, EXTRA_Y, &s->pin_label);
         lv_obj_add_event_cb(pin_field, pin_field_event, LV_EVENT_CLICKED, s);
         s->pin_hint = create_label(pin_field, "", COLOR_MUTED);
         set_single_line_label(s->pin_hint, 170);
@@ -612,12 +555,12 @@ lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStud
         lv_obj_align(s->pin_hint, LV_ALIGN_RIGHT_MID, -14, 0);
     }
 
-    // Delete (edit mode only), top right.
-    if (info.editing) {
-        lv_obj_t *remove = add_button(screen, "Eliminar alumno", 556, 50, 220, 44, RED_SOLID, RED_PRESSED);
+    // Acciones delicadas, separadas de "Guardar".
+    if (info.editing && info.real) {
+        lv_obj_t *remove = add_button(screen, "Eliminar alumno", FIELD_X + 240, EXTRA_Y, 232, 48, RED_SOLID, RED_PRESSED);
         lv_obj_add_event_cb(remove, delete_event, LV_EVENT_CLICKED, s);
-        if (info.has_pin) { // a la izquierda de "Eliminar alumno"
-            lv_obj_t *reset = add_button(screen, "Restablecer clave", 324, 50, 220, 44, BLUE_SOLID, BLUE_PRESSED);
+        if (info.has_pin) {
+            lv_obj_t *reset = add_button(screen, "Restablecer clave", FIELD_X, EXTRA_Y, 232, 48, BLUE_SOLID, BLUE_PRESSED);
             lv_obj_add_event_cb(reset, reset_code_event, LV_EVENT_CLICKED, s);
         }
     }

@@ -30,6 +30,7 @@ struct TeacherStudentFormInfo {
     uint8_t max_list_number;   // por ejemplo 30
     bool real;                 // datos reales: sin clave ni archivo; al editar no cambia el numero
     const lv_img_dsc_t *photo; // foto del alumno o nullptr
+    bool card_linked;          // solo al editar: estado que muestra la vista previa
 };
 
 lv_obj_t *create_teacher_student_form_screen(lv_obj_t *screen, const TeacherStudentFormInfo &info,

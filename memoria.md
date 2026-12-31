@@ -65,7 +65,7 @@ Para cualquier chat o agente (Claude Code, Codex u otro). Léelo **antes de toca
 
 ## ÁREA 1 · Diseño (firmware real `src/main.cpp` + pantallas `src/ui/`; incluye la antigua ÁREA 2)
 
-**Estado (2026-12-31):** rediseño integrado en el firmware normal (alumno, maestro, Transferir, Configuración, Respaldos, Evaluación, Actividades, marca eduKdata). **En la placa: ELF `4c60d4192`** (`.pio/programas_cargados/`).
+**Estado (2026-12-31, bloque cerrado por el usuario):** rediseño integrado en el firmware normal (alumno, maestro, Transferir, Configuración, Respaldos, Evaluación, Actividades, marca eduKdata). **En la placa: ELF `4c60d4192`** (`.pio/programas_cargados/`).
 *Cargado, SIN VALIDAR:* actividades sin límite (almacén v2 `tact_NN.bin`, tope 255 alumnos por actividad); vínculo actividad-rubro (`subject_id`, `trimester`, `rubric` = posición 1-based, NO id estable); movimientos «Matemáticas 3»; menú «Alumnos» (`View::STUDENTS_MENU`); bienvenida con 3 botones, «Transferir» = tarjeta, clave y directo; arranque eduKdata, teclado nuevo, selector de icono, trimestres.
 *Compilado y contratos OK (RAM 26,2 %, Flash 46,6 %), CARGADO el 31, SIN VALIDAR:* (a) Gestión de alumnos en tarjetas 4×2 con foto, borde verde/naranja = con/sin tarjeta, sin orden «Lista»; (b) Alta/Editar alumno con vista previa de 180 px; (c) rubro fijo por asignatura: la actividad nueva toma el rubro de la más reciente de su asignatura; elegirlo en una tarjeta mueve las del mismo vínculo anterior o sin vínculo («Sin vincular» solo esa); no hay almacenamiento nuevo; (d) palomita del selector.
 **Capturas del 31:** «Sin lector NFC» en la placa (revisar conexión del PN532).

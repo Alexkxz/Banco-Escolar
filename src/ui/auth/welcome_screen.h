@@ -7,7 +7,8 @@ namespace banco_ui {
 
 enum class WelcomeAction : uint8_t {
     OPEN_CARD_LOGIN,
-    OPEN_USER_LOGIN
+    OPEN_USER_LOGIN,
+    OPEN_TRANSFER       // tarjeta, clave y directo a Transferir
 };
 
 using WelcomeActionHandler = void (*)(WelcomeAction action, void *context);

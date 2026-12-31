@@ -54,7 +54,7 @@ struct ChoiceLook {
     bool white_disc;      // icon on a white disc
 };
 
-void add_choice(lv_obj_t *screen, const ChoiceLook &look, bool card_icon, const char *title,
+void add_choice(lv_obj_t *screen, const ChoiceLook &look, const lv_img_dsc_t *icon, const char *title,
                 const char *description, WelcomeAction action, WelcomeScreenActions actions)
 {
     lv_obj_t *choice = create_panel(screen, look.w, look.h);
@@ -78,7 +78,6 @@ void add_choice(lv_obj_t *screen, const ChoiceLook &look, bool card_icon, const 
         lv_obj_set_style_bg_color(bar, lv_color_hex(look.accent), 0);
         lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     }
-    const lv_img_dsc_t *icon = card_icon ? &art::icono_tarjeta_nfc : &art::icono_usuario_clave;
     lv_obj_t *anchor = choice;
     if (look.white_disc) {
         lv_obj_t *disc = lv_obj_create(choice);
@@ -108,10 +107,10 @@ void add_choice(lv_obj_t *screen, const ChoiceLook &look, bool card_icon, const 
         lv_obj_set_pos(detail, 136, static_cast<lv_coord_t>(look.h / 2 - 8));
     } else {
         const lv_coord_t top = look.white_disc ? 144 : 126;
-        set_single_line_label(heading, 340);
+        set_single_line_label(heading, static_cast<lv_coord_t>(look.w - 16));
         lv_obj_set_style_text_align(heading, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, top);
-        lv_obj_set_width(detail, 320);
+        lv_obj_set_width(detail, static_cast<lv_coord_t>(look.w - 32));
         lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
         lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, static_cast<lv_coord_t>(top + 42));
     }
@@ -168,10 +167,6 @@ lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions, 
 {
     if (screen == nullptr) return nullptr;
     style_screen(screen);
-    const char *card_title = "Con tarjeta";
-    const char *card_text = "Acerca tu tarjeta al lector. Tienes 5 segundos.";
-    const char *user_title = "Con usuario y clave";
-    const char *user_text = "Elige tu nombre y escribe tu clave de 8 n\xC3\xBAmeros.";
     lv_coord_t chips_y = 392;
     const bool bare = false;
 
@@ -179,10 +174,16 @@ lv_obj_t *create_welcome_screen(lv_obj_t *screen, WelcomeScreenActions actions, 
     lv_obj_t *logo = lv_img_create(screen);
     lv_img_set_src(logo, light_theme() ? &art::logo_edukdata_fondo_claro : &art::logo_edukdata_fondo_oscuro);
     lv_obj_align(logo, LV_ALIGN_TOP_MID, 0, 52);
-    add_choice(screen, {24, 124, 368, 236, false, 0, COLOR_BLUE, COLOR_NAVY, COLOR_MUTED, COLOR_BLUE, false},
-               true, card_title, card_text, WelcomeAction::OPEN_CARD_LOGIN, actions);
-    add_choice(screen, {408, 124, 368, 236, false, 0, COLOR_BLUE, COLOR_NAVY, COLOR_MUTED, COLOR_GOLD, false},
-               false, user_title, user_text, WelcomeAction::OPEN_USER_LOGIN, actions);
+    // Tres opciones con los colores del logo de eduKdata.
+    constexpr uint32_t CYAN = 0x00A7E1, ORANGE = 0xFF7A00;
+    add_choice(screen, {24, 124, 240, 236, false, 0, CYAN, COLOR_NAVY, COLOR_MUTED, CYAN, false},
+               &art::icono_tarjeta_nfc, "Con tarjeta", "Entra a tu cuenta", WelcomeAction::OPEN_CARD_LOGIN, actions);
+    add_choice(screen, {280, 124, 240, 236, false, 0, CYAN, COLOR_NAVY, COLOR_MUTED, CYAN, false},
+               &art::icono_usuario_clave, "Con mi clave", "Si no traes tu tarjeta",
+               WelcomeAction::OPEN_USER_LOGIN, actions);
+    add_choice(screen, {536, 124, 240, 236, false, 0, ORANGE, COLOR_NAVY, COLOR_MUTED, ORANGE, false},
+               &art::icono_transferir, "Transferir", "Env\xC3\xAD" "a a un compa\xC3\xB1" "ero",
+               WelcomeAction::OPEN_TRANSFER, actions);
     chips_y = 384;
 
     const lv_coord_t chip_w = 240;

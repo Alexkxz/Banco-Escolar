@@ -1,0 +1,37 @@
+[
+  {
+    "archivo": "png/prioridad_1/icono_asistencia.png",
+    "tamano": 96,
+    "original": "originales/icono_asistencia.png",
+    "descripcion": "Asistencia",
+    "fondo_revision": "#0F1F42"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_presente.png",
+    "tamano": 96,
+    "original": "originales/icono_presente.png",
+    "descripcion": "Presente",
+    "fondo_revision": "#0F1F42"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_retardo.png",
+    "tamano": 96,
+    "original": "originales/icono_retardo.png",
+    "descripcion": "Retardo",
+    "fondo_revision": "#0F1F42"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_falta.png",
+    "tamano": 96,
+    "original": "originales/icono_falta.png",
+    "descripcion": "Falta",
+    "fondo_revision": "#0F1F42"
+  },
+  {
+    "archivo": "png/prioridad_1/icono_pago_actividad.png",
+    "tamano": 96,
+    "original": "originales/icono_pago_actividad.png",
+    "descripcion": "Pago de actividad",
+    "fondo_revision": "#0F1F42"
+  }
+]

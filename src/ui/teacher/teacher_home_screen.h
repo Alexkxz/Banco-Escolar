@@ -9,7 +9,6 @@ enum class TeacherHomeAction : uint8_t {
     ACCOUNTS,
     FINANCES,
     ACTIVITIES,
-    NFC,
     OTA,
     STORAGE,
     SETTINGS,

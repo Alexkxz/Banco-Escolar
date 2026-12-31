@@ -4,7 +4,9 @@
 
 #include "../services/card_registry.h"
 #include "../services/student_directory.h"
+#include "../ui/teacher/teacher_students_menu_screen.h"
 #include "../ui/teacher/teacher_students_screen.h"
+#include "../ui/shared/ui_theme.h"
 #include "teacher_data.h"
 #include "teacher_host.h"
 
@@ -31,7 +33,7 @@ void open_form(uint8_t id)
 void on_action(banco_ui::TeacherStudentsAction action, size_t index, void *)
 {
     switch (action) {
-    case banco_ui::TeacherStudentsAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case banco_ui::TeacherStudentsAction::BACK: teacher_host::go(teacher_host::View::STUDENTS_MENU); break;
     case banco_ui::TeacherStudentsAction::TIMEOUT: teacher_host::exit_session(); break;
     case banco_ui::TeacherStudentsAction::ADD_STUDENT: open_form(0); break;
     case banco_ui::TeacherStudentsAction::EDIT_STUDENT:
@@ -40,7 +42,24 @@ void on_action(banco_ui::TeacherStudentsAction action, size_t index, void *)
     }
 }
 
+void on_menu_action(banco_ui::TeacherStudentsMenuAction action, void *)
+{
+    switch (action) {
+    case banco_ui::TeacherStudentsMenuAction::BACK: teacher_host::go(teacher_host::View::HOME); break;
+    case banco_ui::TeacherStudentsMenuAction::MANAGE: teacher_host::go(teacher_host::View::STUDENTS); break;
+    case banco_ui::TeacherStudentsMenuAction::CARDS: teacher_host::go(teacher_host::View::CARDS); break;
+    case banco_ui::TeacherStudentsMenuAction::TIMEOUT: teacher_host::exit_session(); break;
+    }
+}
+
 }  // namespace
+
+void create_menu(lv_obj_t *screen)
+{
+    if (screen == nullptr) return;
+    banco_ui::create_teacher_students_menu_screen(screen, {on_menu_action, nullptr});
+    banco_ui::refresh_button_contrast(screen);
+}
 
 void create(lv_obj_t *screen)
 {

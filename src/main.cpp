@@ -516,6 +516,7 @@ lv_obj_t *photo_area = nullptr;       // zona de la hora: dejarla presionada tom
 uint32_t photo_requested_ms = 0;
 bool cards_waiting = false;     // la ventana "Acerca la tarjeta" del maestro esta abierta
 bool student_data_open = false;  // los datos abiertos son los del alumno en sesion
+bool transfer_intent = false;    // entro por "Transferir" del inicio: tarjeta, clave y directo a transferir
 
 bool is_student_session_screen(Pantalla pantalla)
 {
@@ -1520,8 +1521,9 @@ void welcome_action_event(banco_ui::WelcomeAction action, void *)
 {
     register_student_activity();
     link_card_mode = false;
-    mostrar_pantalla(action == banco_ui::WelcomeAction::OPEN_CARD_LOGIN ? PANTALLA_TARJETA
-                                                                        : PANTALLA_ACCESO);
+    transfer_intent = action == banco_ui::WelcomeAction::OPEN_TRANSFER;
+    mostrar_pantalla(action == banco_ui::WelcomeAction::OPEN_USER_LOGIN ? PANTALLA_ACCESO
+                                                                        : PANTALLA_TARJETA);
 }
 
 void create_welcome_access_screen(lv_obj_t *screen)
@@ -1573,8 +1575,9 @@ void card_wait_action_event(banco_ui::CardWaitAction action, void *)
     }
     if (action == banco_ui::CardWaitAction::CARD_READ && card_wait_student != 0) {
         register_student_activity();
-        if (!access_control::has_student_code(card_wait_student)) {
-            first_code_student = card_wait_student;  // primera vez: crea su clave antes de entrar
+        // Transferir desde el inicio pide tambien la clave; la primera vez, todos la crean.
+        if (transfer_intent || !access_control::has_student_code(card_wait_student)) {
+            first_code_student = card_wait_student;  // abre directo el paso de su clave
             mostrar_pantalla(PANTALLA_ACCESO);
             return;
         }
@@ -1596,9 +1599,10 @@ void create_card_access_screen(lv_obj_t *screen)
     banco_ui::CardWaitActions actions;
     actions.action = card_wait_action_event;
     actions.demo = false;
-    actions.title = link_card_mode ? "Vincular mi tarjeta" : "Con tarjeta";
+    actions.title = link_card_mode ? "Vincular mi tarjeta" : transfer_intent ? "Transferir" : "Con tarjeta";
     actions.subtitle = link_card_mode ? "La tarjeta que acerques abrir\xC3\xA1 el men\xC3\xBA del maestro"
-                                      : "Lector NFC";
+                       : transfer_intent ? "Primero tu tarjeta y despu\xC3\xA9s tu clave"
+                                         : "Lector NFC";
     banco_ui::create_card_wait_screen(screen, actions);
 }
 
@@ -1632,7 +1636,8 @@ void update_card_access()
         const uint8_t id = card_registry::find_student(uid, length);
         if (id != 0 && student_directory::find(id) != nullptr) {
             card_wait_student = id;
-            banco_ui::card_wait_show_accepted("\xC2\xA1Tarjeta le\xC3\xAD" "da!", "Entrando a tu cuenta");
+            banco_ui::card_wait_show_accepted("\xC2\xA1Tarjeta le\xC3\xAD" "da!",
+                                              transfer_intent ? "Ahora escribe tu clave" : "Entrando a tu cuenta");
         } else {
             card_wait_student = 0;
             banco_ui::card_wait_show_rejected("Tarjeta no registrada");
@@ -1672,7 +1677,9 @@ void login_accepted(uint32_t user_id, void *)
         return;
     }
     session_student_id = static_cast<uint8_t>(user_id);
-    mostrar_pantalla(PANTALLA_INICIO_ALUMNO);
+    student_data_open = false;  // los abre el inicio del alumno
+    mostrar_pantalla(transfer_intent ? PANTALLA_ALUMNO_TRANSFERIR : PANTALLA_INICIO_ALUMNO);
+    transfer_intent = false;
 }
 
 void login_locked(uint32_t user_id, void *)
@@ -3810,9 +3817,8 @@ void update_system_views()
 void teacher_home_action(banco_ui::TeacherHomeAction action, void *)
 {
     switch (action) {
-    case banco_ui::TeacherHomeAction::ACCOUNTS: teacher_host::go(teacher_host::View::STUDENTS); break;
+    case banco_ui::TeacherHomeAction::ACCOUNTS: teacher_host::go(teacher_host::View::STUDENTS_MENU); break;
     case banco_ui::TeacherHomeAction::FINANCES: teacher_host::go(teacher_host::View::FINANCE); break;
-    case banco_ui::TeacherHomeAction::NFC: teacher_host::go(teacher_host::View::CARDS); break;
     case banco_ui::TeacherHomeAction::ACTIVITIES: teacher_host::go(teacher_host::View::ACTIVITIES); break;
     case banco_ui::TeacherHomeAction::SETTINGS: teacher_host::go(teacher_host::View::SETTINGS); break;
     case banco_ui::TeacherHomeAction::STORAGE: teacher_host::go(teacher_host::View::STORAGE); break;
@@ -3840,6 +3846,7 @@ void create_master_menu_screen(lv_obj_t *screen)
         banco_ui::create_teacher_home_screen(screen, actions);
         break;
     }
+    case teacher_host::View::STUDENTS_MENU: teacher_students::create_menu(screen); break;
     case teacher_host::View::STUDENTS: teacher_students::create(screen); break;
     case teacher_host::View::ACTIVITIES: teacher_activities::create(screen); break;
     case teacher_host::View::STUDENT_FORM: teacher_data::create_form(screen); break;
@@ -4055,6 +4062,7 @@ void mostrar_pantalla(Pantalla pantalla)
     if (transition_in_progress) return;
     if (pantalla == PANTALLA_ESPERA) {
         teacher_session = false; link_card_mode = false; change_code_mode = false;
+        transfer_intent = false;
         session_student_id = 0;
     }
     update_student_theme_for(pantalla);

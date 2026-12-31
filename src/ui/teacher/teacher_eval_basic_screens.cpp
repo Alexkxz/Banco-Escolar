@@ -863,14 +863,14 @@ void rub_kind_open_event(lv_event_t *event)
     lv_obj_t *title = create_label(window, "Vinculado a", COLOR_TEXT);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
     lv_obj_set_pos(title, 24, 12);
-    lv_obj_t *hint = create_label(window, "El rubro puede llamarse distinto en cada trimestre y seguir siendo el mismo.", COLOR_MUTED);
+    lv_obj_t *hint = create_label(window, "Sigue siendo el mismo rubro aunque cambie de nombre.", COLOR_MUTED);
     set_single_line_label(hint, 552);
     lv_obj_set_pos(hint, 24, 48);
     for (uint8_t kind = 0; kind < EVAL_KIND_COUNT; ++kind) {
         const bool used = rub_kind_used(s, kind);
         const bool current = s->draft.kind == kind;
-        lv_obj_t *row = create_panel(window, 552, 42);
-        lv_obj_set_pos(row, 24, static_cast<lv_coord_t>(78 + kind * 46));
+        lv_obj_t *row = create_panel(window, 552, 36);
+        lv_obj_set_pos(row, 24, static_cast<lv_coord_t>(80 + kind * 40));
         lv_obj_set_style_pad_all(row, 0, 0);
         lv_obj_set_style_radius(row, 12, 0);
         lv_obj_set_style_border_width(row, current ? 3 : 1, 0);
@@ -890,7 +890,7 @@ void rub_kind_open_event(lv_event_t *event)
             lv_obj_align(tick, LV_ALIGN_RIGHT_MID, -16, 0);
         }
     }
-    lv_obj_t *back = add_button(window, "Cancelar", 404, 352, 172, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    lv_obj_t *back = add_button(window, "Cancelar", 404, 342, 172, 40, COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
     lv_obj_add_event_cb(back, rub_kind_cancel_event, LV_EVENT_CLICKED, s);
 }
 
@@ -1369,7 +1369,7 @@ lv_obj_t *create_teacher_eval_basic_rubrics_screen(lv_obj_t *screen, const EvalB
                 lv_obj_t *img = lv_img_create(chip);
                 lv_img_set_src(img, chip_icon);
                 lv_img_set_zoom(img, 128);  // 32 px
-                lv_obj_set_pos(img, 4, 9);  // el zoom escala desde el centro del 64x64: se compensa el desfase
+                lv_obj_set_pos(img, -12, -7);  // el zoom escala desde el centro del 64x64: el centro queda en (20, 25) de la ficha
                 lv_obj_set_style_img_recolor(img, lv_color_hex(active ? chip_color.on_vivid : chip_color.vivid), 0);
                 lv_obj_set_style_img_recolor_opa(img, LV_OPA_COVER, 0);
                 lv_obj_clear_flag(img, static_cast<lv_obj_flag_t>(LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE));

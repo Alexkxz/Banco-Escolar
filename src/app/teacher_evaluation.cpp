@@ -344,6 +344,23 @@ uint8_t subject_color(uint8_t index)
     return ensure() && index < s_store->subject_count ? s_store->subjects[index].color : 0;
 }
 
+uint16_t subject_id(uint8_t index)
+{
+    return ensure() && index < s_store->subject_count ? s_store->subjects[index].id : 0;
+}
+
+uint8_t rubric_count(uint8_t subject, uint8_t trimester)
+{
+    if (!ensure() || subject >= s_store->subject_count || trimester < 1 || trimester > EVAL_TRIMESTERS) return 0;
+    return s_store->rubric_count[subject][trimester - 1];
+}
+
+const char *rubric_name(uint8_t subject, uint8_t trimester, uint8_t rubric)
+{
+    if (rubric >= rubric_count(subject, trimester)) return nullptr;
+    return s_store->rubrics[subject][trimester - 1][rubric].name;
+}
+
 uint8_t subject_icon(uint8_t index)
 {
     return ensure() && index < s_store->subject_count ? s_store->subjects[index].icon : 0;

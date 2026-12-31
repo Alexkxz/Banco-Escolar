@@ -1,0 +1,42 @@
+{
+  "icono_asistencia": {
+    "herramienta": "image_gen integrado",
+    "referencias": [
+      "arte/marca_edukdata/logo_edukdata_original.png",
+      "arte/lote_07/originales/icono_asignaturas.png"
+    ],
+    "prompt": "Use case: stylized-concept. ONE standalone Banco Escolar / eduKdata educational terminal UI icon. Subject: A friendly compact school attendance calendar: cyan calendar body, two orange top binding tabs, a simple student bust in its center and one small orange checkmark at its lower corner. No dates, digits or letters. Reference image 1 is PALETTE AND BRAND reference ONLY: use its deep navy, bright cyan and orange, not the actual lettering or logo shape. Reference image 2 is ILLUSTRATION STYLE reference ONLY: match friendly thick rounded navy outlines, simplified large shapes, subtle bevel and one simple highlight. Replace its books subject completely. Palette deep navy #0F1F42, cyan approximately #00B5D8, vivid orange approximately #FF8A00; pale icy cyan for needed light surfaces. Readable on dark navy #0F1F42 and pale backgrounds at final 96x96 pixels. Cyan/orange outer body edges must stay visible against dark navy. Center one square complete icon with 8 percent transparent padding. Actual alpha transparent background, no external shadows, speckle, texture, labels, letters, numbers, watermark, backdrop or circular badge frame. One asset only, not a sheet."
+  },
+  "icono_presente": {
+    "herramienta": "image_gen integrado",
+    "referencias": [
+      "arte/marca_edukdata/logo_edukdata_original.png",
+      "arte/lote_07/originales/icono_asignaturas.png"
+    ],
+    "prompt": "Use case: stylized-concept. ONE standalone Banco Escolar / eduKdata educational terminal UI icon. Subject: A friendly simple cyan student bust with a very large clear orange checkmark beside the lower-right shoulder. School arrival present/on-time. Keep the human bust and checkmark as two bold readable elements. No circle background or clock. Reference image 1 is PALETTE AND BRAND reference ONLY: use its deep navy, bright cyan and orange, not the actual lettering or logo shape. Reference image 2 is ILLUSTRATION STYLE reference ONLY: match friendly thick rounded navy outlines, simplified large shapes, subtle bevel and one simple highlight. Replace its books subject completely. Palette deep navy #0F1F42, cyan approximately #00B5D8, vivid orange approximately #FF8A00; pale icy cyan for needed light surfaces. Readable on dark navy #0F1F42 and pale backgrounds at final 96x96 pixels. Cyan/orange outer body edges must stay visible against dark navy. Center one square complete icon with 8 percent transparent padding. Actual alpha transparent background, no external shadows, speckle, texture, labels, letters, numbers, watermark, backdrop or circular badge frame. One asset only, not a sheet."
+  },
+  "icono_retardo": {
+    "herramienta": "image_gen integrado",
+    "referencias": [
+      "arte/marca_edukdata/logo_edukdata_original.png",
+      "arte/lote_07/originales/icono_asignaturas.png"
+    ],
+    "prompt": "Use case: stylized-concept. ONE standalone Banco Escolar / eduKdata educational terminal UI icon. Subject: A friendly simple cyan student bust with a large orange-rimmed clock beside the lower-right shoulder. Clock has a pale face and two thick navy hands, no numbers. School late arrival, calm and non-punitive. No checkmark or X. Reference image 1 is PALETTE AND BRAND reference ONLY: use its deep navy, bright cyan and orange, not the actual lettering or logo shape. Reference image 2 is ILLUSTRATION STYLE reference ONLY: match friendly thick rounded navy outlines, simplified large shapes, subtle bevel and one simple highlight. Replace its books subject completely. Palette deep navy #0F1F42, cyan approximately #00B5D8, vivid orange approximately #FF8A00; pale icy cyan for needed light surfaces. Readable on dark navy #0F1F42 and pale backgrounds at final 96x96 pixels. Cyan/orange outer body edges must stay visible against dark navy. Center one square complete icon with 8 percent transparent padding. Actual alpha transparent background, no external shadows, speckle, texture, labels, letters, numbers, watermark, backdrop or circular badge frame. One asset only, not a sheet."
+  },
+  "icono_falta": {
+    "herramienta": "image_gen integrado",
+    "referencias": [
+      "arte/marca_edukdata/logo_edukdata_original.png",
+      "arte/lote_07/originales/icono_asignaturas.png"
+    ],
+    "prompt": "Use case: stylized-concept. ONE standalone Banco Escolar / eduKdata educational terminal UI icon. Subject: A simple cyan student bust with a large clear orange X beside the lower-right shoulder. School absence. Bold friendly rounded shapes, calm and non-punitive; no angry face, no clock and no checkmark. Reference image 1 is PALETTE AND BRAND reference ONLY: use its deep navy, bright cyan and orange, not the actual lettering or logo shape. Reference image 2 is ILLUSTRATION STYLE reference ONLY: match friendly thick rounded navy outlines, simplified large shapes, subtle bevel and one simple highlight. Replace its books subject completely. Palette deep navy #0F1F42, cyan approximately #00B5D8, vivid orange approximately #FF8A00; pale icy cyan for needed light surfaces. Readable on dark navy #0F1F42 and pale backgrounds at final 96x96 pixels. Cyan/orange outer body edges must stay visible against dark navy. Center one square complete icon with 8 percent transparent padding. Actual alpha transparent background, no external shadows, speckle, texture, labels, letters, numbers, watermark, backdrop or circular badge frame. One asset only, not a sheet."
+  },
+  "icono_pago_actividad": {
+    "herramienta": "image_gen integrado",
+    "referencias": [
+      "arte/marca_edukdata/logo_edukdata_original.png",
+      "arte/lote_07/originales/icono_asignaturas.png"
+    ],
+    "prompt": "Use case: stylized-concept. ONE standalone Banco Escolar / eduKdata educational terminal UI icon. Subject: A friendly cyan open hand receiving one prominent orange-gold school currency coin. Behind it a small simple cyan task card with one orange checkmark, indicating payment for a completed activity. Use only a hand, coin and small checked task card, no banknote text, denominations or lettering. Reference image 1 is PALETTE AND BRAND reference ONLY: use its deep navy, bright cyan and orange, not the actual lettering or logo shape. Reference image 2 is ILLUSTRATION STYLE reference ONLY: match friendly thick rounded navy outlines, simplified large shapes, subtle bevel and one simple highlight. Replace its books subject completely. Palette deep navy #0F1F42, cyan approximately #00B5D8, vivid orange approximately #FF8A00; pale icy cyan for needed light surfaces. Readable on dark navy #0F1F42 and pale backgrounds at final 96x96 pixels. Cyan/orange outer body edges must stay visible against dark navy. Center one square complete icon with 8 percent transparent padding. Actual alpha transparent background, no external shadows, speckle, texture, labels, letters, numbers, watermark, backdrop or circular badge frame. One asset only, not a sheet."
+  }
+}

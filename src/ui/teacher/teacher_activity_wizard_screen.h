@@ -23,8 +23,11 @@ struct TeacherActivityWizardDraft {
     bool reward;        // true: el alumno gana Aureos; false: el alumno paga
     uint16_t minutes;   // 0: sin tiempo
     uint32_t amount;    // por alumno
-    uint64_t selected;  // bit i: Info.students[i] participa
+    const uint8_t *selected_flags;  // selected_flags[i] != 0 => Info.students[i] participa (valido durante save)
+    uint16_t selected_total;        // elementos de selected_flags (<= 255)
     uint8_t field = 0;  // campo formativo de la asignatura (1-based, 0 = ninguno)
+    uint8_t trimester = 0;  // trimestre al que cuenta (1..3, 0 = sin vincular)
+    uint8_t rubric = 0;     // rubro de esa asignatura y trimestre (1-based, 0 = sin vincular)
 };
 
 struct TeacherActivityWizardActions {
@@ -54,9 +57,15 @@ struct TeacherActivityWizardStudent {
 struct TeacherActivityWizardInfo {
     const TeacherActivityWizardSubject *subjects;    // maximo 40
     uint8_t subject_count;
-    const TeacherActivityWizardStudent *students;    // se usan como maximo 64
+    const TeacherActivityWizardStudent *students;    // se usan como maximo 255
     uint16_t student_count;
     uint16_t default_minutes;                        // minutos iniciales (5..120), p. ej. 20
+    // Opcionales: rubros de una asignatura (posicion en `subjects`) y trimestre 1..3, para vincular la actividad.
+    uint8_t (*rubric_count)(uint8_t subject, uint8_t trimester, void *ctx) = nullptr;
+    const char *(*rubric_name)(uint8_t subject, uint8_t trimester, uint8_t index, void *ctx) = nullptr;
+    void *rubric_ctx = nullptr;
+    // Rubro que ya usa la asignatura: se propone solo (deja 0,0 si no hay ninguno).
+    void (*rubric_default)(uint8_t subject, uint8_t *trimester, uint8_t *rubric, void *ctx) = nullptr;
 };
 
 lv_obj_t *create_teacher_activity_wizard_screen(lv_obj_t *screen,

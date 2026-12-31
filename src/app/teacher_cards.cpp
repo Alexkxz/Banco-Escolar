@@ -67,7 +67,7 @@ void on_action(banco_ui::TeacherNfcAction action, uint8_t index, void *)
 {
     switch (action) {
     case banco_ui::TeacherNfcAction::BACK:
-        teacher_host::go(teacher_host::View::HOME);
+        teacher_host::go(teacher_host::View::STUDENTS_MENU);
         break;
     case banco_ui::TeacherNfcAction::TIMEOUT:
         teacher_host::exit_session();

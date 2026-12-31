@@ -85,10 +85,10 @@ bool numbers_with_history(bool (&used)[NUMBERS])
     }
     heap_caps_free(chunk);
 
-    for (uint8_t i = 0; ok && i < activity_store::MAX_ACTIVITIES; ++i) {
+    for (uint16_t i = 0; ok && i < activity_store::slot_count(); ++i) {
         const activity_store::Activity *activity = activity_store::slot(i);
         if (activity == nullptr) continue;
-        for (uint8_t p = 0; p < activity->count && p < activity_store::MAX_PARTICIPANTS; ++p)
+        for (uint32_t p = 0; p < activity->count; ++p)
             if (activity->participants[p].student_id < NUMBERS) used[activity->participants[p].student_id] = true;
     }
     return ok;
@@ -434,6 +434,7 @@ void create_form(lv_obj_t *screen)
     info.photo = student != nullptr ? student->photo : nullptr;
     info.has_pin = student != nullptr && access_control::has_student_code(student->id);
     const banco_ui::TeacherStudentFormActions actions = {on_form_action, nullptr, on_verify_code, on_form_save};
+    info.card_linked = s_selected != 0 && card_registry::is_linked(s_selected);
     banco_ui::create_teacher_student_form_screen(screen, info, actions);
     banco_ui::refresh_button_contrast(screen);
 }

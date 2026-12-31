@@ -2,11 +2,13 @@
 
 #include "lvgl.h"
 
+#include "rubric_picker.h"
+
 namespace banco_ui {
 
 // Alumnos de una actividad: pagar (premio) o cobrar, finalizar y cancelar. La pantalla no
 // cambia saldos ni estados: avisa al coordinador, que registra y vuelve a dibujarla. Los
-// punteros de Info deben sobrevivir a la pantalla (maximo 64 alumnos).
+// punteros de Info deben sobrevivir a la pantalla (maximo 255 alumnos).
 
 constexpr uint8_t TEACHER_ACTIVITY_ROWS_PER_PAGE = 4;
 
@@ -16,7 +18,8 @@ enum class TeacherActivityChargeAction : uint8_t {
     CHARGED,  // confirmo el pago o cobro del alumno `index` (posicion en Info.students)
     FINISH,   // confirmo "Finalizar"
     CANCEL,   // confirmo "Cancelar"
-    REMOVE    // confirmo "Eliminar actividad" (solo cerradas)
+    REMOVE,   // confirmo "Eliminar actividad" (solo cerradas)
+    LINK_RUBRIC  // eligio rubro: index = (trimestre<<8)|rubro (0 = sin vincular)
 };
 
 struct TeacherActivityChargeActions {
@@ -41,6 +44,9 @@ struct TeacherActivityChargeInfo {
     bool closed = false;   // finalizada o cancelada: solo consulta
     uint16_t page = 0;     // pagina inicial
     const char *message = nullptr;  // aviso que el maestro debe cerrar
+    const RubricSource *rubric_source = nullptr;  // si no es nullptr: boton para vincular a un rubro
+    uint8_t trimester = 0;  // vinculo actual (0 = ninguno)
+    uint8_t rubric = 0;     // 1-based dentro del trimestre; 0 = sin rubro
 };
 
 lv_obj_t *create_teacher_activity_charge_screen(lv_obj_t *screen,
