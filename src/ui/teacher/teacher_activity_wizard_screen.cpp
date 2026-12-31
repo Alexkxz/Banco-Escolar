@@ -1085,9 +1085,7 @@ void open_saved_window(WizState *s, lv_obj_t *screen)
     lv_obj_t *title = create_label(window, "Actividad guardada", COLOR_TEXT);
     lv_obj_set_style_text_font(title, ui_title_font(), 0);
     lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 108);
-    lv_obj_t *note = create_label(window, s->kind == Kind::REWARD
-        ? "Activa. Ning\xC3\xBAn saldo cambia hasta que pagues a cada alumno."
-        : "Activa. Ning\xC3\xBAn saldo cambia hasta que cobres a cada alumno.", COLOR_GOLD);
+    lv_obj_t *note = create_label(window, "Activa. Ning\xC3\xBAn saldo cambia hasta que pagues a cada alumno.", COLOR_GOLD);
     lv_obj_set_width(note, 520);
     lv_obj_set_style_text_align(note, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(note, LV_ALIGN_TOP_MID, 0, 152);

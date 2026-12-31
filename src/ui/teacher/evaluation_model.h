@@ -53,6 +53,7 @@ struct EvalRubric {
     bool decimals;         // permite decimales (p. ej. examen 8.5)
     uint8_t color;         // color del tramo en la barra del total (0..EVAL_COLOR_COUNT-1)
     uint8_t kind;          // EvalRubricKind: a que dato esta vinculado el rubro (0 = ninguno)
+    uint16_t id;           // fijo en su asignatura; no cambia al renombrar (0 = aun sin asignar)
 };
 
 // Iconos elegibles de asignatura (Lote 8 de Arte, blancos de 64x64). 0 = sin icono; 1..16 como en la lista.
@@ -70,6 +71,8 @@ struct EvalSubject {
     uint8_t fields[EVAL_MAX_SUBJECT_FIELDS];    // numeros 1-based de activity_fields
     uint8_t rubric_count[EVAL_TRIMESTERS];      // rubros por trimestre
     uint8_t percent_sum[EVAL_TRIMESTERS];       // suma de porcentajes por trimestre (100 = correcto)
+    uint32_t rubric_next;                       // siguiente id de rubro ("sig_r"); 0 = el archivo no lo traia
+    uint32_t rubric_saved;                      // siguiente id del ultimo guardado correcto (solo en RAM)
 };
 
 }  // namespace banco_ui

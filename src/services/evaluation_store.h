@@ -6,8 +6,8 @@
 
 // Asignaturas y rubros de Evaluacion guardados en la microSD (carpeta banco_escolar/evaluacion/):
 //   indice.json      {"v":1,"sig":N,"asig":[id, id, ...]}      orden de las asignaturas y siguiente id
-//   asig_<id>.json   {"v":1,"id","nombre","color","campos":["Lenguajes",...],"trim":[[{"n","p","c"},...],[...],[...]]}  (3 trimestres; v1 traia "rubros" y se lee como trimestre 1)
-// El id de una asignatura es estable y NUNCA se reutiliza. Los campos formativos se guardan por NOMBRE.
+//   asig_<id>.json   {"v":1,"id","nombre","color","campos":["Lenguajes",...],"trim":[[{"id","n","p","c"},...],[...],[...]],"sig_r":N}  (3 trimestres; v1 traia "rubros" y se lee como trimestre 1)
+// El id de una asignatura y el de cada rubro son estables y NUNCA se reutilizan (ver services/rubric_ids.h). Los campos formativos se guardan por NOMBRE.
 // Cada archivo se reemplaza completo con SDManager::writeFile (temporal + renombrar). Llamar desde la tarea de LVGL.
 namespace evaluation_store {
 

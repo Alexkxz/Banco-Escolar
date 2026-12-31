@@ -1,5 +1,6 @@
 #include "teacher_evaluation.h"
 
+#include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <lvgl.h>
 #include <stdio.h>
@@ -7,6 +8,8 @@
 
 #include "../services/activity_fields.h"
 #include "../services/evaluation_store.h"
+#include "../services/rubric_ids.h"
+#include "../storage/teacher_activity_store.h"
 #include "../ui/teacher/evaluation_model.h"
 #include "../ui/teacher/teacher_eval_basic_screens.h"
 #include "teacher_host.h"
@@ -47,11 +50,77 @@ void show_note(void *text) { teacher_host::note(static_cast<const char *>(text))
 // Para avisos que nacen mientras se arma la pantalla: aun no es la activa. `text` debe ser estatico.
 void note_later(const char *text) { lv_async_call(show_note, const_cast<char *>(text)); }
 
+// ---- Ids de rubro ----
+// El siguiente id tambien se recuerda en NVS: un archivo que llegue sin "sig_r" no hace reutilizar ids.
+uint32_t id_mark(uint16_t subject_id)
+{
+    char key[12];
+    snprintf(key, sizeof(key), "s%u", static_cast<unsigned>(subject_id));
+    Preferences preferences;
+    if (!preferences.begin("banco_rub", true)) return 0;
+    const uint32_t mark = preferences.getULong(key, 0);
+    preferences.end();
+    return mark;
+}
+
+void remember_id_mark(uint16_t subject_id, uint32_t next)
+{
+    if (next <= id_mark(subject_id)) return;
+    char key[12];
+    snprintf(key, sizeof(key), "s%u", static_cast<unsigned>(subject_id));
+    Preferences preferences;
+    if (!preferences.begin("banco_rub", false)) return;
+    preferences.putULong(key, next);
+    preferences.end();
+}
+
+uint16_t used_rubric_max(uint16_t subject_id)
+{
+    uint16_t highest = 0;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const activity_store::Activity *activity = activity_store::slot(slot);
+        if (activity != nullptr && activity->subject_id == subject_id && activity->rubric_id > highest)
+            highest = activity->rubric_id;
+    }
+    return highest;
+}
+
+// Asigna los ids que falten o esten repetidos. true si hay algo nuevo que guardar.
+bool normalize_ids(uint8_t index)
+{
+    EvalSubject &subject = s_store->subjects[index];
+    static_assert(rubric_ids::MAX_COUNT >= EVAL_TRIMESTERS * EVAL_MAX_RUBRICS, "rubric id capacity");
+    uint16_t ids[rubric_ids::MAX_COUNT] = {};
+    size_t count = 0;
+    for (uint8_t t = 0; t < EVAL_TRIMESTERS; ++t)
+        for (uint8_t i = 0; i < s_store->rubric_count[index][t]; ++i) ids[count++] = s_store->rubrics[index][t][i].id;
+    uint32_t next = subject.rubric_next;
+    const uint32_t mark = id_mark(subject.id);
+    if (mark > next) next = mark;
+    const bool changed = rubric_ids::assign(ids, count, next, used_rubric_max(subject.id));
+    count = 0;
+    for (uint8_t t = 0; t < EVAL_TRIMESTERS; ++t)
+        for (uint8_t i = 0; i < s_store->rubric_count[index][t]; ++i) s_store->rubrics[index][t][i].id = ids[count++];
+    const bool moved = next != subject.rubric_next;
+    subject.rubric_next = next;
+    return changed || moved;
+}
+
+bool write_subject(uint8_t index)
+{
+    EvalSubject &subject = s_store->subjects[index];
+    normalize_ids(index);
+    if (!evaluation_store::save_subject(subject, s_store->rubrics[index], s_store->rubric_count[index])) return false;
+    subject.rubric_saved = subject.rubric_next;
+    remember_id_mark(subject.id, subject.rubric_next);
+    return true;
+}
+
 // Escribe todo lo que hay en RAM en una microSD vacia. false si algo no se pudo escribir.
 bool flush_all()
 {
     for (uint8_t i = 0; i < s_store->subject_count; ++i)
-        if (!evaluation_store::save_subject(s_store->subjects[i], s_store->rubrics[i], s_store->rubric_count[i])) return false;
+        if (!write_subject(i)) return false;
     return evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id,
                                         s_store->skipped_ids, s_store->skipped_count);
 }
@@ -83,6 +152,7 @@ void seed()
 void sync_with_card()
 {
     if (s_loaded || s_store == nullptr || !evaluation_store::available()) return;
+    if (!activity_store::load()) return;  // los ids de rubro nuevos deben superar a los que usan las actividades
     Store *loaded = static_cast<Store *>(heap_caps_calloc(1, sizeof(Store), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (loaded == nullptr) return;
     switch (evaluation_store::load(loaded->subjects, loaded->rubrics, loaded->rubric_count, loaded->subject_count,
@@ -90,6 +160,12 @@ void sync_with_card()
     case evaluation_store::LoadResult::LOADED:
         memcpy(s_store, loaded, sizeof(Store));
         s_loaded = true;
+        for (uint8_t i = 0; i < s_store->subject_count; ++i) {
+            if (!normalize_ids(i))
+                s_store->subjects[i].rubric_saved = s_store->subjects[i].rubric_next;
+            else if (!write_subject(i))
+                note_later("No se pudieron guardar los rubros en la microSD");
+        }
         if (s_dirty) {
             s_dirty = false;
             note_later("Se carg\xC3\xB3 la microSD: se descartaron los cambios hechos sin tarjeta");
@@ -139,7 +215,7 @@ void persist_subject(uint8_t index)
 {
     if (!s_loaded) { warn_unsaved(); return; }
     if (index >= s_store->subject_count) return;
-    if (evaluation_store::save_subject(s_store->subjects[index], s_store->rubrics[index], s_store->rubric_count[index]))
+    if (write_subject(index))
         s_wrote = true;
     else
         s_failed = true;
@@ -280,7 +356,7 @@ void create_form(lv_obj_t *screen)
 }
 
 // ---- Pantalla principal: fichas de asignatura + rubros ----
-void main_action(EvalBasicRubricsAction action, const EvalRubric *rubrics, uint8_t count, void *)
+void main_action(EvalBasicRubricsAction action, EvalRubric *rubrics, uint8_t count, void *)
 {
     switch (action) {
     case EvalBasicRubricsAction::BACK: go_step(Step::HOME); break;
@@ -307,9 +383,24 @@ void main_action(EvalBasicRubricsAction action, const EvalRubric *rubrics, uint8
         memcpy(s_store->rubrics[s_subject][s_trimester], rubrics, sizeof(EvalRubric) * count);
         s_store->rubric_count[s_subject][s_trimester] = count;
         persist_subject(s_subject);
+        // La pantalla conserva su lista: recibe los ids nuevos para no pedir otros en el siguiente cambio.
+        for (uint8_t i = 0; i < count; ++i) rubrics[i].id = s_store->rubrics[s_subject][s_trimester][i].id;
         announce_saved();
         break;
     }
+}
+
+// Actividades ligadas a un rubro de la asignatura elegida (para avisar antes de borrarlo).
+uint16_t rubric_usage(uint16_t rubric_id, void *)
+{
+    if (rubric_id == 0 || s_subject >= s_store->subject_count || !activity_store::load()) return 0;
+    uint16_t count = 0;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const activity_store::Activity *activity = activity_store::slot(slot);
+        if (activity != nullptr && activity->subject_id == s_store->subjects[s_subject].id && activity->rubric_id == rubric_id)
+            ++count;
+    }
+    return count;
 }
 
 void create_main(lv_obj_t *screen)
@@ -320,6 +411,7 @@ void create_main(lv_obj_t *screen)
     EvalBasicRubricsInfo info = {items, s_store->subject_count, s_subject,
                                  any ? s_store->rubrics[s_subject][s_trimester] : nullptr,
                                  any ? s_store->rubric_count[s_subject][s_trimester] : static_cast<uint8_t>(0), s_trimester};
+    info.usage = rubric_usage;
     create_teacher_eval_basic_rubrics_screen(screen, info, {main_action, nullptr});
 }
 
@@ -359,6 +451,28 @@ const char *rubric_name(uint8_t subject, uint8_t trimester, uint8_t rubric)
 {
     if (rubric >= rubric_count(subject, trimester)) return nullptr;
     return s_store->rubrics[subject][trimester - 1][rubric].name;
+}
+
+bool rubric_position(uint8_t subject, uint16_t id, uint8_t &trimester, uint8_t &position)
+{
+    if (id == 0 || !ensure() || subject >= s_store->subject_count) return false;
+    for (uint8_t t = 0; t < EVAL_TRIMESTERS; ++t)
+        for (uint8_t i = 0; i < s_store->rubric_count[subject][t]; ++i)
+            if (s_store->rubrics[subject][t][i].id == id) {
+                trimester = static_cast<uint8_t>(t + 1);
+                position = static_cast<uint8_t>(i + 1);
+                return true;
+            }
+    return false;
+}
+
+uint16_t linkable_rubric_id(uint8_t subject, uint8_t trimester, uint8_t position)
+{
+    if (position == 0 || position > rubric_count(subject, trimester)) return 0;
+    const EvalRubric &rubric = s_store->rubrics[subject][trimester - 1][position - 1];
+    // Si el id aun no esta en la microSD se intenta guardar ahora.
+    if (s_loaded && !rubric_ids::linkable(rubric.id, s_store->subjects[subject].rubric_saved)) write_subject(subject);
+    return s_loaded && rubric_ids::linkable(rubric.id, s_store->subjects[subject].rubric_saved) ? rubric.id : 0;
 }
 
 uint8_t subject_icon(uint8_t index)

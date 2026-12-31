@@ -446,8 +446,14 @@ bool save_activity(const banco_ui::TeacherActivityWizardDraft &draft, void *)
     }
     activity.subject_id = teacher_evaluation::subject_id(draft.subject);
     activity.number = next_number_for(subject);
-    activity.trimester = draft.trimester;  // vinculo con el rubro (0 = sin vincular)
-    activity.rubric = draft.rubric;
+    if (draft.rubric != 0) {  // vinculo con el rubro (0 = sin vincular)
+        activity.rubric_id = teacher_evaluation::linkable_rubric_id(draft.subject, draft.trimester, draft.rubric);
+        if (activity.rubric_id == 0) {
+            teacher_host::note("No se guard\xC3\xB3: el rubro no est\xC3\xA1 en la microSD. Reintenta o elige Sin vincular");
+            return false;
+        }
+        activity.trimester = draft.trimester;
+    }
     const uint16_t number = activity.number;
     if (draft.name != nullptr && draft.name[0] != '\0')
         snprintf(activity.name, sizeof(activity.name), "%s %u \xC2\xB7 %s", subject, static_cast<unsigned>(number), draft.name);
@@ -522,19 +528,17 @@ void default_rubric(uint8_t subject, uint8_t *trimester, uint8_t *rubric, void *
     uint32_t newest = 0;
     for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
         const Activity *activity = activity_store::slot(slot);
-        if (activity == nullptr || activity->rubric == 0 || activity->id <= newest) continue;
+        if (activity == nullptr || activity->rubric_id == 0 || activity->id <= newest) continue;
         if (subject_index_of(*activity) != subject) continue;
-        if (activity->rubric > teacher_evaluation::rubric_count(subject, activity->trimester)) continue;
+        if (!teacher_evaluation::rubric_position(subject, activity->rubric_id, *trimester, *rubric)) continue;
         newest = activity->id;
-        *trimester = activity->trimester;
-        *rubric = activity->rubric;
     }
 }
 
-// Elegir un rubro en una actividad lo aplica a todas las de la asignatura que tenian el mismo vinculo
+// Elegir un rubro en una actividad lo aplica a todas las de la asignatura que tenian el mismo rubro
 // anterior o ninguno (corregir un error las mueve juntas; las de otro rubro no se tocan).
 // "Sin vincular" solo cambia la actividad abierta.
-void link_rubric(uint8_t trimester, uint8_t rubric)
+void link_rubric(uint8_t trimester, uint8_t position)
 {
     const int found = activity_store::find(s_activity);
     const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
@@ -544,20 +548,30 @@ void link_rubric(uint8_t trimester, uint8_t rubric)
         teacher_host::note("No se encontr\xC3\xB3 la asignatura de esta actividad");
         return;
     }
+    uint16_t rubric_id = 0;
+    if (position != 0) {
+        rubric_id = teacher_evaluation::linkable_rubric_id(static_cast<uint8_t>(subject), trimester, position);
+        if (rubric_id == 0) {
+            teacher_host::note("El rubro no est\xC3\xA1 guardado en la microSD: no se vincul\xC3\xB3");
+            return;
+        }
+    }
     const uint16_t subject_id = teacher_evaluation::subject_id(static_cast<uint8_t>(subject));
-    const uint8_t old_trimester = activity->trimester, old_rubric = activity->rubric;
-    if (!activity_store::set_link(static_cast<uint16_t>(found), subject_id, trimester, rubric)) {
+    const uint16_t old_rubric = activity->rubric_id;
+    if (!activity_store::set_link(static_cast<uint16_t>(found), subject_id, trimester, rubric_id)) {
         set_message("No se pudo guardar el v\xC3\xADnculo con el rubro.");
         return;
     }
-    if (rubric == 0) return;
+    if (rubric_id == 0) return;
     for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
         const Activity *other = activity_store::slot(slot);
         if (other == nullptr || slot == found || subject_index_of(*other) != subject) continue;
-        const bool unlinked = other->rubric == 0;
-        const bool same_as_before = old_rubric != 0 && other->rubric == old_rubric && other->trimester == old_trimester;
+        uint8_t other_trimester = 0, other_position = 0;  // un rubro borrado cuenta como sin rubro
+        const bool unlinked = !teacher_evaluation::rubric_position(static_cast<uint8_t>(subject), other->rubric_id,
+                                                                   other_trimester, other_position);
+        const bool same_as_before = old_rubric != 0 && other->rubric_id == old_rubric;
         if (!unlinked && !same_as_before) continue;
-        if (!activity_store::set_link(slot, subject_id, trimester, rubric)) {
+        if (!activity_store::set_link(slot, subject_id, trimester, rubric_id)) {
             set_message("Algunas actividades no se pudieron vincular.");
             return;
         }
@@ -781,8 +795,11 @@ bool create_detail(lv_obj_t *screen)
     s_detail_subject = subject_index_of(*activity);
     if (s_detail_subject >= 0) {
         info.rubric_source = &s_detail_source;
-        info.trimester = activity->trimester;
-        info.rubric = activity->rubric;
+        uint8_t trimester = 0, position = 0;
+        if (teacher_evaluation::rubric_position(static_cast<uint8_t>(s_detail_subject), activity->rubric_id, trimester, position)) {
+            info.trimester = trimester;
+            info.rubric = position;
+        }
     }
     info.page = s_page;
     info.message = s_message;

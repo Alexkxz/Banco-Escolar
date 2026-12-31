@@ -20,5 +20,9 @@ uint8_t subject_icon(uint8_t index);       // 0 = sin icono; 1..16 (ver evaluati
 uint8_t rubric_count(uint8_t subject, uint8_t trimester);
 const char *rubric_name(uint8_t subject, uint8_t trimester, uint8_t rubric);
 uint8_t subject_field(uint8_t index);      // primer campo formativo (1-based) o 0
+// Las actividades guardan el id del rubro; las pantallas trabajan con trimestre y posicion (1-based).
+bool rubric_position(uint8_t subject, uint16_t id, uint8_t &trimester, uint8_t &position);  // false: "Sin rubro"
+// Id para vincular una actividad; 0 si no existe o si no se ha podido guardar en la microSD.
+uint16_t linkable_rubric_id(uint8_t subject, uint8_t trimester, uint8_t position);
 
 }  // namespace teacher_evaluation

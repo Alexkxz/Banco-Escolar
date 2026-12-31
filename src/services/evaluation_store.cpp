@@ -18,6 +18,7 @@ using namespace banco_ui;
 constexpr const char *ROOT_DIR = "banco_escolar";
 constexpr const char *DIR = "banco_escolar/evaluacion";
 constexpr const char *INDEX_PATH = "banco_escolar/evaluacion/indice.json";
+constexpr size_t DOCUMENT_BYTES = 10240;  // 36 rubros con id
 
 void subject_path(uint16_t id, char *out, size_t size)
 {
@@ -65,6 +66,8 @@ uint8_t parse_rubrics(JsonArrayConst items, EvalRubric *rubrics)
         rubric.color = rubric_color < EVAL_COLOR_COUNT ? rubric_color : 0;
         rubric.scale = EvalScale::COUNT;
         rubric.kind = eval_kind_from_key(item["k"] | "");
+        const uint32_t id = item["id"] | 0UL;
+        rubric.id = id <= 65535UL ? static_cast<uint16_t>(id) : 0;
     }
     return count;
 }
@@ -82,6 +85,7 @@ bool parse_subject(const JsonDocument &document, EvalSubject &subject, EvalRubri
     const uint8_t color = document["color"] | 0;
     subject.color = color < EVAL_COLOR_COUNT ? color : 0;
     subject.icon = eval_icon_from_key(document["icono"] | "");
+    subject.rubric_next = document["sig_r"] | 0UL;
     for (JsonVariantConst field : document["campos"].as<JsonArrayConst>()) {
         if (subject.field_count >= EVAL_MAX_SUBJECT_FIELDS) break;
         const char *field_name = field | "";
@@ -141,7 +145,7 @@ LoadResult load(EvalSubject *subjects, EvalRubric (*rubrics)[TRIMESTERS][MAX_RUB
     if (!read_json(INDEX_PATH, index)) return LoadResult::UNAVAILABLE;
     next_id = index["sig"] | 1;
     if (next_id == 0) next_id = 1;
-    DynamicJsonDocument document(8192);
+    DynamicJsonDocument document(DOCUMENT_BYTES);
     for (JsonVariantConst entry : index["asig"].as<JsonArrayConst>()) {
         if (count >= MAX_SUBJECTS) break;
         const uint16_t id = entry | 0;
@@ -167,10 +171,11 @@ LoadResult load(EvalSubject *subjects, EvalRubric (*rubrics)[TRIMESTERS][MAX_RUB
 bool save_subject(const EvalSubject &subject, const EvalRubric (*rubrics)[MAX_RUBRICS], const uint8_t *rubric_count)
 {
     if (!available() || subject.id == 0) return false;
-    DynamicJsonDocument document(8192);
+    DynamicJsonDocument document(DOCUMENT_BYTES);
     document["v"] = 2;
     document["id"] = subject.id;
     document["nombre"] = subject.name;
+    document["sig_r"] = subject.rubric_next;
     document["color"] = subject.color;
     if (subject.icon != 0) document["icono"] = eval_icon_key(subject.icon);
     JsonArray fields = document.createNestedArray("campos");
@@ -183,6 +188,7 @@ bool save_subject(const EvalSubject &subject, const EvalRubric (*rubrics)[MAX_RU
         JsonArray items = trimesters.createNestedArray();
         for (uint8_t i = 0; i < rubric_count[t] && i < MAX_RUBRICS; ++i) {
             JsonObject item = items.createNestedObject();
+            item["id"] = rubrics[t][i].id;
             item["n"] = rubrics[t][i].name;
             item["p"] = rubrics[t][i].percent;
             item["c"] = rubrics[t][i].color;

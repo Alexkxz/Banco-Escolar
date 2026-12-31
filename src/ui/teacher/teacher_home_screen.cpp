@@ -36,7 +36,7 @@ struct MenuItem {
 
 // Page 1: daily work. Page 2: system. The order is a starting point to adjust on the board.
 const MenuItem PAGE_ONE[BUTTONS_PER_PAGE] = {
-    {"ACT", "Actividades", "Iniciar y revisar cobros", TeacherHomeAction::ACTIVITIES, COLOR_BLUE_PALE},
+    {"ACT", "Actividades", "Iniciar y revisar pagos", TeacherHomeAction::ACTIVITIES, COLOR_BLUE_PALE},
     {"ALU", "Alumnos", "Altas, claves y tarjetas", TeacherHomeAction::ACCOUNTS, COLOR_GREEN_PALE},
     {"A$", "Finanzas", "Saldos y movimientos", TeacherHomeAction::FINANCES, COLOR_GOLD_PALE},
     {nullptr, nullptr, nullptr, TeacherHomeAction::ACCOUNTS, COLOR_BLUE_PALE}, // hueco vacio

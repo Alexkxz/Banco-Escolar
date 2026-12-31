@@ -15,6 +15,7 @@ namespace {
 constexpr uint32_t MAGIC = 0x54434154;  // "TACT"
 constexpr uint16_t VERSION_1 = 1;       // 728 bytes, 40 alumnos fijos
 constexpr uint16_t VERSION_2 = 2;       // encabezado + alumnos + suma
+constexpr uint16_t VERSION_3 = 3;       // como v2, con id de rubro
 constexpr uint32_t MAX_PARTICIPANTS_FILE = 60000;  // cordura al leer un archivo
 
 // ---- Formato v2 en el archivo (little-endian) ----
@@ -35,11 +36,11 @@ struct FileHeader {
     uint8_t status;
     uint8_t field;
     uint8_t trimester;
-    uint8_t rubric;
-    uint8_t reserved;
+    uint16_t rubric_id;  // v2: posicion del rubro (1 byte) + 1 reservado
     char name[NAME_BYTES];
 };
 static_assert(sizeof(FileHeader) == 88, "activity file header layout");
+static_assert(offsetof(FileHeader, rubric_id) == 46, "rubric id keeps the v2 position");
 
 // ---- Formato v1 (solo lectura) ----
 struct V1Participant {
@@ -159,7 +160,7 @@ Activity *parse(const uint8_t *data, size_t size)
         return activity;
     }
 
-    if (version != VERSION_2 || size < sizeof(FileHeader) + 4) return nullptr;
+    if ((version != VERSION_2 && version != VERSION_3) || size < sizeof(FileHeader) + 4) return nullptr;
     FileHeader header;
     memcpy(&header, data, sizeof(header));
     if (header.header_bytes != sizeof(FileHeader) || header.count == 0 || header.count > MAX_PARTICIPANTS_FILE)
@@ -184,7 +185,7 @@ Activity *parse(const uint8_t *data, size_t size)
     activity->status = static_cast<Status>(header.status);
     activity->field = header.field;
     activity->trimester = header.trimester;
-    activity->rubric = header.rubric;
+    activity->rubric_id = version == VERSION_3 ? header.rubric_id : 0;  // v2 traia la posicion: no se convierte
     memcpy(activity->name, header.name, NAME_BYTES);
     const uint8_t *people = data + sizeof(FileHeader);
     for (uint32_t i = 0; i < header.count; ++i) {
@@ -206,7 +207,7 @@ void serialize(const Activity &activity, uint32_t person, const Participant *rep
     FileHeader header;
     memset(&header, 0, sizeof(header));
     header.magic = MAGIC;
-    header.version = VERSION_2;
+    header.version = VERSION_3;
     header.header_bytes = sizeof(FileHeader);
     header.id = activity.id;
     header.amount = activity.amount;
@@ -220,7 +221,7 @@ void serialize(const Activity &activity, uint32_t person, const Participant *rep
     header.status = static_cast<uint8_t>(activity.status);
     header.field = activity.field;
     header.trimester = activity.trimester;
-    header.rubric = activity.rubric;
+    header.rubric_id = activity.rubric_id;
     memcpy(header.name, activity.name, NAME_BYTES);
     header.name[NAME_BYTES - 1] = '\0';
     memcpy(out, &header, sizeof(header));
@@ -424,7 +425,7 @@ int create(const Activity &head, const uint16_t *student_ids, uint32_t count)
     activity->status = Status::ACTIVE;
     activity->field = head.field;
     activity->trimester = head.trimester;
-    activity->rubric = head.rubric;
+    activity->rubric_id = head.rubric_id;
     memcpy(activity->name, head.name, NAME_BYTES);
     activity->name[NAME_BYTES - 1] = '\0';
     for (uint32_t i = 0; i < count; ++i) {
@@ -471,18 +472,18 @@ bool set_status(uint16_t index, Status status, int64_t closed_at)
     return true;
 }
 
-bool set_link(uint16_t index, uint16_t subject_id, uint8_t trimester, uint8_t rubric)
+bool set_link(uint16_t index, uint16_t subject_id, uint8_t trimester, uint16_t rubric_id)
 {
     const Activity *stored = slot(index);
     if (stored == nullptr || trimester > 3 || !storage_manager.isReady()) return false;
     Activity changed = *stored;
     changed.subject_id = subject_id;
     changed.trimester = trimester;
-    changed.rubric = trimester == 0 ? 0 : rubric;
+    changed.rubric_id = trimester == 0 ? 0 : rubric_id;
     if (!write_file(index, changed, changed.count, nullptr)) return false;
     s_slots[index].activity->subject_id = changed.subject_id;
     s_slots[index].activity->trimester = changed.trimester;
-    s_slots[index].activity->rubric = changed.rubric;
+    s_slots[index].activity->rubric_id = changed.rubric_id;
     return true;
 }
 

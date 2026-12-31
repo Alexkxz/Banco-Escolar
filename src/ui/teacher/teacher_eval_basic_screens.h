@@ -55,11 +55,12 @@ struct EvalBasicRubricsInfo {
     const EvalRubric *rubrics;       // rubros de la elegida: solo nombre y porcentaje; se COPIA (maximo EVAL_MAX_RUBRICS)
     uint8_t count;
     uint8_t trimester = 0;           // trimestre mostrado (0..2); los rubros son los de ese trimestre
+    uint16_t (*usage)(uint16_t rubric_id, void *context) = nullptr;  // actividades ligadas (aviso al borrar)
 };
 
 struct EvalBasicRubricsActions {
     // CHANGED: `rubrics` y `count` = lista completa tras el cambio. SELECT_SUBJECT: `count` = indice de la ficha. SELECT_TRIMESTER: `count` = trimestre (0..2).
-    void (*action)(EvalBasicRubricsAction action, const EvalRubric *rubrics, uint8_t count, void *context);
+    void (*action)(EvalBasicRubricsAction action, EvalRubric *rubrics, uint8_t count, void *context);  // puede escribir los ids
     void *context;
 };
 

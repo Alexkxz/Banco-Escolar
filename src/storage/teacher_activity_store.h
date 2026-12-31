@@ -12,6 +12,8 @@
 //   - la lista de alumnos de la actividad es de tamano variable (16 bytes por alumno) y
 //     `student_id` es de 16 bits;
 //   - guarda la liga con Evaluacion: asignatura (id estable), numero, trimestre y rubro.
+// v3 (2026-12-31): guarda el id del rubro (16 bits) en vez de su posicion; mismo tamano. En un
+// archivo v2 la posicion no se convierte: se lee "Sin rubro".
 // Los archivos v1 (728 bytes, 40 alumnos fijos) se leen tal cual y se pasan a v2 la primera vez
 // que se guardan de nuevo; no hay una migracion masiva que pueda dejarlos a medias.
 namespace activity_store {
@@ -49,7 +51,7 @@ struct Activity {
     Status status;
     uint8_t field;      // campo formativo: numero 1-based de activity_fields (0: ninguno)
     uint8_t trimester;  // 1..3 (0: sin trimestre)
-    uint8_t rubric;     // posicion 1-based del rubro en esa asignatura y trimestre (0: sin rubro)
+    uint16_t rubric_id; // id fijo del rubro en su asignatura (0: sin rubro; si ya no existe, tambien)
     char name[NAME_BYTES];
     Participant *participants;  // `count` elementos
 };
@@ -70,8 +72,8 @@ int create(const Activity &head, const uint16_t *student_ids, uint32_t count);
 // Cambia la marca de un alumno. Si falla, la version guardada (y la de la cache) no cambia.
 bool set_mark(uint16_t index, uint32_t person, Mark mark, uint64_t movement_id);
 bool set_status(uint16_t index, Status status, int64_t closed_at);
-// Liga la actividad con una asignatura, trimestre (1..3, 0 = ninguno) y rubro (1-based, 0 = ninguno). No mueve dinero.
-bool set_link(uint16_t index, uint16_t subject_id, uint8_t trimester, uint8_t rubric);
+// Liga la actividad con una asignatura, trimestre (1..3, 0 = ninguno) e id de rubro (0 = ninguno). No mueve dinero.
+bool set_link(uint16_t index, uint16_t subject_id, uint8_t trimester, uint16_t rubric_id);
 // Deletes a closed activity without unconfirmed movements. Money movements stay in the
 // account histories.
 bool erase(uint16_t index);

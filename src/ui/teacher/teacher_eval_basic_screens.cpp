@@ -623,6 +623,7 @@ lv_coord_t g_chip_x = 0;       // desplazamiento de la lista de asignaturas, par
 
 struct RubricsState {
     EvalBasicRubricsActions actions{nullptr, nullptr};
+    uint16_t (*usage)(uint16_t rubric_id, void *context) = nullptr;
     uint8_t subject_count = 0;
     uint8_t selected = 0;
     EvalRubric list[EVAL_MAX_RUBRICS] = {};
@@ -1011,11 +1012,19 @@ void rub_delete_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<RubricsState *>(lv_event_get_user_data(event));
     if (s == nullptr || s->keyboard != nullptr) return;
+    static char warning[96];
+    const uint16_t used = s->usage != nullptr && s->edit_index >= 0 && s->edit_index < s->count
+                              ? s->usage(s->list[s->edit_index].id, s->actions.context) : 0;
+    if (used == 0)
+        snprintf(warning, sizeof(warning), "Se quitar\xC3\xA1 de la asignatura.");
+    else
+        snprintf(warning, sizeof(warning), "%u %s: quedar\xC3\xA1%s Sin rubro.", static_cast<unsigned>(used),
+                 used == 1 ? "actividad lo usa" : "actividades lo usan", used == 1 ? "" : "n");
     lv_obj_del(s->overlay);  // cierra el editor y abre la confirmacion
     s->overlay = nullptr;
     s->ed_name = s->ed_pct = s->ed_slider = s->ed_accept = s->ed_avail = s->ed_kind = s->kind_picker = nullptr;
     for (auto &w : s->ed_swatch) w = nullptr;
-    s->overlay = build_confirm(s->screen, "¿Eliminar este rubro?", "Se quitará de la asignatura.",
+    s->overlay = build_confirm(s->screen, "¿Eliminar este rubro?", warning,
                                "Sí, eliminar", rub_cancel_confirm_event, rub_delete_confirmed, s);
 }
 
@@ -1319,6 +1328,7 @@ lv_obj_t *create_teacher_eval_basic_rubrics_screen(lv_obj_t *screen, const EvalB
     s->screen = screen;
     s->subject_count = info.subjects == nullptr ? 0 : (info.subject_count > EVAL_MAX_SUBJECTS ? EVAL_MAX_SUBJECTS : info.subject_count);
     s->selected = info.selected < s->subject_count ? info.selected : 0;
+    s->usage = info.usage;
     s->count = info.rubrics == nullptr ? 0 : (info.count > EVAL_MAX_RUBRICS ? EVAL_MAX_RUBRICS : info.count);
     for (uint8_t i = 0; i < s->count; ++i) s->list[i] = info.rubrics[i];
     lv_obj_add_event_cb(screen, rub_free, LV_EVENT_DELETE, s);
