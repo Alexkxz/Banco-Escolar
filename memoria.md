@@ -68,9 +68,10 @@ Para cualquier chat o agente (Claude Code, Codex u otro). Léelo **antes de toca
 ## ÁREA 1 · Diseño (firmware real `src/main.cpp` + pantallas `src/ui/`; incluye la antigua ÁREA 2)
 
 **Estado (2027-01-02):** rediseño integrado. En la placa: ELF `ebccbdab7` (commit `33d6a97`). **Manda `docs/FUNCIONAMIENTO.md`.**
-**Terminado:** bloque 1 (id fijo de rubro), validado por el usuario; sin microSD el bloqueo de vínculo solo está probado por contrato. Respaldo previo y ELF `4c60d4192` (no lee `tact_*` v3) en `Documents/Banco-Escolar-respaldos/`.
+**Terminado:** bloque 1 (id fijo de rubro), validado en lo principal; sin microSD el bloqueo de vínculo solo está probado por contrato. Respaldo previo y ELF `4c60d4192` (no lee `tact_*` v3) en `Documents/Banco-Escolar-respaldos/`.
+**Falta confirmar (bloque 1):** historial intacto; asignaturas y rubros intactos tras cargar y tras reponer la microSD; aviso al borrar rubro con la cantidad; al borrarlo, las actividades de otros rubros no cambian.
 **Por validar (cargado antes):** actividades sin límite, menú «Alumnos» y alta/editar, inicio de 3 botones y «Transferir», rubro fijo por asignatura, eduKdata, teclado, iconos, trimestres.
-**Pendiente:** quitar `diagnostics/activity_purge.*` en la próxima carga; distorsión al encender (vista una vez, vigilar); editar actividades; `roster::MAX_STUDENTS = 40` (ÁREAS 3/6); clave al transferir desde el menú y bloqueo general por 3 claves (decidir); tearing aparte.
+**Pendiente:** quitar los comandos temporales (`diagnostics/activity_purge.*`) en la próxima carga de firmware; distorsión al encender (vista una vez, vigilar); editar actividades; `roster::MAX_STUDENTS = 40` (ÁREAS 3/6); clave al transferir desde el menú y bloqueo general por 3 claves (decidir); tearing aparte.
 **Orden (un bloque por chat):** 2) probar lo cargado; 3) «La hice», revisión, calificación y pago; 4) asistencia; 5) permisos; 6) padres; 7) reglas visuales y temas. Nada de 3 a 7 programado.
 **Decisiones del usuario:** lo validado no se cambia sin pedirlo; pantallas nuevas se proponen antes; sin límite de alumnos ni actividades; clave de 8 dígitos; «La hice» no paga, paga la revisión; calificación = valores / revisadas × 10; permisos solo se registran; editar actividad: nombre y tiempo siempre, monto y alumnos solo sin cobros.
 **Maqueta** (https://claude.ai/artifact/RQKNwarfefVgVzpXCqhfht): pantalla 6 «pago por toque» OBSOLETA; asistencia y lote 9 sin programar. El NFC lo desconectó el usuario; no es falla.
