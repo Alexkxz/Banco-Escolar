@@ -130,6 +130,9 @@ struct FormState {
     uint8_t sel_count = 0;
     uint8_t edit_number = 0;          // campo formativo que se esta editando (1-based)
     char edit_name[EVAL_NAME_BYTES] = {};
+    int32_t activities = -1;
+    uint16_t rubrics = 0;
+    void (*delete_report)(bool confirmed, int32_t activities, uint16_t rubrics, void *context) = nullptr;
 };
 
 void form_open_picker(FormState *s);
@@ -589,8 +592,9 @@ void form_delete_confirmed(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<FormState *>(lv_event_get_user_data(event));
-    if (s == nullptr || s->acted) return;
+    if (s == nullptr || s->acted || s->activities != 0) return;
     s->acted = true;
+    if (s->delete_report != nullptr) s->delete_report(true, s->activities, s->rubrics, s->actions.context);
     form_send(s, EvalBasicFormAction::DELETE_SUBJECT, false);
 }
 
@@ -599,9 +603,44 @@ void form_delete_event(lv_event_t *event)
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<FormState *>(lv_event_get_user_data(event));
     if (s == nullptr || s->overlay != nullptr) return;
-    s->overlay = build_confirm(s->screen, "¿Eliminar esta asignatura?",
-                               "Se perderán también sus rubros.", "Sí, eliminar",
-                               form_cancel_confirm, form_delete_confirmed, s);
+    static char text[160];
+    const long activities = static_cast<long>(s->activities);
+    const unsigned rubrics = s->rubrics;
+    if (activities < 0)
+        snprintf(text, sizeof(text), "No se pudo comprobar. No se puede borrar.");
+    else if (activities > 0)
+        snprintf(text, sizeof(text), "No se puede eliminar: tiene %ld %s y %u %s. Elimina primero sus actividades.",
+                 activities, activities == 1 ? "actividad" : "actividades", rubrics, rubrics == 1 ? "rubro" : "rubros");
+    else if (rubrics == 0)
+        snprintf(text, sizeof(text), "Sin actividades ni rubros.");
+    else if (rubrics == 1)
+        snprintf(text, sizeof(text), "Sin actividades. Se borrar\xC3\xA1 tambi\xC3\xA9n su rubro.");
+    else
+        snprintf(text, sizeof(text), "Sin actividades. Se borrar\xC3\xA1n tambi\xC3\xA9n sus %u rubros.", rubrics);
+
+    s->overlay = make_overlay(s->screen);
+    lv_obj_t *window = create_panel(s->overlay, 600, 290);
+    lv_obj_set_pos(window, 100, 95);
+    lv_obj_set_style_pad_all(window, 0, 0);
+    lv_obj_set_style_border_color(window, lv_color_hex(COLOR_RED), 0);
+    lv_obj_set_style_border_width(window, 2, 0);
+    lv_obj_t *heading = create_label(window, "\xC2\xBF" "Eliminar esta asignatura?", COLOR_TEXT);
+    lv_obj_set_style_text_font(heading, ui_title_font(), 0);
+    lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, 22);
+    lv_obj_t *count = create_label(window, text, activities == 0 ? COLOR_TEXT : COLOR_GOLD);
+    lv_obj_set_style_text_font(count, ui_title_font(), 0);
+    lv_obj_set_width(count, 540);
+    lv_obj_set_style_text_align(count, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(count, LV_ALIGN_TOP_MID, 0, 72);
+    const bool allowed = activities == 0;
+    lv_obj_t *cancel = add_button(window, allowed ? "Cancelar" : "Cerrar", allowed ? 40 : 180, 212, 240, 56,
+                                  COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    lv_obj_add_event_cb(cancel, form_cancel_confirm, LV_EVENT_CLICKED, s);
+    if (allowed) {
+        lv_obj_t *yes = add_button(window, "S\xC3\xAD, eliminar", 320, 212, 240, 56, RED_SOLID, RED_PRESSED);
+        lv_obj_add_event_cb(yes, form_delete_confirmed, LV_EVENT_CLICKED, s);
+    }
+    if (s->delete_report != nullptr) s->delete_report(false, s->activities, s->rubrics, s->actions.context);
 }
 
 void form_idle(void *context) { form_send(static_cast<FormState *>(context), EvalBasicFormAction::TIMEOUT, false); }
@@ -734,7 +773,7 @@ void rub_fill(RubricsState *s)
     if (s->page >= pages) s->page = static_cast<uint8_t>(pages - 1);
     if (s->count == 0) {
         lv_obj_t *empty = create_label(s->rows, s->subject_count == 0
-                                           ? "Aún no hay asignaturas. Toca + Asignatura para crear la primera."
+                                           ? "Aún no tienes asignaturas. Toca + Asignatura para agregar la primera."
                                            : "Esta asignatura aún no tiene rubros. Toca + Rubro.", COLOR_MUTED);
         lv_obj_set_width(empty, 500);
         lv_obj_set_pos(empty, 8, 12);
@@ -1267,6 +1306,9 @@ lv_obj_t *create_teacher_eval_basic_form_screen(lv_obj_t *screen, const EvalBasi
     s->color = info.color < EVAL_COLOR_COUNT ? info.color : 0;
     s->icon = info.icon <= EVAL_ICON_COUNT ? info.icon : 0;
     if (info.editing && info.name != nullptr) snprintf(s->name, sizeof(s->name), "%s", info.name);
+    s->activities = info.activities;
+    s->rubrics = info.rubrics;
+    s->delete_report = info.delete_report;
     s->fields = info.fields;
     s->field_count = info.fields == nullptr ? 0 : info.field_count;
     if (info.selected != nullptr) {
@@ -1796,6 +1838,26 @@ lv_obj_t *create_teacher_eval_hub_screen(lv_obj_t *screen, const EvalHubInfo &in
     lv_snprintf(detail, sizeof(detail), info.subject_count == 1 ? "%u asignatura" : "%u asignaturas",
                 static_cast<unsigned>(info.subject_count));
     hub_card(screen, s, 416, &art::icono_asignaturas, "Asignaturas", detail, 0x1D4ED8, EvalHubAction::OPEN_SUBJECTS);
+    add_back_button(screen, hub_back_event, s);
+    start_idle_guard_with_limit(screen, 196, 404, 350, hub_idle, s, CAPTURE_IDLE_LIMIT_MS, CAPTURE_IDLE_WARNING_MS);
+    return screen;
+}
+
+lv_obj_t *create_teacher_eval_blocked_screen(lv_obj_t *screen, const char *message, EvalHubActions actions)
+{
+    if (screen == nullptr) return nullptr;
+    style_screen(screen);
+    void *memory = lv_mem_alloc(sizeof(HubState));
+    if (memory == nullptr) return screen;
+    auto *s = new (memory) HubState();
+    s->actions = actions;
+    lv_obj_add_event_cb(screen, hub_free, LV_EVENT_DELETE, s);
+    create_page_heading(screen, "Evaluación");
+    lv_obj_t *text = create_label(screen, message, COLOR_GOLD);
+    lv_obj_set_style_text_font(text, ui_title_font(), 0);
+    lv_obj_set_width(text, 680);
+    lv_obj_set_style_text_align(text, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(text, LV_ALIGN_CENTER, 0, -10);
     add_back_button(screen, hub_back_event, s);
     start_idle_guard_with_limit(screen, 196, 404, 350, hub_idle, s, CAPTURE_IDLE_LIMIT_MS, CAPTURE_IDLE_WARNING_MS);
     return screen;

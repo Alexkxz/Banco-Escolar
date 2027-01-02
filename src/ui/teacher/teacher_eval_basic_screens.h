@@ -25,6 +25,9 @@ struct EvalBasicFormInfo {
     uint8_t field_count = 0;
     const uint8_t *selected = nullptr;
     uint8_t selected_count = 0;
+    int32_t activities = -1;  // actividades de la asignatura (al editar); -1: sin comprobar
+    uint16_t rubrics = 0;     // rubros de los tres trimestres
+    void (*delete_report)(bool confirmed, int32_t activities, uint16_t rubrics, void *context) = nullptr;
 };
 
 struct EvalBasicFormActions {
@@ -82,6 +85,8 @@ struct EvalHubActions {
 };
 
 lv_obj_t *create_teacher_eval_hub_screen(lv_obj_t *screen, const EvalHubInfo &info, EvalHubActions actions);
+// Evaluacion sin microSD o ilegible: solo `message` y "Regresar" (acciones BACK y TIMEOUT).
+lv_obj_t *create_teacher_eval_blocked_screen(lv_obj_t *screen, const char *message, EvalHubActions actions);
 
 // ---- 5) Campos formativos: lista con "+ Nuevo campo" y "Editar" (cambiar nombre o eliminar) en cada uno ----
 enum class EvalFieldsAction : uint8_t { BACK, TIMEOUT };

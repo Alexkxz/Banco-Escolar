@@ -2,13 +2,17 @@
 
 #include <lvgl.h>
 
+#include "../services/evaluation_rules.h"
+
 // Teacher "Evaluacion" (View::EVALUATION), version BASE: asignaturas y sus rubros (nombre y porcentaje).
-// Los datos se guardan en la microSD (services/evaluation_store.*); sin tarjeta viven solo en RAM y se pierden al reiniciar.
-// Empieza con una asignatura de ejemplo (Espanol: fluidez, dictado y comprension lectora). Llamar desde la tarea de LVGL.
+// Los datos viven en la microSD (services/evaluation_store.*): sin tarjeta, o si no se puede leer, no se
+// muestran ni se editan. Llamar desde la tarea de LVGL.
 namespace teacher_evaluation {
 
 void reset();                   // sesion nueva del maestro: vuelve a la lista de asignaturas
 void create(lv_obj_t *screen);  // dibuja el paso actual en `screen`
+void reload();                  // la siguiente consulta vuelve a leer la microSD
+evaluation_rules::View card_view();  // sin tarjeta / ilegible / sin asignaturas / con asignaturas
 
 // Lectura para otras pantallas (p. ej. "Nueva actividad"). Los punteros duran mientras viva la memoria de Evaluacion.
 uint8_t subject_count();

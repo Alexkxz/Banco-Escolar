@@ -366,8 +366,12 @@ void list_action(TeacherActivityListAction action, uint16_t index, void *)
         break;
     case TeacherActivityListAction::NEW_ACTIVITY: {
         int64_t now = 0;
+        teacher_evaluation::reload();  // las asignaturas salen de la tarjeta que esta puesta ahora
+        const evaluation_rules::View view = teacher_evaluation::card_view();
         if (s_data == nullptr || !activity_store::load()) {
             teacher_host::note("Almacenamiento no disponible. Reinicia el equipo");
+        } else if (!evaluation_rules::can_create_activity(view)) {
+            teacher_host::note(evaluation_rules::view_message(view));
         } else if (!clock_now(now)) {
             teacher_host::note("La hora no est\xC3\xA1 sincronizada: no se puede crear");
         } else if (!student_directory::ready() || student_directory::count() == 0) {
@@ -432,6 +436,10 @@ bool save_activity(const banco_ui::TeacherActivityWizardDraft &draft, void *)
     }
     if (!clock_now(now)) {
         teacher_host::note("No se guard\xC3\xB3: la hora no est\xC3\xA1 sincronizada");
+        return false;
+    }
+    if (!evaluation_rules::can_create_activity(teacher_evaluation::card_view())) {
+        teacher_host::note("No se guard\xC3\xB3: no se pueden leer tus asignaturas en la microSD");
         return false;
     }
     Activity activity = {};

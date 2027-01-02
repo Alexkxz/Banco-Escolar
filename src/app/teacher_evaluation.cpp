@@ -8,9 +8,11 @@
 #include <string.h>
 
 #include "../services/activity_fields.h"
+#include "../services/evaluation_rules.h"
 #include "../services/evaluation_store.h"
 #include "../services/rubric_ids.h"
 #include "../services/rubric_links.h"
+#include "../storage/sd_manager.h"
 #include "../storage/teacher_activity_store.h"
 #include "../ui/teacher/evaluation_model.h"
 #include "../ui/teacher/teacher_eval_basic_screens.h"
@@ -35,18 +37,12 @@ struct Store {
 
 Store *s_store = nullptr;  // PSRAM
 bool s_loaded = false;     // true: lo que hay en RAM coincide con la microSD y los cambios se guardan
-bool s_dirty = false;      // cambios hechos sin microSD: se guardan cuando la tarjeta este vacia (ver sync_with_card)
-bool s_unsaved = false;    // en esta accion hubo un cambio que no se pudo guardar por falta de microSD
+bool s_tried = false;      // ya se intento leer la tarjeta actual
 bool s_skip_warned = false;  // ya se aviso (una vez por encendido) de asignaturas ilegibles
-bool s_wrote = false;      // se guardo algo en esta accion
-bool s_failed = false;     // algo no se pudo guardar en esta accion
 Step s_step = Step::HOME;
 bool s_form_editing = false;
 uint8_t s_subject = 0;
 uint8_t s_trimester = 0;  // trimestre que se ve y edita (0..2); no se guarda
-
-void persist_subject(uint8_t index);
-void persist_index();
 
 void show_note(void *text) { teacher_host::note(static_cast<const char *>(text)); }
 // Para avisos que nacen mientras se arma la pantalla: aun no es la activa. `text` debe ser estatico.
@@ -110,6 +106,7 @@ bool normalize_ids(uint8_t index)
 
 bool write_subject(uint8_t index)
 {
+    if (!sd_manager.isReady()) return false;
     EvalSubject &subject = s_store->subjects[index];
     normalize_ids(index);
     if (!evaluation_store::save_subject(subject, s_store->rubrics[index], s_store->rubric_count[index])) return false;
@@ -118,48 +115,42 @@ bool write_subject(uint8_t index)
     return true;
 }
 
-// Escribe todo lo que hay en RAM en una microSD vacia. false si algo no se pudo escribir.
-bool flush_all()
+// ---- La microSD manda ----
+// Olvida lo leido: lo que se muestre despues sale otra vez de la tarjeta.
+void drop_card_data()
 {
-    for (uint8_t i = 0; i < s_store->subject_count; ++i)
-        if (!write_subject(i)) return false;
-    return evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id,
-                                        s_store->skipped_ids, s_store->skipped_count);
+    if (s_store != nullptr) memset(s_store, 0, sizeof(Store));
+    s_loaded = false;
+    s_tried = false;
 }
 
-void seed()
+// Confirma al momento una tarjeta retirada (el sondeo normal puede tardar unos segundos).
+void probe_card()
 {
-    memset(s_store, 0, sizeof(Store));
-    // Asignatura de ejemplo con los rubros que ya existen en "Modificar datos".
-    EvalSubject &subject = s_store->subjects[0];
-    snprintf(subject.name, sizeof(subject.name), "Espa\xC3\xB1" "ol");
-    subject.color = 0;
-    static const char *const NAMES[3] = {"Fluidez lectora", "Dictado", "Comprensi\xC3\xB3n lectora"};
-    for (uint8_t i = 0; i < 3; ++i) {
-        snprintf(s_store->rubrics[0][0][i].name, sizeof(s_store->rubrics[0][0][i].name), "%s", NAMES[i]);
-        s_store->rubrics[0][0][i].scale = EvalScale::COUNT;
-        s_store->rubrics[0][0][i].color = i;
-        s_store->rubrics[0][0][i].kind = static_cast<uint8_t>(i + 1);  // fluidez, dictado, comprension
-    }
-    s_store->rubric_count[0][0] = 3;
-    subject.id = 1;
-    s_store->next_id = 2;
-    s_store->subject_count = 1;
+    sd_manager.probeCard();
+    if (sd_manager.probeSuspect()) sd_manager.probeCard();
 }
 
-// Lee la microSD mientras no se haya leido. Si hubo cambios sin tarjeta (s_dirty):
-//  - tarjeta vacia: se guardan los cambios;
-//  - tarjeta con datos: manda la tarjeta (sobrescribirla perderia lo que ya tenia) y se avisa que los cambios
-//    hechos sin tarjeta se descartaron.
+// Lee la tarjeta una vez por insercion (o al entrar). Nunca escribe sobre archivos que no pudo leer.
 void sync_with_card()
 {
-    if (s_loaded || s_store == nullptr || !evaluation_store::available()) return;
-    if (!activity_store::load()) return;  // los ids de rubro nuevos deben superar a los que usan las actividades
+    if (s_store == nullptr) return;
+    if (!sd_manager.isReady()) {
+        if (s_loaded || s_tried) drop_card_data();
+        return;
+    }
+    if (s_tried) return;
+    probe_card();
+    if (!sd_manager.isReady() || !evaluation_store::available()) return;
+    if (!activity_store::load()) return;  // los ids nuevos deben superar a los que usan las actividades
     Store *loaded = static_cast<Store *>(heap_caps_calloc(1, sizeof(Store), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (loaded == nullptr) return;
+    s_tried = true;
+    memset(s_store, 0, sizeof(Store));
     switch (evaluation_store::load(loaded->subjects, loaded->rubrics, loaded->rubric_count, loaded->subject_count,
                                    loaded->next_id, loaded->skipped_ids, &loaded->skipped_count)) {
     case evaluation_store::LoadResult::LOADED:
+        if (loaded->subject_count == 0 && loaded->skipped_count != 0) break;  // ninguna legible
         memcpy(s_store, loaded, sizeof(Store));
         s_loaded = true;
         for (uint8_t i = 0; i < s_store->subject_count; ++i) {
@@ -168,28 +159,14 @@ void sync_with_card()
             else if (!write_subject(i))
                 note_later("No se pudieron guardar los rubros en la microSD");
         }
-        if (s_dirty) {
-            s_dirty = false;
-            note_later("Se carg\xC3\xB3 la microSD: se descartaron los cambios hechos sin tarjeta");
-        } else if (s_store->skipped_count > 0 && !s_skip_warned) {
+        if (s_store->skipped_count > 0 && !s_skip_warned) {
             s_skip_warned = true;
             note_later("Una asignatura no se pudo leer en la microSD. Se conserva sin cambios");
         }
         break;
     case evaluation_store::LoadResult::EMPTY:
-        if (s_dirty) {  // primera vez con esta tarjeta y hay cambios hechos sin ella: se guardan
-            if (flush_all()) {
-                s_loaded = true;
-                s_dirty = false;
-                note_later("Cambios guardados en la microSD");
-            } else {
-                note_later("No se pudo guardar en la microSD");
-            }
-            break;
-        }
-        s_loaded = true;  // primera vez con esta tarjeta: se guarda la asignatura de ejemplo
-        for (uint8_t i = 0; i < s_store->subject_count; ++i) persist_subject(i);
-        persist_index();
+        s_store->next_id = 1;
+        s_loaded = true;
         break;
     case evaluation_store::LoadResult::UNAVAILABLE: break;
     }
@@ -201,49 +178,94 @@ bool ensure()
     if (s_store == nullptr) {
         s_store = static_cast<Store *>(heap_caps_calloc(1, sizeof(Store), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
         if (s_store == nullptr) return false;
-        seed();
     }
     sync_with_card();
     return true;
 }
 
-void warn_unsaved()
+evaluation_rules::View current_view()
 {
-    s_dirty = true;
-    s_unsaved = true;  // se avisa en announce_saved(), una vez por accion y con la pantalla ya dibujada
+    const bool memory = ensure();
+    return evaluation_rules::view_for(sd_manager.isReady(), memory && s_loaded, memory ? s_store->subject_count : 0,
+                                      memory ? s_store->skipped_count : 0);
 }
 
-void persist_subject(uint8_t index)
+bool persist_subject(uint8_t index)
 {
-    if (!s_loaded) { warn_unsaved(); return; }
-    if (index >= s_store->subject_count) return;
-    if (write_subject(index))
-        s_wrote = true;
-    else
-        s_failed = true;
+    return s_loaded && index < s_store->subject_count && write_subject(index);
 }
 
-void persist_index()
+bool persist_index()
 {
-    if (!s_loaded) { warn_unsaved(); return; }
-    if (evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id, s_store->skipped_ids,
-                                     s_store->skipped_count))
-        s_wrote = true;
-    else
-        s_failed = true;
+    return s_loaded && evaluation_store::save_index(s_store->subjects, s_store->subject_count, s_store->next_id,
+                                                    s_store->skipped_ids, s_store->skipped_count);
 }
 
-// Avisa el resultado de lo guardado en esta accion (llamar DESPUES de redibujar, para que el aviso quede en la pantalla nueva).
-void announce_saved()
-{
-    if (s_unsaved) teacher_host::note("Sin microSD: cambios sin guardar");
-    else if (s_failed) teacher_host::note("No se pudo guardar en la microSD");
-    else if (s_wrote) teacher_host::note("Cambios guardados en la microSD");
-    s_wrote = s_failed = s_unsaved = false;
-}
+void announce_saved() { teacher_host::note("Cambios guardados en la microSD"); }
 
 void redraw() { teacher_host::go(teacher_host::View::EVALUATION); }
 void go_step(Step step) { s_step = step; redraw(); }
+
+// ---- Cambio que no se pudo guardar ----
+// No queda en pantalla como guardado: se vuelve a leer la tarjeta y se redibuja despues de que
+// termine el evento actual.
+void after_failed_save(void *)
+{
+    redraw();
+    teacher_host::note("No se guard\xC3\xB3");
+}
+
+void fail_save()
+{
+    s_loaded = false;
+    s_tried = false;
+    lv_async_call(after_failed_save, nullptr);
+}
+
+// ---- Id de asignatura ----
+uint16_t used_subject_max()
+{
+    uint16_t highest = 0;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const activity_store::Activity *activity = activity_store::slot(slot);
+        if (activity != nullptr && activity->subject_id > highest) highest = activity->subject_id;
+    }
+    return highest;
+}
+
+// Actividades de la asignatura que se esta editando (las viejas sin id, por su nombre). -1: no se pudo contar.
+int32_t subject_usage()
+{
+    if (s_subject >= s_store->subject_count || !s_loaded || !sd_manager.isReady() || !activity_store::load() ||
+        activity_store::damaged_count() > 0)
+        return -1;
+    const EvalSubject &subject = s_store->subjects[s_subject];
+    const size_t length = strlen(subject.name);
+    int32_t count = 0;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const activity_store::Activity *activity = activity_store::slot(slot);
+        if (activity == nullptr) continue;
+        if (activity->subject_id == subject.id ||
+            (activity->subject_id == 0 && strncmp(activity->name, subject.name, length) == 0 && activity->name[length] == ' '))
+            ++count;
+    }
+    return count;
+}
+
+uint16_t subject_rubrics()
+{
+    uint16_t total = 0;
+    for (uint8_t t = 0; s_subject < s_store->subject_count && t < EVAL_TRIMESTERS; ++t)
+        total = static_cast<uint16_t>(total + s_store->rubric_count[s_subject][t]);
+    return total;
+}
+
+void subject_delete_report(bool confirmed, int32_t activities, uint16_t rubrics, void *)
+{
+    Serial.printf("[Asignatura] borrar: %s id=%u actividades=%ld rubros=%u\n", confirmed ? "confirmado" : "ventana abierta",
+                  static_cast<unsigned>(s_subject < s_store->subject_count ? s_store->subjects[s_subject].id : 0),
+                  static_cast<long>(activities), static_cast<unsigned>(rubrics));
+}
 
 // ---- Formulario ----
 void store_fields(EvalSubject &subject, const uint8_t *fields, uint8_t count)
@@ -266,10 +288,14 @@ void form_action(EvalBasicFormAction action, const char *name, uint8_t color, ui
             s_store->subjects[s_subject].color = color;
             s_store->subjects[s_subject].icon = icon;
             store_fields(s_store->subjects[s_subject], fields, field_count);
-            persist_subject(s_subject);
+            if (!persist_subject(s_subject)) { s_step = Step::MAIN; fail_save(); break; }
             go_step(Step::MAIN);
             announce_saved();
         } else if (s_store->subject_count < EVAL_MAX_SUBJECTS) {
+            // Primero el indice (sin la nueva): asi nunca queda un archivo de asignatura sin indice.
+            if (!activity_store::load() || !persist_index()) { s_step = Step::MAIN; fail_save(); break; }
+            const uint32_t id = evaluation_rules::next_subject_id(s_store->next_id, id_mark(0), used_subject_max());
+            if (id >= 65535U) { teacher_host::note("No quedan n\xC3\xBAmeros de asignatura"); break; }
             EvalSubject &subject = s_store->subjects[s_store->subject_count];
             memset(&subject, 0, sizeof(subject));
             snprintf(subject.name, sizeof(subject.name), "%s", name);
@@ -278,32 +304,41 @@ void form_action(EvalBasicFormAction action, const char *name, uint8_t color, ui
             store_fields(subject, fields, field_count);
             memset(s_store->rubrics[s_store->subject_count], 0, sizeof(s_store->rubrics[0]));
             memset(s_store->rubric_count[s_store->subject_count], 0, sizeof(s_store->rubric_count[0]));
-            subject.id = s_store->next_id++;
-            s_subject = s_store->subject_count++;
-            persist_subject(s_subject);
-            persist_index();
+            subject.id = static_cast<uint16_t>(id);
+            s_store->next_id = static_cast<uint16_t>(id + 1U);
+            const uint8_t added = s_store->subject_count++;
+            if (!persist_subject(added) || !persist_index()) { s_step = Step::MAIN; fail_save(); break; }
+            remember_id_mark(0, id + 1U);  // clave "s0": siguiente id de asignatura
+            s_subject = added;
             go_step(Step::MAIN);  // la nueva asignatura queda elegida para agregarle rubros
             announce_saved();
         }
         break;
-    case EvalBasicFormAction::DELETE_SUBJECT:
-        if (s_form_editing && s_subject < s_store->subject_count) {
-            const uint16_t removed_id = s_store->subjects[s_subject].id;
-            for (uint8_t i = s_subject; i + 1 < s_store->subject_count; ++i) {
-                s_store->subjects[i] = s_store->subjects[i + 1];
-                memcpy(s_store->rubrics[i], s_store->rubrics[i + 1], sizeof(s_store->rubrics[0]));
-                memcpy(s_store->rubric_count[i], s_store->rubric_count[i + 1], sizeof(s_store->rubric_count[0]));
-            }
-            --s_store->subject_count;
-            memset(&s_store->subjects[s_store->subject_count], 0, sizeof(EvalSubject));
-            memset(s_store->rubrics[s_store->subject_count], 0, sizeof(s_store->rubrics[0]));
-            memset(s_store->rubric_count[s_store->subject_count], 0, sizeof(s_store->rubric_count[0]));
-            persist_index();  // primero el indice sin la asignatura; luego su archivo
-            if (s_loaded && !evaluation_store::erase_subject(removed_id)) s_failed = true;
+    case EvalBasicFormAction::DELETE_SUBJECT: {
+        if (!s_form_editing || s_subject >= s_store->subject_count) break;
+        const int32_t activities = subject_usage();  // se vuelve a contar al confirmar
+        if (!evaluation_rules::can_delete_subject(activities)) {
+            go_step(Step::MAIN);
+            teacher_host::note("No se elimin\xC3\xB3 la asignatura");
+            break;
         }
-        go_step(Step::MAIN);
+        const uint16_t removed_id = s_store->subjects[s_subject].id;
+        for (uint8_t i = s_subject; i + 1 < s_store->subject_count; ++i) {
+            s_store->subjects[i] = s_store->subjects[i + 1];
+            memcpy(s_store->rubrics[i], s_store->rubrics[i + 1], sizeof(s_store->rubrics[0]));
+            memcpy(s_store->rubric_count[i], s_store->rubric_count[i + 1], sizeof(s_store->rubric_count[0]));
+        }
+        --s_store->subject_count;
+        memset(&s_store->subjects[s_store->subject_count], 0, sizeof(EvalSubject));
+        memset(s_store->rubrics[s_store->subject_count], 0, sizeof(s_store->rubrics[0]));
+        memset(s_store->rubric_count[s_store->subject_count], 0, sizeof(s_store->rubric_count[0]));
+        s_step = Step::MAIN;
+        if (!persist_index()) { fail_save(); break; }  // primero el indice sin la asignatura; luego su archivo
+        evaluation_store::erase_subject(removed_id);
+        redraw();
         announce_saved();
         break;
+    }
     }
 }
 
@@ -312,15 +347,17 @@ void form_action(EvalBasicFormAction action, const char *name, uint8_t color, ui
 void fields_changed(void *)
 {
     if (s_store == nullptr) return;
+    bool saved = s_loaded;
     for (uint8_t i = 0; i < s_store->subject_count; ++i) {
         EvalSubject &subject = s_store->subjects[i];
         uint8_t kept = 0;
         for (uint8_t j = 0; j < subject.field_count; ++j)
             if (activity_fields::is_active(subject.fields[j])) subject.fields[kept++] = subject.fields[j];
         subject.field_count = kept;
-        persist_subject(i);
+        saved = persist_subject(i) && saved;
     }
-    announce_saved();
+    if (saved) announce_saved();
+    else fail_save();
 }
 
 // ---- Inicio: campos formativos (izquierda) y asignaturas (derecha) ----
@@ -353,6 +390,9 @@ void create_form(lv_obj_t *screen)
     if (editing) {
         info.selected = s_store->subjects[s_subject].fields;
         info.selected_count = s_store->subjects[s_subject].field_count;
+        info.activities = subject_usage();
+        info.rubrics = subject_rubrics();
+        info.delete_report = subject_delete_report;
     }
     create_teacher_eval_basic_form_screen(screen, info, {form_action, nullptr, fields_changed});
 }
@@ -420,17 +460,16 @@ void main_action(EvalBasicRubricsAction action, EvalRubric *rubrics, uint8_t cou
         memset(s_store->rubrics[s_subject][s_trimester], 0, sizeof(s_store->rubrics[0][0]));
         memcpy(s_store->rubrics[s_subject][s_trimester], rubrics, sizeof(EvalRubric) * count);
         s_store->rubric_count[s_subject][s_trimester] = count;
-        persist_subject(s_subject);
+        if (!persist_subject(s_subject)) { fail_save(); break; }
         // La pantalla conserva su lista: recibe los ids nuevos para no pedir otros en el siguiente cambio.
         for (uint8_t i = 0; i < count; ++i) rubrics[i].id = s_store->rubrics[s_subject][s_trimester][i].id;
-        if (removed && s_wrote && !s_failed && !s_unsaved) {
+        if (removed) {
             static char message[96];
             if (orphaned == 0)
                 snprintf(message, sizeof(message), "Rubro eliminado: ninguna actividad lo usaba");
             else
                 snprintf(message, sizeof(message), "Rubro eliminado: %ld %s Sin rubro", static_cast<long>(orphaned),
                          orphaned == 1 ? "actividad qued\xC3\xB3" : "actividades quedaron");
-            s_wrote = false;
             teacher_host::note(message);
         } else {
             announce_saved();
@@ -438,6 +477,52 @@ void main_action(EvalBasicRubricsAction action, EvalRubric *rubrics, uint8_t cou
         break;
     }
     }
+}
+
+// ---- Sin tarjeta o archivos ilegibles: solo el aviso y "Regresar" ----
+void blocked_action(EvalHubAction action, void *)
+{
+    if (action == EvalHubAction::TIMEOUT) teacher_host::exit_session();
+    else teacher_host::go(teacher_host::View::HOME);
+}
+
+// Mientras Evaluacion esta abierta, sigue a la tarjeta: retirada o repuesta se redibuja.
+lv_timer_t *s_watch = nullptr;
+lv_obj_t *s_watch_screen = nullptr;
+evaluation_rules::View s_drawn = evaluation_rules::View::NO_CARD;
+
+void stop_watch()
+{
+    if (s_watch != nullptr) lv_timer_del(s_watch);
+    s_watch = nullptr;
+    s_watch_screen = nullptr;
+}
+
+void watch_tick(lv_timer_t *)
+{
+    if (lv_scr_act() != s_watch_screen) { stop_watch(); return; }
+    const evaluation_rules::View now = current_view();
+    // Pasar de "sin asignaturas" a tenerlas lo hace la propia pantalla al guardar.
+    if (evaluation_rules::can_edit(now) == evaluation_rules::can_edit(s_drawn) &&
+        (evaluation_rules::can_edit(now) || now == s_drawn))
+        return;
+    stop_watch();
+    s_step = Step::HOME;
+    redraw();
+}
+
+void watch_deleted(lv_event_t *event)
+{
+    if (lv_event_get_code(event) == LV_EVENT_DELETE && lv_event_get_target(event) == s_watch_screen) stop_watch();
+}
+
+void start_watch(lv_obj_t *screen, evaluation_rules::View view)
+{
+    stop_watch();
+    s_drawn = view;
+    s_watch_screen = screen;
+    lv_obj_add_event_cb(screen, watch_deleted, LV_EVENT_DELETE, nullptr);
+    s_watch = lv_timer_create(watch_tick, 1000, nullptr);
 }
 
 void create_main(lv_obj_t *screen)
@@ -460,6 +545,15 @@ void reset()
     s_step = Step::HOME;
     s_form_editing = false;
     s_subject = 0;
+    reload();
+}
+
+void reload() { s_tried = false; s_loaded = false; }
+
+evaluation_rules::View card_view()
+{
+    if (sd_manager.isReady()) probe_card();
+    return current_view();
 }
 
 uint8_t subject_count() { return ensure() ? s_store->subject_count : 0; }
@@ -530,6 +624,13 @@ void create(lv_obj_t *screen)
     if (!ensure()) {
         teacher_host::note("No hay memoria para Evaluaci\xC3\xB3n");
         teacher_host::go(teacher_host::View::HOME);
+        return;
+    }
+    const evaluation_rules::View view = current_view();
+    start_watch(screen, view);
+    if (!evaluation_rules::can_edit(view)) {
+        s_step = Step::HOME;
+        create_teacher_eval_blocked_screen(screen, evaluation_rules::view_message(view), {blocked_action, nullptr});
         return;
     }
     if (s_subject >= s_store->subject_count) s_subject = 0;

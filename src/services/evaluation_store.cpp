@@ -139,10 +139,19 @@ LoadResult load(EvalSubject *subjects, EvalRubric (*rubrics)[TRIMESTERS][MAX_RUB
     if (!available()) return LoadResult::UNAVAILABLE;
     bool exists = false;
     if (!sd_manager.fileExists(INDEX_PATH, exists).ok()) return LoadResult::UNAVAILABLE;
-    if (!exists) return LoadResult::EMPTY;
+    if (!exists) {
+        // Sin indice pero con asignaturas: no es una tarjeta vacia; no se debe crear un indice encima.
+        std::vector<SdFileInfo> entries;
+        const SdFileResult listed = sd_manager.listDirectory(DIR, entries);
+        if (!listed.ok() && listed.error != SdFileError::NOT_FOUND) return LoadResult::UNAVAILABLE;
+        for (const SdFileInfo &entry : entries)
+            if (!entry.is_directory && strncmp(entry.name.c_str(), "asig_", 5) == 0) return LoadResult::UNAVAILABLE;
+        return LoadResult::EMPTY;
+    }
 
     DynamicJsonDocument index(2048);
     if (!read_json(INDEX_PATH, index)) return LoadResult::UNAVAILABLE;
+    if (!index["asig"].is<JsonArrayConst>()) return LoadResult::UNAVAILABLE;
     next_id = index["sig"] | 1;
     if (next_id == 0) next_id = 1;
     DynamicJsonDocument document(DOCUMENT_BYTES);

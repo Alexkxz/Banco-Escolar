@@ -32,6 +32,12 @@ Reglas del usuario (2026-12-31). Describen lo que **debe** hacer; no indican qu�
 - Ya no hay actividades de cobro: se quita esa opción.
 - Las actividades actuales son de prueba: se eliminarán todas y cada asignatura empieza en la número 1.
 
+## Asignaturas y microSD
+- Las asignaturas y sus rubros viven en la microSD. Sin tarjeta no se ven ni se editan, y no se crean actividades.
+- Con la tarjeta retirada y el equipo ya encendido, se siguen abriendo actividades, pagando y consultando saldos.
+- Si un cambio no se puede guardar, se avisa «No se guardó» y se vuelve a lo que hay en la tarjeta.
+- Una asignatura solo se borra si no tiene actividades (activas, terminadas ni canceladas).
+
 ## Asistencia
 
 - Solo entrada. «A tiempo» y «retardo» configurables; después de la tolerancia sigue siendo retardo.

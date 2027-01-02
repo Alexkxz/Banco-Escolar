@@ -564,3 +564,4 @@ Texto original completo de las secciones resumidas en `memoria.md`, tal cual (so
 - 2026-12-31 Área 1: bloque 1 cargado (33d6a97, ELF ebccbdab7), 3 actividades de prueba borradas; validado por el usuario el 2027-01-02 (distorsión al encender vista una vez).
 - 2027-01-02 Área 1: memoria resumida; salió el detalle del borrado de pruebas (3 actividades, ACT COUNT = 0, siguiente id 9) y de la validación del bloque 1.
 - 2027-01-02 Área 1: aviso al borrar rubro y «Solo esta/Todas» (76c60fd, ELF f20015acf); pruebas 1–11 validadas, 12 cerrada; ACT/DUMP quitados.
+- 2027-01-02 Área 1: borrar asignatura solo sin actividades y Evaluación bloqueada sin microSD o ilegible; compilado, SIN CARGAR.

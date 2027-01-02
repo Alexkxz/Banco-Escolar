@@ -19,7 +19,7 @@ constexpr uint8_t TRIMESTERS = banco_ui::EVAL_TRIMESTERS;
 
 enum class LoadResult : uint8_t {
     LOADED,       // se leyo de la microSD
-    EMPTY,        // la microSD esta lista pero aun no hay datos: el llamador puede sembrar y guardar
+    EMPTY,        // la microSD esta lista y no tiene datos de Evaluacion
     UNAVAILABLE,  // sin microSD o error de lectura: NO guardar nada encima
 };
 
