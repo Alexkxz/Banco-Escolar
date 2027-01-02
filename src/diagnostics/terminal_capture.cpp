@@ -29,7 +29,6 @@
 #include "../storage/backup_manager.h"
 #include "../storage/history_mirror.h"
 #include "diag_capture_protocol.h"
-#include "activity_purge.h"
 
 
 namespace {
@@ -575,7 +574,6 @@ void parse_line(const char *line)
         esp_restart();
     }
 
-    if (activity_purge_command(line)) return;
     if (strcmp(line, "BACKUP NOW") == 0) { backup_run_now(true); return; }
     if (strcmp(line, "BACKUP LIST") == 0) { backup_list(); return; }
     if (strcmp(line, "BACKUP CONFIG") == 0) { backup_config_now(true); return; }

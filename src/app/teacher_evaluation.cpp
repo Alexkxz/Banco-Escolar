@@ -1,5 +1,6 @@
 #include "teacher_evaluation.h"
 
+#include <Arduino.h>
 #include <Preferences.h>
 #include <esp_heap_caps.h>
 #include <lvgl.h>
@@ -9,6 +10,7 @@
 #include "../services/activity_fields.h"
 #include "../services/evaluation_store.h"
 #include "../services/rubric_ids.h"
+#include "../services/rubric_links.h"
 #include "../storage/teacher_activity_store.h"
 #include "../ui/teacher/evaluation_model.h"
 #include "../ui/teacher/teacher_eval_basic_screens.h"
@@ -355,6 +357,30 @@ void create_form(lv_obj_t *screen)
     create_teacher_eval_basic_form_screen(screen, info, {form_action, nullptr, fields_changed});
 }
 
+// Actividades ligadas a un rubro de la asignatura elegida. -1: no se pudo comprobar (sin microSD, sin
+// almacen o con archivos de actividad ilegibles); entonces no se permite borrar.
+int32_t rubric_usage(uint16_t rubric_id, void *)
+{
+    if (s_subject >= s_store->subject_count || !s_loaded || !activity_store::load() ||
+        activity_store::damaged_count() > 0)
+        return -1;
+    int32_t count = 0;
+    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
+        const activity_store::Activity *activity = activity_store::slot(slot);
+        if (activity != nullptr && rubric_links::uses(activity->subject_id, activity->rubric_id,
+                                                      s_store->subjects[s_subject].id, rubric_id))
+            ++count;
+    }
+    return count;
+}
+
+// Registro serie del borrado (sin nombres): distingue si la ventana se abrio y si se confirmo.
+void rubric_delete_report(uint16_t rubric_id, int32_t used, bool confirmed, void *)
+{
+    Serial.printf("[Rubro] borrar: %s id=%u actividades=%ld\n", confirmed ? "confirmado" : "ventana abierta",
+                  static_cast<unsigned>(rubric_id), static_cast<long>(used));
+}
+
 // ---- Pantalla principal: fichas de asignatura + rubros ----
 void main_action(EvalBasicRubricsAction action, EvalRubric *rubrics, uint8_t count, void *)
 {
@@ -377,30 +403,41 @@ void main_action(EvalBasicRubricsAction action, EvalRubric *rubrics, uint8_t cou
     case EvalBasicRubricsAction::SELECT_SUBJECT:  // `count` trae el indice de la ficha
         if (count < s_store->subject_count) { s_subject = count; redraw(); }
         break;
-    case EvalBasicRubricsAction::CHANGED:  // se guarda en RAM al aceptar cada cambio (sin redibujar)
+    case EvalBasicRubricsAction::CHANGED: {  // se guarda en RAM al aceptar cada cambio (sin redibujar)
         if (rubrics == nullptr || s_subject >= s_store->subject_count || count > EVAL_MAX_RUBRICS) break;
+        // Rubro borrado: cuantas actividades lo usaban (antes de sustituir la lista).
+        uint16_t kept[EVAL_MAX_RUBRICS] = {};
+        for (uint8_t i = 0; i < count; ++i) kept[i] = rubrics[i].id;
+        bool removed = false;
+        int32_t orphaned = 0;
+        for (uint8_t i = 0; i < s_store->rubric_count[s_subject][s_trimester]; ++i) {
+            const uint16_t id = s_store->rubrics[s_subject][s_trimester][i].id;
+            if (count >= s_store->rubric_count[s_subject][s_trimester] || rubric_links::listed(kept, count, id)) continue;
+            removed = true;
+            const int32_t used = rubric_usage(id, nullptr);
+            if (used > 0) orphaned += used;
+        }
         memset(s_store->rubrics[s_subject][s_trimester], 0, sizeof(s_store->rubrics[0][0]));
         memcpy(s_store->rubrics[s_subject][s_trimester], rubrics, sizeof(EvalRubric) * count);
         s_store->rubric_count[s_subject][s_trimester] = count;
         persist_subject(s_subject);
         // La pantalla conserva su lista: recibe los ids nuevos para no pedir otros en el siguiente cambio.
         for (uint8_t i = 0; i < count; ++i) rubrics[i].id = s_store->rubrics[s_subject][s_trimester][i].id;
-        announce_saved();
+        if (removed && s_wrote && !s_failed && !s_unsaved) {
+            static char message[96];
+            if (orphaned == 0)
+                snprintf(message, sizeof(message), "Rubro eliminado: ninguna actividad lo usaba");
+            else
+                snprintf(message, sizeof(message), "Rubro eliminado: %ld %s Sin rubro", static_cast<long>(orphaned),
+                         orphaned == 1 ? "actividad qued\xC3\xB3" : "actividades quedaron");
+            s_wrote = false;
+            teacher_host::note(message);
+        } else {
+            announce_saved();
+        }
         break;
     }
-}
-
-// Actividades ligadas a un rubro de la asignatura elegida (para avisar antes de borrarlo).
-uint16_t rubric_usage(uint16_t rubric_id, void *)
-{
-    if (rubric_id == 0 || s_subject >= s_store->subject_count || !activity_store::load()) return 0;
-    uint16_t count = 0;
-    for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
-        const activity_store::Activity *activity = activity_store::slot(slot);
-        if (activity != nullptr && activity->subject_id == s_store->subjects[s_subject].id && activity->rubric_id == rubric_id)
-            ++count;
     }
-    return count;
 }
 
 void create_main(lv_obj_t *screen)
@@ -412,6 +449,7 @@ void create_main(lv_obj_t *screen)
                                  any ? s_store->rubrics[s_subject][s_trimester] : nullptr,
                                  any ? s_store->rubric_count[s_subject][s_trimester] : static_cast<uint8_t>(0), s_trimester};
     info.usage = rubric_usage;
+    info.delete_report = rubric_delete_report;
     create_teacher_eval_basic_rubrics_screen(screen, info, {main_action, nullptr});
 }
 

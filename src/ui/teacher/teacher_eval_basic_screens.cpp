@@ -623,7 +623,10 @@ lv_coord_t g_chip_x = 0;       // desplazamiento de la lista de asignaturas, par
 
 struct RubricsState {
     EvalBasicRubricsActions actions{nullptr, nullptr};
-    uint16_t (*usage)(uint16_t rubric_id, void *context) = nullptr;
+    int32_t (*usage)(uint16_t rubric_id, void *context) = nullptr;
+    void (*delete_report)(uint16_t rubric_id, int32_t used, bool confirmed, void *context) = nullptr;
+    uint16_t delete_id = 0;   // rubro de la ventana de borrar
+    int32_t delete_used = -1;
     uint8_t subject_count = 0;
     uint8_t selected = 0;
     EvalRubric list[EVAL_MAX_RUBRICS] = {};
@@ -990,7 +993,8 @@ void rub_delete_confirmed(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<RubricsState *>(lv_event_get_user_data(event));
-    if (s == nullptr) return;
+    if (s == nullptr || s->delete_used < 0) return;
+    if (s->delete_report != nullptr) s->delete_report(s->delete_id, s->delete_used, true, s->actions.context);
     if (s->edit_index >= 0 && s->edit_index < s->count) {
         for (uint8_t i = static_cast<uint8_t>(s->edit_index); i + 1 < s->count; ++i) s->list[i] = s->list[i + 1];
         memset(&s->list[--s->count], 0, sizeof(EvalRubric));
@@ -1007,25 +1011,58 @@ void rub_cancel_confirm_event(lv_event_t *event)
     if (s != nullptr) rub_close_overlay(s);
 }
 
+// Ventana de borrar rubro: la cantidad va destacada; sin poder contarla no se ofrece borrar.
+lv_obj_t *build_rubric_delete(RubricsState *s)
+{
+    static char warning[128];
+    const long used = static_cast<long>(s->delete_used);
+    if (used < 0)
+        snprintf(warning, sizeof(warning), "No se pudo comprobar cu\xC3\xA1ntas actividades usan este rubro. No se puede borrar.");
+    else if (used == 0)
+        snprintf(warning, sizeof(warning), "Ninguna actividad usa este rubro");
+    else if (used == 1)
+        snprintf(warning, sizeof(warning), "1 actividad usa este rubro y quedar\xC3\xA1 Sin rubro");
+    else
+        snprintf(warning, sizeof(warning), "%ld actividades usan este rubro y quedar\xC3\xA1n Sin rubro", used);
+
+    lv_obj_t *overlay = make_overlay(s->screen);
+    lv_obj_t *window = create_panel(overlay, 600, 290);
+    lv_obj_set_pos(window, 100, 95);
+    lv_obj_set_style_pad_all(window, 0, 0);
+    lv_obj_set_style_border_color(window, lv_color_hex(COLOR_RED), 0);
+    lv_obj_set_style_border_width(window, 2, 0);
+    lv_obj_t *heading = create_label(window, "\xC2\xBF" "Eliminar este rubro?", COLOR_TEXT);
+    lv_obj_set_style_text_font(heading, ui_title_font(), 0);
+    lv_obj_align(heading, LV_ALIGN_TOP_MID, 0, 26);
+    lv_obj_t *count = create_label(window, warning, used == 0 ? COLOR_TEXT : COLOR_GOLD);
+    lv_obj_set_style_text_font(count, ui_title_font(), 0);
+    lv_obj_set_width(count, 540);
+    lv_obj_set_style_text_align(count, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(count, LV_ALIGN_TOP_MID, 0, 88);
+    lv_obj_t *cancel = add_button(window, used < 0 ? "Cerrar" : "Cancelar", used < 0 ? 180 : 40, 204, 240, 56,
+                                  COLOR_BUTTON_SECONDARY, COLOR_BUTTON_PRESSED);
+    lv_obj_add_event_cb(cancel, rub_cancel_confirm_event, LV_EVENT_CLICKED, s);
+    if (used >= 0) {
+        lv_obj_t *yes = add_button(window, "S\xC3\xAD, eliminar", 320, 204, 240, 56, RED_SOLID, RED_PRESSED);
+        lv_obj_add_event_cb(yes, rub_delete_confirmed, LV_EVENT_CLICKED, s);
+    }
+    return overlay;
+}
+
 void rub_delete_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
     auto *s = static_cast<RubricsState *>(lv_event_get_user_data(event));
     if (s == nullptr || s->keyboard != nullptr) return;
-    static char warning[96];
-    const uint16_t used = s->usage != nullptr && s->edit_index >= 0 && s->edit_index < s->count
-                              ? s->usage(s->list[s->edit_index].id, s->actions.context) : 0;
-    if (used == 0)
-        snprintf(warning, sizeof(warning), "Se quitar\xC3\xA1 de la asignatura.");
-    else
-        snprintf(warning, sizeof(warning), "%u %s: quedar\xC3\xA1%s Sin rubro.", static_cast<unsigned>(used),
-                 used == 1 ? "actividad lo usa" : "actividades lo usan", used == 1 ? "" : "n");
+    const bool valid = s->edit_index >= 0 && s->edit_index < s->count;
+    s->delete_id = valid ? s->list[s->edit_index].id : 0;
+    s->delete_used = valid && s->usage != nullptr ? s->usage(s->delete_id, s->actions.context) : -1;
     lv_obj_del(s->overlay);  // cierra el editor y abre la confirmacion
     s->overlay = nullptr;
     s->ed_name = s->ed_pct = s->ed_slider = s->ed_accept = s->ed_avail = s->ed_kind = s->kind_picker = nullptr;
     for (auto &w : s->ed_swatch) w = nullptr;
-    s->overlay = build_confirm(s->screen, "¿Eliminar este rubro?", warning,
-                               "Sí, eliminar", rub_cancel_confirm_event, rub_delete_confirmed, s);
+    s->overlay = build_rubric_delete(s);
+    if (s->delete_report != nullptr) s->delete_report(s->delete_id, s->delete_used, false, s->actions.context);
 }
 
 lv_obj_t *code_button(lv_obj_t *parent, const char *text, lv_coord_t x, lv_coord_t y, lv_coord_t w, intptr_t id,
@@ -1329,6 +1366,7 @@ lv_obj_t *create_teacher_eval_basic_rubrics_screen(lv_obj_t *screen, const EvalB
     s->subject_count = info.subjects == nullptr ? 0 : (info.subject_count > EVAL_MAX_SUBJECTS ? EVAL_MAX_SUBJECTS : info.subject_count);
     s->selected = info.selected < s->subject_count ? info.selected : 0;
     s->usage = info.usage;
+    s->delete_report = info.delete_report;
     s->count = info.rubrics == nullptr ? 0 : (info.count > EVAL_MAX_RUBRICS ? EVAL_MAX_RUBRICS : info.count);
     for (uint8_t i = 0; i < s->count; ++i) s->list[i] = info.rubrics[i];
     lv_obj_add_event_cb(screen, rub_free, LV_EVENT_DELETE, s);

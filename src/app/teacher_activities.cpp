@@ -13,6 +13,7 @@
 #include "../storage/teacher_activity_store.h"
 #include "../time/time_manager.h"
 #include "../ui/teacher/teacher_activity_charge_screen.h"
+#include "../services/rubric_links.h"
 #include "../ui/teacher/teacher_activity_list_screen.h"
 #include "../ui/teacher/teacher_activity_wizard_screen.h"
 #include "../ui/teacher/evaluation_model.h"
@@ -535,14 +536,30 @@ void default_rubric(uint8_t subject, uint8_t *trimester, uint8_t *rubric, void *
     }
 }
 
-// Elegir un rubro en una actividad lo aplica a todas las de la asignatura que tenian el mismo rubro
-// anterior o ninguno (corregir un error las mueve juntas; las de otro rubro no se tocan).
-// "Sin vincular" solo cambia la actividad abierta.
-void link_rubric(uint8_t trimester, uint8_t position)
+// Cambio de rubro en espera de que el maestro elija "Solo esta" o "Todas" (cerrar no mueve ninguna).
+struct PendingMove {
+    uint32_t activity;
+    uint8_t trimester, position;
+    uint16_t others;  // 0: no hay nada en espera
+};
+PendingMove s_move = {};
+
+// Otra actividad de la asignatura que "Todas" moveria junto con la elegida.
+bool can_move(uint16_t slot, int selected, int subject, uint16_t old_rubric, uint16_t new_rubric)
+{
+    const Activity *other = activity_store::slot(slot);
+    if (other == nullptr || slot == selected || subject_index_of(*other) != subject) return false;
+    uint8_t trimester = 0, position = 0;
+    const bool exists = teacher_evaluation::rubric_position(static_cast<uint8_t>(subject), other->rubric_id,
+                                                            trimester, position);
+    return rubric_links::movable(other->rubric_id, exists, old_rubric, new_rubric);
+}
+
+void apply_link(uint8_t trimester, uint8_t position, rubric_links::Choice choice)
 {
     const int found = activity_store::find(s_activity);
     const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
-    if (activity == nullptr) return;
+    if (activity == nullptr || choice == rubric_links::Choice::CANCEL) return;
     const int subject = subject_index_of(*activity);
     if (subject < 0) {
         teacher_host::note("No se encontr\xC3\xB3 la asignatura de esta actividad");
@@ -562,20 +579,41 @@ void link_rubric(uint8_t trimester, uint8_t position)
         set_message("No se pudo guardar el v\xC3\xADnculo con el rubro.");
         return;
     }
-    if (rubric_id == 0) return;
     for (uint16_t slot = 0; slot < activity_store::slot_count(); ++slot) {
-        const Activity *other = activity_store::slot(slot);
-        if (other == nullptr || slot == found || subject_index_of(*other) != subject) continue;
-        uint8_t other_trimester = 0, other_position = 0;  // un rubro borrado cuenta como sin rubro
-        const bool unlinked = !teacher_evaluation::rubric_position(static_cast<uint8_t>(subject), other->rubric_id,
-                                                                   other_trimester, other_position);
-        const bool same_as_before = old_rubric != 0 && other->rubric_id == old_rubric;
-        if (!unlinked && !same_as_before) continue;
+        if (!rubric_links::moves(choice, false, can_move(slot, found, subject, old_rubric, rubric_id))) continue;
         if (!activity_store::set_link(slot, subject_id, trimester, rubric_id)) {
             set_message("Algunas actividades no se pudieron vincular.");
             return;
         }
     }
+}
+
+// Elegir un rubro en una actividad: si hay otras que podrian acompanarla se pregunta antes de guardar.
+void link_rubric(uint8_t trimester, uint8_t position)
+{
+    s_move = {};
+    const int found = activity_store::find(s_activity);
+    const Activity *activity = found < 0 ? nullptr : activity_store::slot(static_cast<uint16_t>(found));
+    if (activity == nullptr) return;
+    const int subject = subject_index_of(*activity);
+    uint16_t others = 0;
+    if (subject >= 0 && position != 0) {
+        const uint16_t rubric_id =
+            teacher_evaluation::linkable_rubric_id(static_cast<uint8_t>(subject), trimester, position);
+        for (uint16_t slot = 0; rubric_id != 0 && slot < activity_store::slot_count(); ++slot)
+            if (can_move(slot, found, subject, activity->rubric_id, rubric_id)) ++others;
+    }
+    if (others == 0)
+        apply_link(trimester, position, rubric_links::Choice::ONLY_THIS);
+    else
+        s_move = {s_activity, trimester, position, others};
+}
+
+void answer_move(rubric_links::Choice choice)
+{
+    const PendingMove move = s_move;
+    s_move = {};
+    if (move.others != 0 && move.activity == s_activity) apply_link(move.trimester, move.position, choice);
 }
 
 void detail_action(TeacherActivityChargeAction action, uint16_t index, void *)
@@ -607,6 +645,18 @@ void detail_action(TeacherActivityChargeAction action, uint16_t index, void *)
         break;
     case TeacherActivityChargeAction::LINK_RUBRIC:
         link_rubric(static_cast<uint8_t>(index >> 8), static_cast<uint8_t>(index & 0xFF));
+        redraw();
+        break;
+    case TeacherActivityChargeAction::MOVE_ONLY:
+        answer_move(rubric_links::Choice::ONLY_THIS);
+        redraw();
+        break;
+    case TeacherActivityChargeAction::MOVE_ALL:
+        answer_move(rubric_links::Choice::ALL);
+        redraw();
+        break;
+    case TeacherActivityChargeAction::MOVE_CANCEL:
+        answer_move(rubric_links::Choice::CANCEL);
         redraw();
         break;
     }
@@ -801,6 +851,12 @@ bool create_detail(lv_obj_t *screen)
             info.rubric = position;
         }
     }
+    if (s_move.others != 0 && s_move.activity == s_activity && s_detail_subject >= 0) {
+        static char target[64];
+        banco_ui::rubric_link_text(&s_detail_source, s_move.trimester, s_move.position, target, sizeof(target));
+        info.move_count = s_move.others;
+        info.move_target = target;
+    }
     info.page = s_page;
     info.message = s_message;
     banco_ui::create_teacher_activity_charge_screen(screen, info, {detail_action, nullptr});
@@ -850,6 +906,7 @@ void reset()
     s_tab = TeacherActivityStatus::ACTIVE;
     s_activity = 0;
     s_page = 0;
+    s_move = {};
     s_message[0] = '\0';
     if (s_data != nullptr) {
         memset(s_data->balance_known, 0, sizeof(s_data->balance_known));

@@ -55,7 +55,8 @@ struct EvalBasicRubricsInfo {
     const EvalRubric *rubrics;       // rubros de la elegida: solo nombre y porcentaje; se COPIA (maximo EVAL_MAX_RUBRICS)
     uint8_t count;
     uint8_t trimester = 0;           // trimestre mostrado (0..2); los rubros son los de ese trimestre
-    uint16_t (*usage)(uint16_t rubric_id, void *context) = nullptr;  // actividades ligadas (aviso al borrar)
+    int32_t (*usage)(uint16_t rubric_id, void *context) = nullptr;  // actividades ligadas; -1: sin comprobar
+    void (*delete_report)(uint16_t rubric_id, int32_t used, bool confirmed, void *context) = nullptr;
 };
 
 struct EvalBasicRubricsActions {

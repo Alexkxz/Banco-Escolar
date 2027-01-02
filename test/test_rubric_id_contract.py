@@ -72,7 +72,8 @@ class RubricIdContract(unittest.TestCase):
         self.assertIn("rubric_ids::linkable(rubric.id, s_store->subjects[subject].rubric_saved) ? rubric.id : 0", evaluation)
         saved = evaluation.index("if (!evaluation_store::save_subject(subject,")
         self.assertLess(saved, evaluation.index("subject.rubric_saved = subject.rubric_next;"))
-        self.assertEqual(activities.count("teacher_evaluation::linkable_rubric_id("), 2)
+        # al crear, al preguntar por las otras y al guardar el vinculo
+        self.assertEqual(activities.count("teacher_evaluation::linkable_rubric_id("), 3)
         self.assertIn("if (activity.rubric_id == 0) {", activities)
         self.assertIn("no se vincul", activities)
 

@@ -367,6 +367,52 @@ void open_message(ChargeState *s)
     lv_obj_add_event_cb(ok, cancel_event, LV_EVENT_CLICKED, s);
 }
 
+// ---- Mover tambien las otras actividades ----
+void move_event(lv_event_t *event)
+{
+    if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
+    auto *s = static_cast<ChargeState *>(lv_event_get_user_data(event));
+    if (s == nullptr || s->overlay == nullptr || s->actions.action == nullptr) return;
+    const auto action = static_cast<TeacherActivityChargeAction>(
+        reinterpret_cast<intptr_t>(lv_obj_get_user_data(static_cast<lv_obj_t *>(lv_event_get_target(event)))));
+    close_overlay(s);
+    s->actions.action(action, 0, s->actions.context);
+}
+
+void open_move(ChargeState *s)
+{
+    lv_obj_t *window = open_window(s, 300, COLOR_BLUE);
+    if (window == nullptr) return;
+    char text[160];
+    if (s->info.move_count == 1)
+        lv_snprintf(text, sizeof(text), "\xC2\xBF" "Mover tambi\xC3\xA9n la otra actividad?");
+    else
+        lv_snprintf(text, sizeof(text), "\xC2\xBF" "Mover tambi\xC3\xA9n las otras %u?",
+                    static_cast<unsigned>(s->info.move_count));
+    lv_obj_t *title = create_label(window, text, COLOR_TEXT);
+    lv_obj_set_style_text_font(title, ui_title_font(), 0);
+    lv_obj_align(title, LV_ALIGN_TOP_MID, 0, 24);
+    lv_snprintf(text, sizeof(text), "%s al rubro \"%s\".\nTienen el mismo rubro de antes o ninguno.",
+                s->info.move_count == 1 ? "Ir\xC3\xA1" : "Ir\xC3\xA1n",
+                s->info.move_target != nullptr ? s->info.move_target : "");
+    lv_obj_t *detail = create_label(window, text, COLOR_GOLD);
+    lv_obj_set_width(detail, 540);
+    lv_obj_set_style_text_align(detail, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(detail, LV_ALIGN_TOP_MID, 0, 84);
+
+    struct Option { const char *text; lv_coord_t x, y, w; uint32_t color, pressed; TeacherActivityChargeAction action; };
+    const Option options[] = {
+        {"Solo esta", 40, 164, 250, BLUE_SOLID, BLUE_PRESSED, TeacherActivityChargeAction::MOVE_ONLY},
+        {"Todas", 310, 164, 250, GREEN_SOLID, GREEN_PRESSED, TeacherActivityChargeAction::MOVE_ALL},
+        {"Cancelar", 175, 234, 250, SLATE_SOLID, SLATE_PRESSED, TeacherActivityChargeAction::MOVE_CANCEL}};
+    for (const Option &option : options) {
+        lv_obj_t *button = add_button(window, option.text, option.x, option.y, option.w, 54, option.color, option.pressed);
+        lv_obj_set_style_text_font(lv_obj_get_child(button, 0), ui_title_font(), 0);
+        lv_obj_set_user_data(button, reinterpret_cast<void *>(static_cast<intptr_t>(option.action)));
+        lv_obj_add_event_cb(button, move_event, LV_EVENT_CLICKED, s);
+    }
+}
+
 void charge_click_event(lv_event_t *event)
 {
     if (event == nullptr || lv_event_get_code(event) != LV_EVENT_CLICKED) return;
@@ -520,7 +566,8 @@ lv_obj_t *create_teacher_activity_charge_screen(lv_obj_t *screen, const TeacherA
 
     refresh(s);
     s->warning = start_student_idle_guard(screen, 196, 404, 350, idle_timeout, s);
-    if (info.message != nullptr && info.message[0] != '\0') open_message(s);
+    if (info.move_count != 0) open_move(s);
+    else if (info.message != nullptr && info.message[0] != '\0') open_message(s);
     return screen;
 }
 

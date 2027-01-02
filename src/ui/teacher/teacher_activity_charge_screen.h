@@ -19,7 +19,10 @@ enum class TeacherActivityChargeAction : uint8_t {
     FINISH,   // confirmo "Finalizar"
     CANCEL,   // confirmo "Cancelar"
     REMOVE,   // confirmo "Eliminar actividad" (solo cerradas)
-    LINK_RUBRIC  // eligio rubro: index = (trimestre<<8)|rubro (0 = sin vincular)
+    LINK_RUBRIC, // eligio rubro: index = (trimestre<<8)|rubro (0 = sin vincular)
+    MOVE_ONLY,   // "Solo esta"
+    MOVE_ALL,    // "Todas"
+    MOVE_CANCEL  // cerro la ventana sin elegir: no se mueve ninguna
 };
 
 struct TeacherActivityChargeActions {
@@ -47,6 +50,8 @@ struct TeacherActivityChargeInfo {
     const RubricSource *rubric_source = nullptr;  // si no es nullptr: boton para vincular a un rubro
     uint8_t trimester = 0;  // vinculo actual (0 = ninguno)
     uint8_t rubric = 0;     // 1-based dentro del trimestre; 0 = sin rubro
+    uint16_t move_count = 0;            // > 0: preguntar si se mueven tambien esas otras actividades
+    const char *move_target = nullptr;  // rubro de destino, p. ej. "T1 - Tareas"
 };
 
 lv_obj_t *create_teacher_activity_charge_screen(lv_obj_t *screen,
