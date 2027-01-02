@@ -67,18 +67,15 @@ Para cualquier chat o agente (Claude Code, Codex u otro). Léelo **antes de toca
 
 ## ÁREA 1 · Diseño (firmware real `src/main.cpp` + pantallas `src/ui/`; incluye la antigua ÁREA 2)
 
-**Estado (2026-12-31, bloque cerrado por el usuario):** rediseño integrado en el firmware normal (alumno, maestro, Transferir, Configuración, Respaldos, Evaluación, Actividades, marca eduKdata). **En la placa: ELF `ebccbdab7` (commit `33d6a97`)** (`.pio/programas_cargados/`). **Cómo debe funcionar (manda sobre lo demás): `docs/FUNCIONAMIENTO.md`.**
-*En la placa, SIN VALIDAR:* actividades sin límite; menú «Alumnos» (tarjetas con foto, alta/editar con vista previa); inicio de 3 botones y «Transferir» directo; rubro fijo por asignatura; eduKdata, teclado, selector de icono, trimestres.
-**Lector NFC:** lo desconectó el usuario; no es falla.
-**Decisiones del usuario:** lo ya validado no se cambia sin pedirlo; pantallas nuevas se proponen antes; sin límite de alumnos ni actividades; clave de 8 dígitos; «La hice» no paga: paga la revisión; calificación = valores / revisadas × 10; permisos al baño solo se registran; editar actividad: nombre y tiempo siempre, monto y alumnos solo sin cobros.
-**Maqueta** (https://claude.ai/artifact/RQKNwarfefVgVzpXCqhfht): su pantalla 6 «pago por toque» quedó OBSOLETA (debe ser «La hice»); asistencia y lote 9 sin programar.
-**Orden (un bloque por chat):** 1) id fijo de rubros (coordinar ÁREA 6); 2) probar con el usuario lo cargado; 3) «La hice», revisión, calificación y pago; 4) asistencia; 5) permisos; 6) consulta de padres; 7) reglas visuales y temas. Nada de 3 a 7 programado.
-**Bloque 1 (id de rubro), CARGADO 2026-12-31, VALIDADO 2027-01-02:** rubro con `id` fijo y `sig_r` en `asig_<id>.json`; `tact_*.bin` v3 guarda el id; no se vincula sin id guardado; aviso al borrar rubro.
-**Borrado de pruebas HECHO (2026-12-31):** 3 actividades borradas, `ACT COUNT` = 0, siguiente id interno 9. Respaldo previo y ELF `4c60d4192` en `Documents/Banco-Escolar-respaldos/`. **Falta:** que el usuario valide, quitar `diagnostics/activity_purge.*` (compilar y cargar con autorización) y commit de memoria y bitácora.
-**Validación (2027-01-02), usuario:** PASARON renombrar + reiniciar, numeración desde 1, borrar rubro («Sin rubro»), rubro nuevo vinculado y visible tras reiniciar; saldos sin cambios (no se pagó a nadie). Sin microSD no deja crear actividades (falta la lista de alumnos): el bloqueo de vinculo solo queda probado por contrato. Bloque 1 validado. Distorsión al encender: vista una vez; vigilar.
-**Otros pendientes:** editar actividades; `roster::MAX_STUDENTS = 40` (ÁREAS 3/6); clave al transferir desde el menú (decidir); bloqueo por 3 claves es general (decidir); tearing aparte.
-**Antes de cargar:** BUILD, contratos, `tools/diag1/diag1_escuchar.py --detener`, preguntar «¿Cargo este firmware a la placa por COM4?», copiar el ELF (solo 3).
-**Cuidado:** no tocar GT911/I²C0 ni RGB/PSRAM; fuentes `banco_escolar_font_16/26/32` (sin símbolos LVGL); memoria interna justa; `tact_*.bin` mide 92 + 16 × alumnos B (avisar al ÁREA 3); no tocar dinero sin acordar.
+**Estado (2027-01-02):** rediseño integrado. En la placa: ELF `ebccbdab7` (commit `33d6a97`). **Manda `docs/FUNCIONAMIENTO.md`.**
+**Terminado:** bloque 1 (id fijo de rubro), validado por el usuario; sin microSD el bloqueo de vínculo solo está probado por contrato. Respaldo previo y ELF `4c60d4192` (no lee `tact_*` v3) en `Documents/Banco-Escolar-respaldos/`.
+**Por validar (cargado antes):** actividades sin límite, menú «Alumnos» y alta/editar, inicio de 3 botones y «Transferir», rubro fijo por asignatura, eduKdata, teclado, iconos, trimestres.
+**Pendiente:** quitar `diagnostics/activity_purge.*` en la próxima carga; distorsión al encender (vista una vez, vigilar); editar actividades; `roster::MAX_STUDENTS = 40` (ÁREAS 3/6); clave al transferir desde el menú y bloqueo general por 3 claves (decidir); tearing aparte.
+**Orden (un bloque por chat):** 2) probar lo cargado; 3) «La hice», revisión, calificación y pago; 4) asistencia; 5) permisos; 6) padres; 7) reglas visuales y temas. Nada de 3 a 7 programado.
+**Decisiones del usuario:** lo validado no se cambia sin pedirlo; pantallas nuevas se proponen antes; sin límite de alumnos ni actividades; clave de 8 dígitos; «La hice» no paga, paga la revisión; calificación = valores / revisadas × 10; permisos solo se registran; editar actividad: nombre y tiempo siempre, monto y alumnos solo sin cobros.
+**Maqueta** (https://claude.ai/artifact/RQKNwarfefVgVzpXCqhfht): pantalla 6 «pago por toque» OBSOLETA; asistencia y lote 9 sin programar. El NFC lo desconectó el usuario; no es falla.
+**Antes de cargar:** BUILD, contratos, `tools/diag1/diag1_escuchar.py --detener`, pedir autorización (COM4), copiar el ELF (conservar 3).
+**Cuidado:** no tocar GT911/I²C0 ni RGB/PSRAM; fuentes `banco_escolar_font_16/26/32` (sin símbolos LVGL); memoria interna justa; `tact_*.bin` mide 92 + 16 × alumnos B; no tocar dinero sin acordar.
 
 ## ÁREA 2 · CERRADA (fusionada en ÁREA 1, 2026-12-18). Historial en `bitacora.md` (solo buscar palabras, no leerlo).
 
